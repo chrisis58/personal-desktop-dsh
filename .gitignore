@@ -1,7 +1,8 @@
-# DSH also uses this checkout as its default workspace. Only track project paths.
+# Only track project paths and repository documentation.
 /*
 !/.gitignore
 !/.gitattributes
+!/AGENTS.md
 !/README.md
 !/.github/
 /.github/*
