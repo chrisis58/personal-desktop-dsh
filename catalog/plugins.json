@@ -106,6 +106,15 @@
       }
     },
     {
+      "name": "@local/task-board",
+      "category": "workflow",
+      "title": { "en": "Task board", "zh": "任务看板" },
+      "description": {
+        "en": "Create tasks, link sessions and follow their live status. Requires sidebar-compact and thread-shelves 1.1.0 or newer.",
+        "zh": "手动创建任务、关联会话，按会话状态动态分列。需启用 sidebar-compact 和 thread-shelves 1.1.0 或更新版。"
+      }
+    },
+    {
       "name": "@local/catalog-entry-copy",
       "category": "workflow",
       "title": { "en": "Copy catalog entry", "zh": "复制清单条目" },

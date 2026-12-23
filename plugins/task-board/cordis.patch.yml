@@ -1,0 +1,4 @@
+- insert:
+    - id: task-board
+      name: '@local/task-board'
+      config: {}

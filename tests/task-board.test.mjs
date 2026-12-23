@@ -1,0 +1,246 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { apply, createBoard } from '../plugins/task-board/index.js'
+
+const require = createRequire(import.meta.url)
+const files = new Map()
+const window = {
+  __ModuleLoader__: { load: entry => files.set(entry.id, entry.factory) },
+  localStorage: { getItem: key => records.get(key), setItem: (key, value) => records.set(key, value) },
+}
+const records = new Map()
+for (const name of ['thread-shelves', 'task-board']) {
+  const code = await readFile(new URL('../plugins/' + name + '/client.js', import.meta.url), 'utf8')
+  new Function('window', code)(window)
+}
+const plugin = files.get('@local/task-board')(() => ({}))
+const { summarize, link } = plugin.__test
+const draft = { title: 'Board', description: 'test', workspaceId: 'w', sessionIds: [] }
+const makeTable = () => {
+  const map = new Map()
+  map.put = (key, value) => map.set(key, value)
+  return map
+}
+
+test('only explicit tasks persist, revisions reject lost updates, delete leaves other links intact', async () => {
+  const table = makeTable()
+  const board = createBoard(table)
+  assert.deepEqual(board.list(), [])
+  const { tasks: [first] } = await board.write({ action: 'create', task: draft })
+  assert.deepEqual(first.sessionIds, [])
+  const linked = link(link(first, 'a'), 'a')
+  assert.deepEqual(linked.sessionIds, ['a'])
+  const [saved, stale] = await Promise.all([
+    board.write({ action: 'save', task: linked }),
+    board.write({ action: 'delete', task: first }),
+  ])
+  assert.equal(stale.status, 409)
+  const current = saved.tasks[0]
+  assert.deepEqual(createBoard(table).list(), [current])
+  assert.equal((await board.write({ action: 'save', task: { ...current, workspaceId: 'other' } })).status, 400)
+  await board.write({ action: 'create', task: link(draft, 'a') })
+  const result = await board.write({ action: 'delete', task: current })
+  assert.equal(result.tasks.length, 1)
+  assert.deepEqual(result.tasks[0].sessionIds, ['a'])
+  for (const invalid of [{ title: ' ' }, { sessionIds: [null] }, { workspaceId: '' }]) {
+    assert.equal((await board.write({ action: 'create', task: { ...draft, ...invalid } })).status, 400)
+  }
+  assert.equal(board.list().length, 1)
+})
+
+test('commit failure does not poison subsequent requests', async () => {
+  const table = makeTable()
+  const board = createBoard(table)
+  const put = table.put
+  table.put = () => { throw new Error('disk') }
+  await assert.rejects(board.write({ action: 'create', task: draft }), /disk/)
+  assert.deepEqual(board.list(), [])
+  table.put = put
+  assert.equal((await board.write({ action: 'create', task: draft })).status, 200)
+})
+
+test('lane precedence, partial startup and archive never mutate membership', () => {
+  const rows = new Map(['active', 'working', 'snoozed', 'settled', 'archived'].map(state =>
+    [state, { state, workspaceId: 'w' }]))
+  const lane = (...sessionIds) => summarize({ ...draft, sessionIds }, rows).lane
+  assert.equal(lane(), 'active')
+  assert.equal(lane('working', 'active'), 'active')
+  assert.equal(lane('snoozed', 'working', 'settled'), 'working')
+  assert.equal(lane('settled', 'snoozed'), 'snoozed')
+  assert.equal(lane('archived', 'settled'), 'settled')
+  assert.equal(lane('archived'), 'active')
+  const task = { ...draft, sessionIds: ['settled', 'later'] }
+  assert.equal(summarize(task, rows).counts.missing, 1)
+  assert.equal(summarize(task, rows).lane, 'active')
+  rows.set('later', { state: 'settled', workspaceId: 'elsewhere' })
+  assert.equal(summarize(task, rows).lane, 'active')
+  rows.set('later', { state: 'settled', workspaceId: 'w' })
+  assert.equal(summarize(task, rows).lane, 'settled')
+})
+
+function slots() {
+  const entries = new Map()
+  return {
+    entries, inject: (_, fn) => fn(),
+    register: (options, fn) => entries.set(options.name, { options, fn }),
+  }
+}
+const observable = value => ({ getSnapshot: () => value, subscribe: () => () => {} })
+const locale = { bind: () => key => key }
+test('board consumes live shelf API with the sidebar unmounted, including guarded actions and reload', () => {
+  records.clear()
+  const workspace = { phase: 'ready', items: [{ workspaceId: 'w', sessionIds: ['a', 'b', 'child'] }],
+    archivedSessionIds: [], pinnedSessionIds: [] }
+  const byId = { a: { updatedAt: Date.now(), displayTitle: 'First' },
+    b: { updatedAt: 1 }, child: { origin: 'subagent' } }
+  const status = { running: true }
+  const statuses = { ...observable(new Map([['a', status]])), reading: { state: observable({ ready: false }) } }
+  const opened = []
+  function mount() {
+    const hooks = {
+      useState: init => [init(), () => {}], useCallback: fn => fn, useMemo: fn => fn(),
+      useSyncExternalStore: (_, read) => read(), useRef: current => ({ current }),
+      useEffect() {}, useLayoutEffect: fn => fn(),
+    }
+    const ctx = {
+      provide(name, api) { this[name] = api }, effect() {}, slots: slots(), locale,
+      get(name) { assert.equal(name, 'uiSession.sessionStatus'); return statuses },
+      sessions: { list: observable({ phase: 'ready', byId }) }, workspaces: { list: observable(workspace) },
+      uiWorkspace: { openSession: id => opened.push(id) },
+    }
+    files.get('@local/thread-shelves')(() => hooks).apply(ctx)
+    return ctx.threadShelves.useCatalog
+  }
+  const read = mount()
+  const state = id => read().rows.get(id)?.state
+  assert.equal(state('a'), 'working')
+  assert.equal(state('b'), 'settled')
+  assert.equal(state('child'), undefined)
+  status.pendingInteraction = { kind: 'approval' }
+  assert.equal(state('a'), 'active')
+  read().change('a', 'settle')
+  assert.equal(state('a'), 'active')
+  status.running = false
+  status.pendingInteraction = undefined
+  assert.equal(state('a'), 'active')
+  read().change('a', 'settle')
+  assert.equal(mount()().rows.get('a').state, 'settled')
+  read().change('a', 'unsettle')
+  read().change('a', 'snooze', 0)
+  assert.equal(state('a'), 'snoozed')
+  read().change('a', 'wake')
+  assert.equal(state('a'), 'active')
+  workspace.archivedSessionIds.push('a')
+  assert.equal(state('a'), 'archived')
+  workspace.archivedSessionIds.pop()
+  read().open('a')
+  assert.deepEqual(opened, ['a'])
+})
+
+test('rail, column and native right-click contribution all target the same page', () => {
+  const selected = []
+  const registry = slots()
+  plugin.apply({ slots: registry, locale, effect() {}, layout: { selectPanel: id => selected.push(id) } })
+  for (const name of ['sidebarCompact.page', 'sidebarCompact.column', 'sidebar.panellist', 'main']) {
+    const { options } = registry.entries.get(name)
+    assert.equal(options.key ?? options.id, 'local-task-board')
+  }
+  assert.equal(registry.entries.get('sidebar.workspaces.session.menu.item').options.order, 500)
+  assert.deepEqual(selected, [])
+})
+
+test('new linked session uses the exact created id and only opens after the save', async () => {
+  const events = []
+  let resolveRead
+  const pending = new Promise(resolve => { resolveRead = resolve })
+  const { view, refresh, save } = plugin.__test.controller({
+    sessions: { create({ workspaceId }) { events.push(workspaceId); return 'new-id' } },
+    uiWorkspace: { openSession(id) { events.push('opened ' + id) } },
+  }, async input => {
+    if (!input) return pending
+    events.push(input.task.sessionIds.join(','))
+    return { tasks: [input.task], id: input.task.id }
+  })
+  const loading = refresh()
+  const run = () => save('save', link(draft, 'a'), () => events.push(view.get().busy), true)
+  await Promise.all([run(), run()])
+  resolveRead({ tasks: [] })
+  await loading
+  assert.deepEqual(events, ['w', 'a,new-id', false, 'opened new-id'])
+  assert.deepEqual(view.get().tasks[0].sessionIds, ['a', 'new-id'])
+})
+
+test('failed save leaves the task unchanged and never opens an unrelated session', async () => {
+  const { view, save } = plugin.__test.controller({
+    sessions: { create: () => 'new-id' }, uiWorkspace: { openSession: assert.fail },
+  }, async () => { throw new Error('conflict') })
+  await save('save', draft, assert.fail, true)
+  assert.equal(view.get().error, 'linkError')
+  assert.deepEqual(draft.sessionIds, [])
+  await save('save', draft, assert.fail)
+  assert.equal(view.get().error, 'conflict')
+  assert.equal(view.get().busy, false)
+})
+
+function route(storageDomain) {
+  let handler
+  const dispose = []
+  apply({ storageDomain,
+    connection: { fetch: { register: route => { handler = route.fetch; return () => {} } } },
+    effect(fn) { dispose.push(fn()) },
+  })
+  return {
+    call: input => handler(new Request('http://localhost/api/local-task-board/tasks', {
+      method: input ? 'POST' : 'GET', headers: { 'x-task-board': '1' }, body: input && JSON.stringify(input),
+    })),
+    close: async () => { for (const fn of dispose.reverse()) await fn() },
+  }
+}
+
+test('host route opens storage lazily, no automatic task creation, disposal closes storage', async () => {
+  let opens = 0, closes = 0
+  const table = makeTable()
+  const api = route({ async open(spec) {
+    assert.match(spec.name, /^[a-z][a-z0-9_]*$/)
+    opens++
+    return { table: () => table, close() { closes++ } }
+  } })
+  assert.equal(opens, 0)
+  await Promise.all([api.call(), api.call()])
+  assert.equal(opens, 1)
+  assert.equal(table.size, 0)
+  assert.equal((await api.call({ action: 'create', task: draft })).status, 200)
+  assert.equal(table.size, 1)
+  await api.close()
+  assert.equal(closes, 1)
+  assert.equal((await api.call()).status, 503)
+})
+
+test('installed DSH domain and JSON backend survive reopen', { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+  const root = process.env.DSH_INSTALL_DIR
+  const { DomainFacility, defineDomain } = require(join(root, '../dsh-storage-domain/lib/index.js'))
+  const { JsonStorageBackend } = require(join(root, '../dsh-storage-json/lib/index.js'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-task-board-'))
+  function instance() {
+    const backend = new JsonStorageBackend(dir)
+    const domain = new DomainFacility({ storage: { backend: { get: () => backend } },
+      emit() {}, logger: console }, { backend: 'json' })
+    return route({ open: spec => domain.open(defineDomain(spec)) })
+  }
+  try {
+    const api = instance()
+    const created = await api.call({ action: 'create', task: link(draft, 'a') })
+    assert.equal(created.status, 200)
+    const { tasks } = await created.json()
+    await api.close()
+    const restored = instance()
+    assert.deepEqual((await (await restored.call()).json()).tasks, tasks)
+    await restored.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

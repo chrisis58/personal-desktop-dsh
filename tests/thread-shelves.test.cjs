@@ -74,7 +74,7 @@ const React = {
   useId: () => 'test',
   createContext: () => ({ Provider: ({ children }) => children, Consumer: () => null }),
   useContext: () => ({}),
-  useSyncExternalStore: () => undefined,
+  useSyncExternalStore: (_subscribe, read) => read(),
 }
 globalThis.window = win
 globalThis.document = doc
@@ -99,12 +99,13 @@ const mod = definition.factory((name) => {
   if (name === 'react') return React
   throw new Error('unexpected require: ' + name)
 })
-check('inject list', mod.inject, ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace'])
+check('inject list', mod.inject, ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus'])
 check('no storage write at load', [...store.keys()], [])
 
 const registrations = []
 const disposers = []
 const ctx = {
+  provide(name, api) { this[name] = api },
   effect(run) {
     const dispose = run()
     if (typeof dispose === 'function') disposers.push(dispose)

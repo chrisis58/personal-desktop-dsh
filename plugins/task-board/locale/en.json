@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task board",
+    "description": "Open the board from the icon rail or add a session from its menu. Only explicitly created tasks appear. Requires sidebar-compact and a board-compatible thread-shelves."
+  }
+}

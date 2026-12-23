@@ -444,33 +444,134 @@ window.__ModuleLoader__.load({
     const noReading = () => undefined
     const noSubscription = () => () => {}
 
-    function useThreadLifecycle(byId, statuses, reading, now, ready) {
-      const [saved, setSaved] = useState(loadThreads)
+    // The rail can unmount the sidebar entirely. Every mounted consumer reads
+    // the same immutable snapshot and may drive reconciliation on its own.
+    let snapshot
+    const listeners = new Set()
+    const getSnapshot = () => snapshot ??= loadThreads()
+    function subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    function commit(next) {
+      snapshot = next
+      writeJson(LIFECYCLE_KEY, next)
+      for (const listener of listeners) listener()
+    }
+    function dispatchThread(id, event) {
+      const previous = getSnapshot()
+      const current = previous[id] || EMPTY_THREAD
+      const record = transitionThread(current, event)
+      if (current === record) return
+      const next = { ...previous }
+      if (record === EMPTY_THREAD) delete next[id]
+      else next[id] = record
+      commit(next)
+    }
+
+    function useModel(list, workspaceState, statuses, reading, open, t) {
+      const byId = list?.byId ?? {}
+      const [now, setNow] = useState(() => Date.now())
+      const saved = React.useSyncExternalStore(subscribe, getSnapshot)
+      const ready = list?.phase === 'ready'
       const threads = useMemo(() => ready
         ? reconcileThreads(saved, byId, statuses, reading, now)
         : saved, [saved, byId, statuses, reading, now, ready])
 
-      // Render the reconciled snapshot immediately. Commit only after React
-      // accepts this render, never from a state updater or an abandoned render.
+      // Never overwrite a newer action or persist an abandoned render.
       useLayoutEffect(() => {
-        if (threads !== saved) setSaved(current => current === saved ? threads : current)
-      }, [saved, threads])
-      useLayoutEffect(() => {
-        writeJson(LIFECYCLE_KEY, threads)
-      }, [threads])
+        if (saved !== snapshot) return
+        if (threads !== saved) commit(threads)
+        else if (readJson(LIFECYCLE_KEY, null) === null) writeJson(LIFECYCLE_KEY, threads)
+      }, [saved, threads, ready])
 
-      const dispatch = useCallback((id, event) => {
-        setSaved((previous) => {
-          const current = previous[id] || EMPTY_THREAD
-          const record = transitionThread(current, event)
-          if (current === record) return previous
-          const next = { ...previous }
-          if (record === EMPTY_THREAD) delete next[id]
-          else next[id] = record
-          return next
-        })
+      useEffect(() => {
+        const tick = () => setNow(Date.now())
+        const timer = window.setInterval(tick, 30000)
+        const onVisible = () => { if (!document.hidden) tick() }
+        document.addEventListener('visibilitychange', onVisible)
+        window.addEventListener('focus', onVisible)
+        return () => {
+          window.clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+          window.removeEventListener('focus', onVisible)
+        }
       }, [])
-      return [threads, dispatch, saved]
+      // Cover the gap before the next 30s tick with one timer, including
+      // deadlines outside the selected Workspace. Never spin on a missing row.
+      useEffect(() => {
+        const stamp = Date.now()
+        let next = Infinity
+        for (const thread of Object.values(threads)) {
+          const until = thread?.snooze?.until
+          if (until > now && until < next) next = until
+        }
+        if (next > stamp + 30000) return undefined
+        const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - stamp))
+        return () => window.clearTimeout(timer)
+      }, [threads, now])
+
+      const openRow = useCallback((row) => {
+        if (!row || typeof open !== 'function') return
+        dispatchThread(row.id, { type: 'visit' })
+        open(row.id)
+      }, [open, dispatchThread])
+
+      useSnoozeReminders(saved, threads, byId, workspaceState, t, openRow)
+
+      function change(id, type, until) {
+        const summary = byId[id]
+        if (!summary || workspaceState.archivedSessionIds?.includes(id)) return
+        const status = statuses.get(id) ?? summary
+        if (type === 'settle' && (status.running || status.pendingInteraction)) return
+        const at = Math.max(Date.now(), summary.updatedAt || 0)
+        if (type === 'snooze') {
+          if (!Number.isFinite(until) || until < 0) return
+          dispatchThread(id, { type, until, at, turn: completedTurn(reading, id),
+            running: Boolean(status.running), unread: Boolean(status.completionUnread) })
+        } else if (['settle', 'unsettle', 'wake'].includes(type)) {
+          dispatchThread(id, { type, at })
+        }
+      }
+      return { threads, now, setNow, openRow, change }
+    }
+
+    // Public hook for alternate views. Independent of sidebar search, workspace
+    // filter and the cosmetic 800 ms delay before a completed row slides up.
+    function useCatalog() {
+      const ctx = clientCtx
+      const statusStore = ctx.get('uiSession.sessionStatus')
+      const read = store => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+      const list = read(ctx.sessions.list)
+      const workspace = read(ctx.workspaces.list)
+      const statuses = read(statusStore)
+      const readingStore = statusStore.reading?.state
+      const reading = React.useSyncExternalStore(
+        readingStore?.subscribe ?? noSubscription, readingStore?.getSnapshot ?? noReading,
+      )
+      const open = id => ctx.uiWorkspace.openSession(id)
+      const { threads, now, openRow, change } = useModel(list, workspace, statuses, reading, open, ctx.locale.bind(NS))
+      const rows = useMemo(() => {
+        const result = new Map()
+        const archived = new Set(workspace.archivedSessionIds)
+        const pinned = new Set(workspace.pinnedSessionIds)
+        for (const item of workspace.items) {
+          for (const id of item.sessionIds) {
+            const summary = list.byId[id]
+            if (!summary || summary.origin === 'subagent') continue
+            const status = statuses.get(id) ?? summary
+            const info = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, pinned.has(id), now)
+            const state = archived.has(id) ? 'archived'
+              : info.shelf !== 'working' ? info.shelf : isBusyRow({ status }) ? 'working' : 'active'
+            result.set(id, { id, workspaceId: item.workspaceId, title: summary.displayTitle,
+              blank: summary.blank, updatedAt: summary.updatedAt, state, autoSettled: info.autoSettled,
+              canSettle: !status.running && !status.pendingInteraction })
+          }
+        }
+        return result
+      }, [list, workspace, statuses, threads, now])
+      return { rows, workspaces: workspace.items, ready: list.phase === 'ready' && workspace.phase === 'ready',
+        open: id => openRow({ id }), change }
     }
 
     // dsh-notify-me 1.28 exposes channel availability through debug(), but
@@ -512,6 +613,7 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const notifiedSnoozes = new WeakSet()
     function useSnoozeReminders(saved, threads, byId, workspaceState, t, openRow) {
       // Start with the pre-reconciliation snapshot so a deadline missed while
       // closed fires once. An existing Woke marker is never a new reminder.
@@ -526,6 +628,8 @@ window.__ModuleLoader__.load({
           if (!(until > 0) || wake?.at !== until || wake.seen) continue
           const summary = byId[id]
           if (!summary || summary.origin === 'subagent' || workspaceState.archivedSessionIds?.includes(id)) continue
+          if (notifiedSnoozes.has(thread.snooze)) continue
+          notifiedSnoozes.add(thread.snooze)
           void notifySnooze(id, summary, t, () => openRow({ id }))
         }
       }, [threads, byId, workspaceState, t, openRow])
@@ -1522,7 +1626,7 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useStoredJson(FILTER_KEY, { workspaceId: null })
       const [workspaceStyles, setWorkspaceStyles] = useStoredJson(WORKSPACE_STYLE_KEY, {})
       const [defaultWorkspaceId, setDefaultWorkspaceId] = useState(null)
-      const [now, setNow] = useState(() => Date.now())
+      const { threads, now, setNow, openRow, change } = useModel(list, workspaceState, statuses, reading, open, t)
       const [menu, setMenu] = useState(null)
       const [wsMenu, setWsMenu] = useState(null)
       const [newSessionMenu, setNewSessionMenu] = useState(null)
@@ -1595,19 +1699,6 @@ window.__ModuleLoader__.load({
       }, [notice])
 
       useEffect(() => {
-        const tick = () => setNow(Date.now())
-        const timer = window.setInterval(tick, 30000)
-        const onVisible = () => { if (!document.hidden) tick() }
-        document.addEventListener('visibilitychange', onVisible)
-        window.addEventListener('focus', onVisible)
-        return () => {
-          window.clearInterval(timer)
-          document.removeEventListener('visibilitychange', onVisible)
-          window.removeEventListener('focus', onVisible)
-        }
-      }, [])
-
-      useEffect(() => {
         if (menu === null) return undefined
         const onKey = (event) => {
           if (event.key === 'Escape') setMenu(null)
@@ -1653,21 +1744,6 @@ window.__ModuleLoader__.load({
 
       const sessions = (list && list.ids) || []
       const byId = (list && list.byId) || {}
-      const [threads, dispatchThread, saved] = useThreadLifecycle(byId, statuses, reading, now, list?.phase === 'ready')
-      // Cover the gap before the next 30s tick with one timer, including
-      // deadlines outside the selected Workspace. Never spin on a missing row.
-      useEffect(() => {
-        const stamp = Date.now()
-        let next = Infinity
-        for (const thread of Object.values(threads)) {
-          const until = thread?.snooze?.until
-          if (until > now && until < next) next = until
-        }
-        if (next > stamp + 30000) return undefined
-        const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - stamp))
-        return () => window.clearTimeout(timer)
-      }, [threads, now])
-
       const archivedIds = (workspaceState && workspaceState.archivedSessionIds) || []
       const pinnedIds = (workspaceState && workspaceState.pinnedSessionIds) || []
       const archived = useMemo(() => new Set(archivedIds), [archivedIds])
@@ -1932,23 +2008,8 @@ window.__ModuleLoader__.load({
       const isCollapsed = (key) => collapsed[key] === true
       const toggle = (key) => setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }))
 
-      const openRow = useCallback((row) => {
-        if (!row || typeof open !== 'function') return
-        dispatchThread(row.id, { type: 'visit' })
-        open(row.id)
-      }, [open, dispatchThread])
-
-      useSnoozeReminders(saved, threads, byId, workspaceState, t, openRow)
-
-      const settleRow = useCallback((row) => {
-        if (!row || row.status?.running || row.status?.pendingInteraction) return
-        const at = Math.max(Date.now(), row.summary.updatedAt || 0)
-        dispatchThread(row.id, { type: 'settle', at })
-      }, [dispatchThread])
-
-      const unsettleRow = useCallback((row) => {
-        if (row) dispatchThread(row.id, { type: 'unsettle', at: Date.now() })
-      }, [dispatchThread])
+      const settleRow = row => change(row.id, 'settle')
+      const unsettleRow = row => change(row.id, 'unsettle')
 
       const archiveRow = useCallback(async (row, stopActivity) => {
         if (!row || typeof archive !== 'function') return
@@ -2091,21 +2152,14 @@ window.__ModuleLoader__.load({
         }
       }, [createWorkspace, setFilter, t])
 
-      const snoozeRow = useCallback((row, until) => {
-        // The menu can outlive the turn that opened it. Capture the latest facts.
-        const summary = byId[row.id] ?? row.summary
-        const status = statuses.get(row.id) ?? summary
-        dispatchThread(row.id, {
-          type: 'snooze', until, at: Math.max(Date.now(), summary.updatedAt || 0),
-          turn: completedTurn(reading, row.id),
-          running: Boolean(status.running), unread: Boolean(status.completionUnread),
-        })
+      const snoozeRow = (row, until) => {
+        change(row.id, 'snooze', until)
         setMenu(null)
-      }, [byId, statuses, reading, dispatchThread])
-      const wakeRow = useCallback((row) => {
-        dispatchThread(row.id, { type: 'wake', at: Date.now() })
+      }
+      const wakeRow = row => {
+        change(row.id, 'wake')
         setMenu(null)
-      }, [dispatchThread])
+      }
 
       const togglePin = useCallback(async (row) => {
         if (!row) return
@@ -3397,11 +3451,12 @@ window.__ModuleLoader__.load({
     /* ---- plugin body --------------------------------------------------- */
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus'],
       // Unit-test seams only; the ModuleLoader ignores unknown exports.
       __test: { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf, sessionMenuTarget },
       apply(ctx) {
         clientCtx = ctx
+        ctx.provide('threadShelves', { useCatalog })
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'thread-shelves: dictionaries')
         // A Windows rail toggle unmounts the wide tree. Keep the stylesheet
         // stable so that measuring the queues doesn't invalidate the whole page.

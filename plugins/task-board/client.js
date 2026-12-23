@@ -1,0 +1,435 @@
+window.__ModuleLoader__.load({
+  id: '@local/task-board',
+  factory(require) {
+    const React = require('react')
+    const { createElement: h, useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } = React
+    const PANEL = 'local-task-board'
+    const lanes = ['active', 'working', 'snoozed', 'settled']
+    const labels = {
+      title: ['任务看板', 'Task board'], all: ['全部工作区', 'All workspaces'],
+      workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
+      snoozed: ['稍后提醒', 'Snoozed'], settled: ['已收尾', 'Settled'], archived: ['已归档', 'Archived'],
+      auto: ['自动收尾', 'Auto-settled'], missing: ['暂不可用', 'Unavailable'],
+      new: ['新建任务', 'New task'], edit: ['编辑任务', 'Edit task'], name: ['任务名称', 'Task name'],
+      description: ['目标与备注', 'Goals and notes'], save: ['保存', 'Save'], cancel: ['取消', 'Cancel'],
+      close: ['关闭', 'Close'], remove: ['删除任务', 'Delete task'], confirm: ['确认删除', 'Confirm deletion'],
+      keep: ['只删除任务和关联，所有会话都会保留。', 'Only the task and links will be deleted. All sessions will be kept.'],
+      empty: ['这里还没有任务', 'No tasks here yet'],
+      hint: ['新建任务，或在会话上右键选择「添加到任务」。', 'Create a task or right-click a session and choose “Add to task”.'],
+      menu: ['添加到任务…', 'Add to task…'], link: ['添加到任务', 'Add to task'],
+      linked: ['已关联', 'Linked'], sessions: ['关联会话', 'Linked sessions'],
+      more: ['关联已有会话', 'Link existing session'], unlink: ['解除关联', 'Unlink'],
+      start: ['新建关联会话', 'New linked session'], untitled: ['未命名会话', 'Untitled session'],
+      none: ['尚未关联会话', 'No sessions linked'], find: ['搜索任务', 'Search tasks'],
+      search: ['搜索此工作区的会话', 'Search sessions in this workspace'],
+      noMatches: ['没有匹配项', 'No matches'], back: ['返回', 'Back'],
+      loading: ['正在加载…', 'Loading…'], saving: ['正在保存…', 'Saving…'],
+      error: ['未能读取或保存任务，请重试。', 'Could not load or save tasks. Please retry.'],
+      createError: ['无法创建会话，请检查工作区。', 'Could not create a session. Check the workspace.'],
+      linkError: ['已创建会话，但关联未保存。请刷新后重新关联。', 'Session created, but linking failed. Refresh and link it again.'],
+      conflict: ['任务已在其他窗口更改，请刷新后重试。', 'This task changed elsewhere. Refresh and try again.'],
+      reload: ['刷新', 'Refresh'], settle: ['收尾', 'Settle'], wake: ['唤醒', 'Wake'], unsettle: ['重新激活', 'Reactivate'],
+      discard: ['放弃更改并刷新', 'Discard changes and refresh'],
+      unavailable: ['会话或工作区暂不可用，已有记录会保留。', 'Session or workspace unavailable. Existing records are kept.'],
+    }
+    const dictionary = index => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[index]]))
+    function summarize(task, rows) {
+      const counts = { active: 0, working: 0, snoozed: 0, settled: 0, missing: 0, archived: 0 }
+      for (const id of task.sessionIds) {
+        const row = rows.get(id)
+        counts[row?.workspaceId === task.workspaceId ? row.state : 'missing']++
+      }
+      // Never infer completion from incomplete catalog data. Archived sessions
+      // are retained as references and do not compete with live sessions.
+      const lane = counts.missing ? 'active' : lanes.find(key => counts[key]) || 'active'
+      return { lane, counts }
+    }
+
+    function workspaceName(item) {
+      return item.displayTitle || item.path || item.workspaceId
+    }
+
+    function link(task, id) {
+      return { ...task, sessionIds: [...new Set([...task.sessionIds, id])] }
+    }
+
+    function createView() {
+      let state = { workspace: '', target: null, tasks: [], loaded: false, error: '', busy: false }
+      const listeners = new Set()
+      function set(delta) {
+        state = { ...state, ...delta }
+        for (const fn of listeners) fn()
+      }
+      return { set, get: () => state, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) } }
+    }
+
+    async function request(input) {
+      const response = await fetch('/api/local-task-board/tasks', {
+        method: input ? 'POST' : 'GET', cache: 'no-store',
+        headers: { 'x-task-board': '1', 'Content-Type': 'application/json' },
+        body: input && JSON.stringify(input),
+      })
+      if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'error')
+      return response.json()
+    }
+
+    function controller(ctx, send = request) {
+      const view = createView()
+      let generation = 0
+      async function refresh() {
+        if (view.get().busy) return
+        const n = ++generation
+        try {
+          const { tasks } = await send()
+          if (generation === n) view.set({ tasks, loaded: true, error: '' })
+        } catch {
+          if (generation === n) view.set({ error: 'error' })
+        }
+      }
+      async function save(action, task, after, createSession = false) {
+        if (view.get().busy) return
+        generation++
+        view.set({ busy: true, error: '' })
+        let id
+        try {
+          if (createSession) {
+            id = await ctx.sessions.create({ workspaceId: task.workspaceId })
+            task = link(task, id)
+          }
+          const result = await send({ action, task })
+          view.set({ tasks: result.tasks, loaded: true, busy: false })
+          after(result.id)
+        } catch (error) {
+          view.set({ busy: false, error: createSession ? (id ? 'linkError' : 'createError') :
+            error.message === 'conflict' ? 'conflict' : 'error' })
+          return
+        }
+        if (id) ctx.uiWorkspace.openSession(id)
+      }
+      return { view, refresh, save }
+    }
+
+    function install(ctx) {
+      ctx.effect(() => ctx.locale.register(PANEL, { zh: dictionary(0), en: dictionary(1) }), 'task-board: labels')
+      const t = ctx.locale.bind(PANEL)
+      const { view, refresh, save } = controller(ctx)
+      const useView = () => useSyncExternalStore(view.subscribe, view.get)
+      const button = (label, onClick, className = '', disabled = false) =>
+        h('button', { type: 'button', className, onClick, disabled }, label)
+
+      function BoardIcon({ size = 21 }) {
+        return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
+          h('path', { d: 'M8 8v8m4-8v5m4-5v3' }))
+      }
+
+      function SessionMenu({ sessionId, displayTitle, useMenuOpenState }) {
+        const [, setOpen] = useMenuOpenState()
+        return h('button', { type: 'button', role: 'menuitem', onClick: () => {
+          setOpen(false)
+          view.set({ target: { sessionId, displayTitle }, error: '' })
+          ctx.layout.selectPanel(PANEL)
+        } }, t('menu'))
+      }
+
+      function Sidebar() {
+        const { workspace, tasks } = useView()
+        const store = ctx.workspaces.list
+        const { items } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+        function row(id, name) {
+          return h('button', { type: 'button', key: id, title: name, 'aria-pressed': workspace === id,
+            onClick: () => view.set({ workspace: id }) },
+            h('span', null, name), h('small', null, id ? tasks.filter(task => task.workspaceId === id).length : tasks.length))
+        }
+        return h('nav', { className: 'tb-root tb-side', 'aria-label': t('workspace') },
+          h('h3', null, t('title')), row('', t('all')), h('h4', null, t('workspace')),
+          items.map(item => row(item.workspaceId, workspaceName(item))))
+      }
+
+      function Modal({ title, close, children }) {
+        const ref = useRef(null)
+        useLayoutEffect(() => {
+          const dialog = ref.current
+          dialog.showModal()
+          dialog.querySelector('input, textarea, [data-first]')?.focus()
+          return () => dialog.close()
+        }, [])
+        return h('dialog', { className: 'tb-modal', ref, 'aria-label': title,
+          onCancel: event => { event.preventDefault(); close() } },
+          h('header', null, h('h3', null, title), h('button', { type: 'button', 'aria-label': t('close'),
+            onClick: close, className: 'tb-cross' }, '×')), children)
+      }
+
+      function Editor({ draft, items, submit, close }) {
+        const [title, setTitle] = useState(draft.title)
+        const [description, setDescription] = useState(draft.description)
+        const [workspaceId, setWorkspace] = useState(draft.workspaceId)
+        return h('form', { onSubmit: event => {
+          event.preventDefault()
+          if (title.trim() && workspaceId) submit({ ...draft, title, description, workspaceId })
+        } },
+        h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
+          onChange: e => setTitle(e.target.value) })),
+        h('label', null, t('workspace'), h('select', { value: workspaceId, disabled: !!draft.id || !!draft.sessionIds.length,
+          onChange: e => setWorkspace(e.target.value) },
+          !items.some(w => w.workspaceId === workspaceId) && h('option', { value: workspaceId }, t('missing')),
+          items.map(w => h('option', { key: w.workspaceId, value: w.workspaceId }, workspaceName(w))))),
+        h('label', null, t('description'), h('textarea', { rows: 5, maxLength: 8000, value: description,
+          onChange: e => setDescription(e.target.value) })),
+        h('footer', null, button(t('cancel'), close),
+          h('button', { className: 'tb-primary', type: 'submit', disabled: !title.trim() || !workspaceId }, t('save'))))
+      }
+
+      function Picker({ model, task, select, back }) {
+        const [query, setQuery] = useState('')
+        const rows = [...model.rows.values()].filter(row => row.workspaceId === task.workspaceId
+          && row.state !== 'archived' && !task.sessionIds.includes(row.id)
+          && (row.title || t('untitled')).toLowerCase().includes(query.trim().toLowerCase()))
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        return h(React.Fragment, null,
+          h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'),
+            value: query, onChange: e => setQuery(e.target.value) }),
+          h('div', { className: 'tb-list' }, rows.length ? rows.map(row => h('button', { type: 'button', key: row.id,
+            onClick: () => select(row.id) }, h('span', null, row.title || t('untitled') + ' · ' + row.id.slice(-6)), h('small', null, t(row.state))))
+            : h('p', null, t('noMatches'))), h('footer', null, button(t('back'), back)))
+      }
+
+      function Details({ task, model, go, update, close }) {
+        const available = model.workspaces.some(w => w.workspaceId === task.workspaceId)
+        return h(React.Fragment, null,
+          task.description && h('p', { className: 'tb-notes' }, task.description),
+          h('header', null, h('h4', null, t('sessions') + ' · ' + task.sessionIds.length),
+            button(t('more'), () => go('more'), '', !available)),
+          !available && h('p', null, t('unavailable')),
+          h('div', { className: 'tb-list' }, !task.sessionIds.length && h('p', null, t('none')),
+            task.sessionIds.map(id => {
+              const row = model.rows.get(id)
+              const state = row?.workspaceId === task.workspaceId ? row.state : 'missing'
+              const action = { active: 'settle', settled: 'unsettle', snoozed: 'wake' }[state]
+              return h('div', { key: id, className: 'tb-line' },
+                h('button', { type: 'button', title: row?.title || id, disabled: ['missing', 'archived'].includes(state),
+                  onClick: () => { close(); model.open(id) } },
+                  h('span', null, row?.title || (row ? t('untitled') : id)),
+                  h('small', null, t(row?.autoSettled && state === 'settled' ? 'auto' : state))),
+                action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
+                button(t('unlink'), () => update({ ...task, sessionIds: task.sessionIds.filter(other => other !== id) })))
+            })),
+          h('footer', null, button(t('remove'), () => go('remove'), 'tb-remove'),
+            button(t('edit'), () => go('edit')), button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
+      }
+
+      function Card({ task, counts, name, open }) {
+        return h('button', { className: 'tb-card', type: 'button', onClick: open },
+          h('small', null, name), h('strong', null, task.title),
+          task.description && h('span', { className: 'tb-excerpt' }, task.description),
+          h('span', { className: 'tb-counts' }, !task.sessionIds.length ? t('none')
+            : Object.keys(counts).filter(key => counts[key]).map(key =>
+              h('span', { key, 'data-state': key }, h('i'), t(key) + ' ' + counts[key]))))
+      }
+
+      function Board() {
+        const model = ctx.threadShelves.useCatalog()
+        const { loaded, tasks, target, workspace, busy, error } = useView()
+        const [page, setPage] = useState(null)
+        const [query, setQuery] = useState('')
+        const spaces = model.workspaces
+        const names = new Map(spaces.map(w => [w.workspaceId, workspaceName(w)]))
+        const scope = names.has(workspace) ? workspace : ''
+        useEffect(() => {
+          refresh()
+          const onFocus = () => { if (!view.get().error) refresh() }
+          window.addEventListener('focus', onFocus)
+          return () => window.removeEventListener('focus', onFocus)
+        }, [])
+        useEffect(() => {
+          if (target) {
+            setPage({ mode: 'link', target })
+            view.set({ target: null })
+          }
+        }, [target])
+        const close = () => {
+          if (view.get().busy) return
+          if (view.get().loaded) view.set({ error: '' })
+          setPage(null)
+        }
+        const detail = id => setPage({ mode: 'detail', id })
+        const task = tasks.find(item => item.id === page?.id)
+        const update = next => save('save', next, detail)
+        const create = row => setPage({ mode: 'new', draft: {
+          workspaceId: row?.workspaceId || scope || spaces[0]?.workspaceId || '',
+          title: (row?.title || '').slice(0, 160), description: '', sessionIds: row ? [row.id] : [],
+        } })
+        const reveal = (next, id) => {
+          if (scope && scope !== next.workspaceId) view.set({ workspace: next.workspaceId })
+          if (!(next.title + ' ' + next.description).toLowerCase().includes(query.trim().toLowerCase())) setQuery('')
+          detail(id)
+        }
+        const ready = loaded && model.ready
+        const alert = error && h('div', { className: 'tb-alert', role: 'alert' }, t(error),
+          button(t(page?.draft ? 'discard' : 'reload'), () => { setPage(null); refresh() }))
+        function content() {
+          // Preserve draft text while the Host refreshes either catalog.
+          if (page.draft) return h(Editor, { draft: page.draft, items: spaces, close,
+            submit: next => save(next.id ? 'save' : 'create', next, id => reveal(next, id)) })
+          if (!ready) return !error && h('p', null, t('loading'))
+          if (page.mode === 'link') {
+            const row = model.rows.get(page.target.sessionId)
+            if (!row || row.state === 'archived') return h('p', null, t('unavailable'))
+            return h(React.Fragment, null,
+              h('p', null, row.title || page.target.displayTitle || t('untitled')),
+              h('div', { className: 'tb-list' }, tasks.filter(item => item.workspaceId === row.workspaceId).map(item => {
+                const linked = item.sessionIds.includes(row.id)
+                return h('button', { type: 'button', key: item.id, onClick: () => linked ? reveal(item, item.id)
+                  : save('save', link(item, row.id), id => reveal(item, id)) },
+                  h('span', null, item.title), linked && h('small', null, t('linked')))
+              })), h('footer', null, button(t('new'), () => create(row), 'tb-primary')))
+          }
+          if (!task) return h('p', null, t('unavailable'))
+          if (page.mode === 'remove') return h(React.Fragment, null, h('strong', null, task.title), h('p', null, t('keep')),
+            h('footer', null, button(t('cancel'), () => detail(task.id)),
+              button(t('confirm'), () => save('delete', page.original, () => setPage(null)), 'tb-remove')))
+          if (page.mode === 'more') return h(Picker, { model, task, back: () => detail(task.id),
+            select: id => update(link(task, id)) })
+          return h(Details, { task, model, update, close,
+            go: mode => setPage({ mode, id: task.id, original: task, draft: mode === 'edit' ? task : undefined }) })
+        }
+        const groups = Object.fromEntries(lanes.map(key => [key, []]))
+        const needle = query.trim().toLowerCase()
+        const visible = tasks.filter(item => (!scope || item.workspaceId === scope)
+          && (item.title + ' ' + item.description).toLowerCase().includes(needle))
+        for (const item of visible) {
+          const { lane, counts } = summarize(item, model.rows)
+          groups[lane].push(h(Card, { key: item.id, task: item, counts, name: names.get(item.workspaceId) || t('missing'),
+            open: () => detail(item.id) }))
+        }
+        return h('section', { className: 'tb-root tb-board', 'aria-label': t('title') },
+          h('header', { className: 'tb-tools' },
+            h('h2', null, t('title')),
+            h('select', { value: scope, 'aria-label': t('workspace'), onChange: e => view.set({ workspace: e.target.value }) },
+              h('option', { value: '' }, t('all')), spaces.map(item =>
+                h('option', { key: item.workspaceId, value: item.workspaceId }, workspaceName(item)))),
+            h('input', { type: 'search', value: query, placeholder: t('find'), 'aria-label': t('find'),
+              onChange: e => setQuery(e.target.value) }),
+            button('＋ ' + t('new'), () => create(), 'tb-primary', !ready || !spaces.length)),
+          !page && alert,
+          !ready ? !error && h('p', null, t('loading')) :
+            !visible.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle ? 'noMatches' : 'empty')),
+              !needle && h('p', null, t(spaces.length ? 'hint' : 'unavailable'))) :
+              h('div', { className: 'tb-lanes' }, lanes.map(key =>
+                h('section', { key, 'data-state': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
+                  h('div', { className: 'tb-cards' }, groups[key])))),
+          page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') : t(page.mode) },
+            alert, busy && h('p', { role: 'status' }, t('saving')),
+            h('fieldset', { disabled: busy || !ready }, content())))
+      }
+
+      const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
+      slot({ name: 'main', key: PANEL, locale: PANEL }, Board)
+      slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
+      slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
+      // Both sidebar-compact and the standard shell render this entry.
+      slot({ name: 'sidebar.panellist', id: PANEL, order: 30, locale: PANEL, label: () => t('title') }, BoardIcon)
+      slot({ name: 'sidebar.workspaces.session.menu.item', id: PANEL, order: 500 }, SessionMenu)
+      ctx.effect(() => {
+        const style = document.createElement('style')
+        style.textContent = CSS
+        document.head.appendChild(style)
+        return () => style.remove()
+      }, 'task-board: styles')
+    }
+
+    const CSS = `
+.tb-root {
+  --tb-text: var(--dsw-alias-label-primary);
+  --tb-sub: var(--dsw-alias-label-secondary);
+  --tb-line: var(--dsw-alias-border-l4);
+  --tb-accent: var(--dsw-alias-state-business-primary);
+  --tb-hover: var(--dsw-alias-interactive-bg-hover);
+  color: var(--tb-text); font-size: 13px; line-height: 1.5; min-width: 0; min-height: 0;
+}
+.tb-root, .tb-root * { box-sizing: border-box; }
+.tb-root :is(h2,h3,h4,p,fieldset) { margin: 0; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+.tb-root :is(h2,h3,h4,strong) { font-weight: 600; }
+.tb-root h2 { font-size: 19px; margin-right: auto; }
+.tb-root h3 { font-size: 15px; }
+.tb-root h4, .tb-root small { font-size: 12px; font-weight: 500; color: var(--tb-sub); }
+.tb-root :is(button,input,select,textarea) {
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--tb-line);
+  border-radius: 8px; padding: 7px 10px; min-width: 0;
+}
+.tb-root button { cursor: pointer; }
+.tb-root button:enabled:hover { background: var(--tb-hover); }
+.tb-root :disabled { opacity: .56; cursor: default; }
+.tb-root :focus-visible { outline: 2px solid var(--tb-accent); outline-offset: -2px; }
+.tb-root button.tb-primary { background: var(--tb-accent); color: var(--dsw-alias-bg-base); border-color: transparent; }
+.tb-root button.tb-primary:enabled:hover { background: var(--tb-accent); filter: brightness(1.1); }
+.tb-root button.tb-primary:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+.tb-root .tb-remove { color: var(--dsw-alias-state-error-primary, var(--tb-text)); margin-right: auto; }
+.tb-root :is(header,footer), .tb-side button, .tb-line, .tb-list button, .tb-counts, .tb-counts span, .tb-lanes h3 {
+  display: flex; align-items: center; gap: 8px;
+}
+.tb-root header, .tb-side button, .tb-list button { justify-content: space-between; }
+.tb-side, .tb-board { height: 100%; width: 100%; flex: 1; }
+.tb-side { padding: 16px 10px; overflow: auto; }
+.tb-side h3, .tb-side h4 { padding: 6px 10px 12px; }
+.tb-side h4 { margin-top: 16px; }
+.tb-side button { border-color: transparent; width: 100%; text-align: start; }
+.tb-side button[aria-pressed=true] { background: var(--tb-hover); font-weight: 600; }
+.tb-side span, .tb-list button span, .tb-card small {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.tb-board { display: flex; flex-direction: column; overflow: hidden; gap: 18px; padding: 22px 22px 14px; }
+.tb-tools { flex-wrap: wrap; }
+.tb-tools input { width: 160px; max-width: 100%; }
+.tb-tools select { max-width: min(200px,100%); text-overflow: ellipsis; }
+.tb-empty { margin: auto; text-align: center; padding: 24px; }
+.tb-empty p { margin-top: 8px; color: var(--tb-sub); }
+.tb-lanes { flex: 1; display: grid; grid-template-columns: repeat(4,minmax(212px,1fr)); gap: 14px; overflow-x: auto; min-height: 0; }
+.tb-lanes section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.tb-lanes h3 { padding: 4px 5px 12px; font-size: 13px; }
+.tb-root [data-state=active] { --dot: var(--tb-accent); }
+.tb-root [data-state=working] { --dot: var(--dsw-alias-state-success-primary, var(--tb-accent)); }
+.tb-root [data-state=snoozed] { --dot: var(--dsw-alias-state-warning-primary, var(--tb-sub)); }
+.tb-root [data-state=settled], .tb-root [data-state=archived], .tb-root [data-state=missing] { --dot: var(--dsw-alias-label-caption); }
+.tb-root i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+.tb-cards { flex: 1; overflow-y: auto; border-radius: 12px; padding: 7px; background: color-mix(in srgb,var(--tb-text) 4%,transparent); }
+.tb-root .tb-card {
+  display: flex; flex-direction: column; align-items: stretch; text-align: start; gap: 6px;
+  width: 100%; background: var(--dsw-alias-bg-elevated); padding: 12px; border-radius: 10px; margin-bottom: 8px;
+}
+.tb-card:enabled:hover { border-color: var(--tb-accent); }
+.tb-card strong { font-size: 14px; overflow-wrap: anywhere; }
+.tb-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--tb-sub); }
+.tb-counts { margin-top: 6px; gap: 5px 10px; flex-wrap: wrap; font-size: 12px; color: var(--tb-sub); }
+.tb-counts span { gap: 4px; }
+.tb-counts i { width: 6px; height: 6px; }
+.tb-modal {
+  background: var(--dsw-alias-bg-elevated); color: var(--tb-text); font: inherit;
+  width: min(500px,90vw); max-height: 85vh; border: 1px solid var(--tb-line);
+  padding: 20px; margin: auto; border-radius: 16px; overflow: auto;
+}
+.tb-modal::backdrop { background: var(--dsw-alias-bg-mask-1); }
+.tb-modal header { margin-bottom: 14px; }
+.tb-modal .tb-cross { border: 0; font-size: 19px; padding: 1px 8px; flex: none; }
+.tb-modal label { display: block; color: var(--tb-sub); margin: 12px 0; }
+.tb-modal :is(input,textarea,select) { display: block; margin-top: 6px; width: 100%; color: var(--tb-text); }
+.tb-modal textarea { resize: vertical; }
+.tb-modal footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
+.tb-modal p { margin: 10px 0; color: var(--tb-sub); }
+.tb-modal .tb-notes { white-space: pre-wrap; max-height: 22vh; overflow: auto; }
+.tb-list { max-height: 38vh; overflow: auto; margin-top: 8px; }
+.tb-line { border-bottom: 1px solid var(--tb-line); flex-wrap: wrap; }
+.tb-list button { border: none; text-align: start; }
+.tb-list > button { width: 100%; }
+.tb-line button:first-child { flex: 1 1 120px; }
+.tb-list small { flex: none; }
+.tb-alert { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+`
+    return {
+      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
+      apply: install,
+      __test: { summarize, link, controller },
+    }
+  },
+})

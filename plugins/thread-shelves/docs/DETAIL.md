@@ -212,6 +212,12 @@ a newer activity timestamp, it reopens. Unsettle and the shelf's Archive action 
 Cleanup for missing manual snoozes, keep-active overrides, and wake markers waits for the first successful
 Session list pull.
 
+## Shared session state for task-board
+
+A Client plugin that injects `threadShelves` can call `ctx.threadShelves.useCatalog()` from a React component. The hook returns `ready`, `workspaces`, a `rows` Map keyed by Session id, `open(id)`, and `change(id, action, until?)`. Supported actions are `settle`, `unsettle`, `snooze` (absolute milliseconds or zero for manual wake), and `wake`. Archived sessions cannot be changed here.
+
+The hook covers all workspaces and ignores sidebar search and animation delays. It shares the sidebar lifecycle store, including deadline processing when the task board replaces the entire sidebar. Consumers should keep links to temporarily missing rows. The board owns its task records and never imports the session list as tasks.
+
 ## Page takeover: `threadShelves.sidebar`
 
 The shelves are the column's default occupant, but a main page can claim the

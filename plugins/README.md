@@ -14,6 +14,7 @@
 | 上下文 | [dsh-context-adblock](dsh-context-adblock/) | 隐藏 `dsh-context` 的推广卡片，依赖其界面结构和接口路径。 |
 | 会话 | [@michengai/dsh-archive-manager](https://www.npmjs.com/package/@michengai/dsh-archive-manager) | 归档、恢复、收藏和永久删除会话，诊断损坏的会话日志。 |
 | 会话 | [thread-shelves](thread-shelves/docs/DETAIL.md) | 按会话状态组织侧栏，支持搜索和工作区筛选，替换默认的工作区分组。 |
+| 工作流 | [task-board](task-board/) | 手动创建任务或从会话右键菜单关联，按会话状态自动分列。依赖 sidebar-compact 和 thread-shelves 1.1.0 以上版本。 |
 | 工作流 | [catalog-entry-copy](catalog-entry-copy/) | 在已安装插件的详情页点击「复制清单条目」，选择分类后复制 JSON。 |
 | 工作流 | [dsh-notify-me](https://www.npmjs.com/package/dsh-notify-me) | 提供系统通知、标题标记、声音提醒和外部推送。 |
 
