@@ -138,11 +138,11 @@
       "versions": [
         {
           "version": "1.0.0",
-          "publishTimestamp": 1798016194,
+          "publishTimestamp": 1798030770,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "commit": "25a31c133769b82dcede80645ac19a5c13a2bb21",
             "path": "plugins/file-browser"
           }
         }
