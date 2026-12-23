@@ -14,6 +14,14 @@
 
 所有插件都按功能填写 `category`。可选值见 [plugins.json](../../catalog/plugins.json) 的 `metadata.categories`。例如，侧栏插件统一使用 `ui`。构建脚本根据包名确定安装来源，`@local/` 指向本仓库的 Git 子目录，其余包从 npm 获取。
 
+## 维护「发现」页图标
+
+构建时将 SVG 内嵌到订阅索引的 `icon` 字段，刷新索引就能加载图标。每个图标上限为 32 KiB，建议按 36 × 36 像素检查浅色和深色背景下的效果。
+
+- 仓库内的插件通过 `package.json` 的 `exports["./icon"]` 导出 `./icon.svg` 时，使用该插件发布提交中的图标。
+- 其他插件使用 `tools/plugin-index/icons/<包名>.svg`。带作用域的包保留目录层级，例如 `tools/plugin-index/icons/@nagi-ovo/dsh-visualize.svg`。这些是目录专用图标，不改变已安装插件的资源。
+- 缺少图标时自动生成带包名缩写的色块。添加插件仍只需包名和分类。后续可单独提交 SVG 触发索引更新。
+
 ## 更新仓库内的插件
 
 1. 在 `plugins/<目录名>` 中修改源码。发布新版本时更新 `package.json` 的版本，保留 `private: true`。

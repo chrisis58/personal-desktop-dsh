@@ -23,6 +23,21 @@ test('local bundles are private, self-contained packages', async () => {
   }
 })
 
+test('Discover icons are distinct, self-contained SVGs within the DSH size limit', async () => {
+  const { plugins } = await json('catalog/plugin-index.json')
+  const seen = new Set()
+  for (const { name, icon } of plugins) {
+    assert.match(icon, /^data:image\/svg\+xml;base64,[a-zA-Z0-9+/]+=*$/, name)
+    const bytes = Buffer.from(icon.split(',')[1], 'base64')
+    assert.ok(bytes.length <= 32 * 1024, name)
+    const svg = bytes.toString('utf8')
+    assert.match(svg, /^<svg\b[^>]*\bviewBox="[^"]+"[^>]*>[\s\S]*<\/svg>$/, name)
+    assert.doesNotMatch(svg, /<(?:script|foreignObject|image)\b|\bhref\s*=\s*["'](?!#)|url\((?!#)/i, name)
+    assert.ok(!seen.has(svg), 'Duplicate icon for ' + name)
+    seen.add(svg)
+  }
+})
+
 test('Discover covers all local packages and the curated npm releases', async () => {
   const config = await json('catalog/plugins.json')
   const index = await json('catalog/plugin-index.json')

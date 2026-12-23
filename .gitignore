@@ -16,6 +16,7 @@
 !/tools/plugin-index/
 /tools/plugin-index/*
 !/tools/plugin-index/build-index.mjs
+!/tools/plugin-index/icons/
 !/tools/plugin-index/build.ps1
 !/tools/plugin-index/README.md
 !/tools/plugin-index/package.json
