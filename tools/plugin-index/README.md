@@ -2,6 +2,14 @@
 
 [plugins.json](../../catalog/plugins.json) 是手工维护的清单。[plugin-index.json](../../catalog/plugin-index.json) 由脚本生成，供 DSH 订阅。
 
+## 自动更新
+
+[Update plugin catalog](../../.github/workflows/catalog.yml) 在 `main` 上运行。
+
+- 修改插件、清单、构建脚本、测试或工作流后推送，自动刷新 Git 引用并查询新增的 npm 包。已有 npm 包的版本保持不变。
+- 每周一北京时间 09:17 计划刷新全部 npm 包版本。如需提前刷新，在 GitHub 的「Actions → Update plugin catalog」中选择「Run workflow」，使用 `main` 分支。
+- 校验和测试通过后，机器人只提交有变化的 `catalog/plugin-index.json`。构建失败会保留上一次的索引。工作流不会向 npm 发布包，也不会在本机安装或升级插件。
+
 ## 更新自用插件
 
 1. 在 `plugins/<目录名>` 中修改源码。发布新版本时更新 `package.json` 的版本，保留 `private: true`。

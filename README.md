@@ -7,6 +7,7 @@
 - [自用插件清单与安装说明](plugins/README.md)
 - [插件清单](catalog/plugins.json) 和 [DSH 订阅索引](catalog/plugin-index.json)
 - [索引构建与维护](tools/plugin-index/README.md)
+- [自动更新工作流](.github/workflows/catalog.yml)
 - [回归测试](tests/)
 
 ## 订阅插件索引
@@ -19,7 +20,7 @@ https://raw.githubusercontent.com/chrisis58/personal-desktop-dsh/main/catalog/pl
 
 ## 开发与检查
 
-使用 Node.js 20 或更高版本运行 `node --test tests`。个别集成测试的额外要求见[插件说明](plugins/README.md)。
+使用 Node.js 24 运行 `node --test "tests/*.test.cjs" "tests/*.test.mjs"`。个别集成测试的额外要求见[插件说明](plugins/README.md)。
 
 在安装 DSH 的 Windows 电脑上，可用 PowerShell 7 运行 `./tools/plugin-index/build.ps1 -Check` 离线校验索引。
 

@@ -1,0 +1,68 @@
+name: Update plugin catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - 'catalog/plugins.json'
+      - 'tools/plugin-index/**'
+      - 'tests/**'
+      - '.github/workflows/catalog.yml'
+  schedule:
+    # Monday 09:17 in China (UTC+8).
+    - cron: '17 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-main
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the DSH parser
+        working-directory: tools/plugin-index
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build catalog
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            node tools/plugin-index/build-index.mjs --reuse-npm
+          else
+            node tools/plugin-index/build-index.mjs
+          fi
+      - name: Validate catalog and run plugin tests
+        run: |
+          node tools/plugin-index/build-index.mjs --check
+          node --test tests/*.test.cjs tests/*.test.mjs
+          git diff --check -- catalog/plugin-index.json
+      - name: Commit only the generated index when it changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- catalog/plugin-index.json
+          if git diff --cached --quiet -- catalog/plugin-index.json; then
+            echo "Catalog is up to date."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh DSH plugin catalog' -- catalog/plugin-index.json
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
