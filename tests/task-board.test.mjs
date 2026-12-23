@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -404,11 +404,20 @@ const collaboration = {
   ],
 }
 
-function registry() {
+async function project(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-change-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return registry(await realpath(dir))
+}
+
+const createChange = task => ({ action: 'scaffold', task: { ...task, changeId: 'add-import', goal: 'Test' } })
+
+function registry(path) {
   return {
     archivedSessionIds: [],
     headers: [{ id: 'dev' }, { id: 'review' }, { id: 'test' }, { id: 'other' }],
-    get(id) { return id === 'w' ? { getSessionHeaders: () => this.headers } : undefined },
+    list() { return [this.get('w')] },
+    get(id) { return id === 'w' ? { id, path, getSessionHeaders: () => this.headers } : undefined },
   }
 }
 
@@ -486,10 +495,10 @@ test('old links stay quiet, member edits survive reopening, unlink and delete wi
   assert.equal(board.context('dev', workspace), '')
 })
 
-function route(storageDomain, systemPrompt) {
+function route(storageDomain, systemPrompt, workspaceRegistry) {
   let handler, provider
   const dispose = []
-  const ready = apply({ storageDomain, workspaceRegistry: registry(),
+  const ready = apply({ storageDomain, workspaceRegistry,
     systemPrompt: systemPrompt ?? { context(source) { provider = source } },
     connection: { fetch: { register: route => { handler = route.fetch; return () => {} } } },
     effect(fn) { dispose.push(fn()) },
@@ -503,20 +512,21 @@ function route(storageDomain, systemPrompt) {
   }
 }
 
-test('host and context share one open domain, no automatic task creation, disposal closes storage', async () => {
+test('host and context share one open domain, no automatic task creation, disposal closes storage', async t => {
   let opens = 0, closes = 0
   const table = makeTable()
   const api = route({ async open(spec) {
     assert.match(spec.name, /^[a-z][a-z0-9_]*$/)
     opens++
     return { table: () => table, close() { closes++ } }
-  } })
+  } }, undefined, await project(t))
   await api.ready
   assert.equal(opens, 1)
   await Promise.all([api.call(), api.call()])
   assert.equal(opens, 1)
   assert.equal(table.size, 0)
-  assert.equal((await api.call({ action: 'create', task: draft })).status, 200)
+  assert.equal((await api.call({ action: 'create', task: draft })).status, 400)
+  assert.equal((await api.call(createChange(link(draft, 'dev')))).status, 200)
   assert.equal(table.size, 1)
   await api.close()
   assert.equal(closes, 1)
@@ -524,7 +534,7 @@ test('host and context share one open domain, no automatic task creation, dispos
 })
 
 test('installed DSH refreshes literal task context and its native tool delivers to a test inbox',
-  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
     const root = join(process.env.DSH_INSTALL_DIR, '..')
     const { Context, Service } = require(join(root, 'cordis'))
     const { SystemPrompt, renderContextSnapshot } = require(join(root, 'dsh-system-prompt/lib/index.js'))
@@ -535,10 +545,10 @@ test('installed DSH refreshes literal task context and its native tool delivers 
     const prompt = new SystemPrompt(ctx, { includeHarnessIdentity: false, personaPrefix: empty, personaSuffix: empty })
     await prompt[Service.init]()
     const table = makeTable()
-    const api = route({ async open() { return { table: () => table, close() {} } } }, prompt)
+    const api = route({ async open() { return { table: () => table, close() {} } } }, prompt, await project(t))
     await api.ready
     try {
-      const { tasks: [task] } = await (await api.call({ action: 'create', task: collaboration })).json()
+      const { tasks: [task] } = await (await api.call(createChange(collaboration))).json()
       const input = { session: { id: 'dev' } }
       const initial = await prompt.assemble(input)
       const snapshot = renderContextSnapshot(initial)
@@ -547,6 +557,7 @@ test('installed DSH refreshes literal task context and its native tool delivers 
       assert.doesNotMatch(renderContextSnapshot(await prompt.assemble({ session: { id: 'other' } })), /Task Board/)
       assert.doesNotMatch(renderContextSnapshot(await prompt.assemble()), /Task Board/)
       const [details] = JSON.parse(snapshot.trim().split('\n').at(-1))
+      assert.equal(details.openspec.path, 'openspec/changes/add-import/')
       const inbox = []
       let tool
       control.apply({
@@ -568,7 +579,8 @@ test('installed DSH refreshes literal task context and its native tool delivers 
       const refreshed = renderContextSnapshot(prompt.refreshContext(initial, input))
       assert.match(refreshed, /Updated/)
       assert.doesNotMatch(refreshed, /Developer|review|{{order}}/)
-      await api.call({ action: 'delete', task: updated })
+      assert.equal((await api.call({ action: 'delete', task: updated })).status, 400)
+      await api.call({ action: 'save', task: plugin.__test.unlink(updated, 'dev') })
       assert.doesNotMatch(renderContextSnapshot(prompt.refreshContext(initial, input)), /Task Board/)
     } finally {
       await api.close()
@@ -580,15 +592,16 @@ test('installed DSH domain and JSON backend survive reopen', { skip: !process.en
   const { DomainFacility, defineDomain } = require(join(root, '../dsh-storage-domain/lib/index.js'))
   const { JsonStorageBackend } = require(join(root, '../dsh-storage-json/lib/index.js'))
   const dir = await mkdtemp(join(tmpdir(), 'dsh-task-board-'))
+  const workspace = registry(await realpath(dir))
   function instance() {
     const backend = new JsonStorageBackend(dir)
     const domain = new DomainFacility({ storage: { backend: { get: () => backend } },
       emit() {}, logger: console }, { backend: 'json' })
-    return route({ open: spec => domain.open(defineDomain(spec)) })
+    return route({ open: spec => domain.open(defineDomain(spec)) }, undefined, workspace)
   }
   try {
     const api = instance()
-    const created = await api.call({ action: 'create', task: collaboration })
+    const created = await api.call(createChange(collaboration))
     assert.equal(created.status, 200)
     const { tasks } = await created.json()
     await api.close()

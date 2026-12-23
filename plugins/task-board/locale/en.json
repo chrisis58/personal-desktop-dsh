@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Task board",
-    "description": "Assign roles, choose contacts and share prompts with linked sessions. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
+    "description": "Track OpenSpec changes by session status with roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
   }
 }

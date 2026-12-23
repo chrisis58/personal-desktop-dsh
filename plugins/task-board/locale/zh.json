@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "任务看板",
-    "description": "关联会话并跟踪任务进度，配置成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+    "description": "按关联会话状态展示 OpenSpec 变更，保留成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
   }
 }

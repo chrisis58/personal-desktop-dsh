@@ -10,13 +10,31 @@ window.__ModuleLoader__.load({
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
       snoozed: ['稍后提醒', 'Snoozed'], settled: ['已收尾', 'Settled'], archived: ['已归档', 'Archived'],
       auto: ['自动收尾', 'Auto-settled'], missing: ['暂不可用', 'Unavailable'],
-      new: ['新建任务', 'New task'], edit: ['编辑任务', 'Edit task'], name: ['任务名称', 'Task name'],
-      description: ['目标与备注', 'Goals and notes'], save: ['保存', 'Save'], cancel: ['取消', 'Cancel'],
+      new: ['新建变更', 'New change'], edit: ['协作设置', 'Collaboration'], name: ['提案标题', 'Proposal title'],
+      description: ['本地备注', 'Private notes'], save: ['保存', 'Save'], cancel: ['取消', 'Cancel'],
+      slug: ['变更 ID', 'Change ID'], goal: ['变更原因', 'Why'], change: ['变更', 'Changes'],
+      archive: ['归档记录', 'Archives'], legacy: ['待迁移', 'To migrate'], bind: ['绑定变更', 'Bind change'],
+      explore: ['探索需求', 'Explore'], direct: ['直接创建', 'Create directly'], openDraft: ['打开会话草稿', 'Open draft'],
+      exploreHelp: ['在工作区打开一份未发送的 OpenSpec 探索草稿。正式创建 Change 后才会出现在看板。', 'Prepare an unsent OpenSpec exploration. A card appears only after a Change exists.'],
+      explorePrompt: ['请按 OpenSpec explore 工作流探索以下需求。先分析代码、澄清范围和验收标准，等我确认后再创建 Change，暂不修改文件。', 'Use OpenSpec explore to investigate the following request. Clarify scope and acceptance criteria. Wait for confirmation before creating a change or editing files.'],
+      slugHint: ['以小写字母开头，用短横线分词，如 add-excel-import', 'Lowercase kebab-case, e.g. add-excel-import'],
+      writes: ['仅新建 spec-driven 变更目录、.openspec.yaml 和 proposal.md 草稿。缺少的 OpenSpec 基础目录会一并创建。', 'Creates a spec-driven change with .openspec.yaml and a proposal.md draft, including missing OpenSpec directories.'],
+      selectChange: ['选择此工作区中尚未绑定协作信息的变更。原有会话、角色、通讯录和提示词都会保留。', 'Pick a change in this workspace without an existing binding. Sessions, roles, contacts and prompts are preserved.'],
+      unavailableChange: ['原变更未找到，已保留协作记录。请检查目录或重新绑定。', 'Change not found. Its settings are retained. Check the folder or rebind.'],
+      duplicate: ['变更目录已存在，请使用其他 ID 或刷新看板。', 'Change directory exists. Choose another ID or refresh.'],
+      invalidChange: ['请检查变更 ID 和提案标题。', 'Check the change ID and proposal title.'],
+      unsafe: ['无法安全访问该 OpenSpec 路径，请检查目录链接。', 'Cannot use this OpenSpec path. Check directory links.'],
+      oversize: ['文档过大，请在项目中查看。', 'Documents too large. Open them in the project.'],
+      scanError: ['部分 OpenSpec 目录无法读取，请检查权限、文件大小或目录链接。', 'Some OpenSpec folders could not be read. Check permissions, file sizes and links.'],
+      initialize: ['此工作区尚无 openspec/changes。可在项目中运行 openspec init，或直接创建首个变更草稿。', 'No openspec/changes directory. Run openspec init in the project or create a first draft.'],
+      files: ['变更文档', 'Documents'], noFiles: ['暂无标准文档', 'No standard documents yet'],
+      checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'], complete: ['清单已完成 · 待归档', 'Checklist done · unarchived'],
+      history: ['已归档，仅供查阅。', 'Archived. Read only.'], refresh: ['刷新变更', 'Refresh changes'],
       close: ['关闭', 'Close'], remove: ['删除任务', 'Delete task'], confirm: ['确认删除', 'Confirm deletion'],
       keep: ['只删除任务和关联，所有会话都会保留。', 'Only the task and links will be deleted. All sessions will be kept.'],
-      empty: ['这里还没有任务', 'No tasks here yet'],
-      hint: ['新建任务，或在会话上右键选择「添加到任务」。', 'Create a task or right-click a session and choose “Add to task”.'],
-      menu: ['添加到任务…', 'Add to task…'], link: ['添加到任务', 'Add to task'],
+      empty: ['暂无 OpenSpec 变更', 'No OpenSpec changes'],
+      hint: ['从新建变更开始，或在项目的 openspec/changes 中创建 Change。', 'Create a change here or in the project’s openspec/changes folder.'],
+      menu: ['关联 OpenSpec 变更…', 'Link to OpenSpec change…'], link: ['关联 OpenSpec 变更', 'Link to OpenSpec change'],
       linked: ['已关联', 'Linked'], sessions: ['任务成员', 'Task members'],
       shared: ['共享提示词', 'Shared prompt'], sharedHint: ['写给所有关联会话。原有备注不会共享。', 'For all linked sessions. Notes stay private.'],
       sharedOn: ['将共享提示词传给新成员', 'New members receive the shared prompt'],
@@ -32,6 +50,7 @@ window.__ModuleLoader__.load({
       none: ['尚未关联会话', 'No sessions linked'], find: ['搜索任务', 'Search tasks'],
       search: ['搜索此工作区的会话', 'Search sessions in this workspace'],
       noMatches: ['没有匹配项', 'No matches'], back: ['返回', 'Back'],
+      noChoices: ['暂无可关联的变更，可在此新建。', 'No eligible changes. Create one here.'],
       loading: ['正在加载…', 'Loading…'], saving: ['正在保存…', 'Saving…'],
       outdated: ['请将 thread-shelves 更新到 1.1.1 或更高版本并重新加载 DSH。', 'Update thread-shelves to 1.1.1 or later and reload DSH.'],
       error: ['未能读取或保存任务，请重试。', 'Could not load or save tasks. Please retry.'],
@@ -53,6 +72,10 @@ window.__ModuleLoader__.load({
       // are retained as references and do not compete with live sessions.
       const lane = counts.missing ? 'active' : lanes.find(key => counts[key]) || 'active'
       return { lane, counts }
+    }
+
+    function inTab(task, tab) {
+      return task.kind === tab || (tab === 'legacy' && task.kind === 'missing')
     }
 
     function workspaceName(item) {
@@ -81,7 +104,7 @@ window.__ModuleLoader__.load({
     }
 
     function createView() {
-      let state = { workspace: '', target: null, tasks: [], loaded: false, error: '', busy: false }
+      let state = { workspace: '', target: null, tasks: [], projects: [], tab: 'change', loaded: false, error: '', busy: false }
       const listeners = new Set()
       function set(delta) {
         state = { ...state, ...delta }
@@ -96,21 +119,27 @@ window.__ModuleLoader__.load({
         headers: { 'x-task-board': '1', 'Content-Type': 'application/json' },
         body: input && JSON.stringify(input),
       })
-      if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'error')
+      if (!response.ok) {
+        const problem = await response.json().catch(() => ({}))
+        throw new Error(problem.error || (response.status === 409 ? 'conflict' : 'error'))
+      }
       return response.json()
     }
 
     function controller(ctx, send = request) {
       const view = createView()
-      let generation = 0
+      let generation = 0, scanning = false
       async function refresh() {
-        if (view.get().busy) return
+        if (view.get().busy || scanning) return
+        scanning = true
         const n = ++generation
         try {
-          const { tasks } = await send()
-          if (generation === n) view.set({ tasks, loaded: true, error: '' })
+          const { tasks, projects = [] } = await send()
+          if (generation === n) view.set({ tasks, projects, loaded: true, error: '' })
         } catch {
           if (generation === n) view.set({ error: 'error' })
+        } finally {
+          scanning = false
         }
       }
       async function save(action, task, after, createSession = false) {
@@ -124,11 +153,11 @@ window.__ModuleLoader__.load({
             task = link(task, id)
           }
           const result = await send({ action, task })
-          view.set({ tasks: result.tasks, loaded: true, busy: false })
+          view.set({ tasks: result.tasks, projects: result.projects || [], loaded: true, busy: false })
           after(result.id)
         } catch (error) {
           view.set({ busy: false, error: createSession ? (id ? 'linkError' : 'createError') :
-            error.message === 'conflict' ? 'conflict' : 'error' })
+            Object.hasOwn(labels, error.message) ? error.message : 'error' })
           return
         }
         if (id) ctx.uiWorkspace.openSession(id)
@@ -176,7 +205,8 @@ window.__ModuleLoader__.load({
       const glyph = item => WorkspaceIcon && h(WorkspaceIcon, { identity: item?.workspaceStyle, size: 16 })
 
       function Sidebar() {
-        const { workspace, tasks } = useView()
+        const { workspace, tasks: allTasks, tab } = useView()
+        const tasks = allTasks.filter(task => inTab(task, tab))
         const { items } = ctx.threadShelves.useWorkspaceList()
         const spaces = useWorkspaceNavigation(items)
         const scope = spaces.some(item => item.workspaceId === workspace) ? workspace : ''
@@ -223,26 +253,90 @@ window.__ModuleLoader__.load({
               strokeWidth: 1.5, strokeLinecap: 'round', 'aria-hidden': true }, h('path', { d: 'M3 3l10 10M13 3L3 13' })))), children)
       }
 
-      function Editor({ draft, items, submit, close }) {
-        const [title, setTitle] = useState(draft.title)
+      function Editor({ draft, submit, close }) {
         const [description, setDescription] = useState(draft.description)
         const [sharedPrompt, setSharedPrompt] = useState(draft.sharedPrompt || '')
-        const [workspaceId, setWorkspace] = useState(draft.workspaceId)
         return h('form', { onSubmit: event => {
           event.preventDefault()
-          if (title.trim() && workspaceId) submit({ ...draft, title, description, sharedPrompt, workspaceId })
+          submit({ ...draft, description, sharedPrompt })
         } },
-        h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
-          onChange: e => setTitle(e.target.value) })),
-        h('label', null, t('workspace'), h(WorkspaceSelect, { items, value: workspaceId,
-          disabled: !!draft.id || !!draft.sessionIds.length, onChange: setWorkspace })),
+        h('strong', null, draft.changeId),
         h('label', null, t('description'), h('textarea', { rows: 3, maxLength: 8000, value: description,
           onChange: e => setDescription(e.target.value) })),
         h('label', null, t('shared'), h('textarea', { rows: 4, maxLength: 4000, value: sharedPrompt,
           onChange: e => setSharedPrompt(e.target.value) }),
           h('small', null, t('sharedHint'))),
         h('footer', null, button(t('cancel'), close),
-          h('button', { className: 'tb-primary', type: 'submit', disabled: !title.trim() || !workspaceId }, t('save'))))
+          h('button', { className: 'tb-primary', type: 'submit' }, t('save'))))
+      }
+
+      function changeLabel(item) {
+        return item.title === item.changeId ? item.title : item.title + ' · ' + item.changeId
+      }
+
+      function NewChange({ draft, items, submit, close }) {
+        const [workspaceId, setWorkspace] = useState(draft.workspaceId)
+        const [title, setTitle] = useState(draft.title)
+        const [changeId, setId] = useState('')
+        const [goal, setGoal] = useState('')
+        const [explore, setExplore] = useState(false)
+        const locked = !!draft.id || draft.sessionIds.length > 0
+        const valid = !!workspaceId && (explore || (title.trim() && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(changeId)))
+        return h('form', { onSubmit: event => {
+          event.preventDefault()
+          if (!valid) return
+          if (explore) {
+            ctx.uiWorkspace.startSession(workspaceId, {
+              prompt: [t('explorePrompt'), goal].filter(Boolean).join('\n\n'), whenDraftExists: 'keep',
+            })
+            close()
+          } else submit({ ...draft, workspaceId, changeId, title, goal })
+        } },
+        !locked && h('div', { className: 'tb-switch' }, [false, true].map(mode =>
+          h('button', { key: String(mode), type: 'button', 'aria-pressed': mode === explore,
+            onClick: () => setExplore(mode) }, t(mode ? 'explore' : 'direct')))),
+        h('label', null, t('workspace'), h(WorkspaceSelect, { items, value: workspaceId, disabled: locked, onChange: setWorkspace })),
+        !explore && h('label', null, t('slug'), h('input', { required: true, maxLength: 120, value: changeId,
+          placeholder: 'add-excel-import', onChange: e => setId(e.target.value) }), h('small', null, t('slugHint'))),
+        !explore && h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
+          onChange: e => setTitle(e.target.value) })),
+        h('label', null, t('goal'), h('textarea', { rows: 3, maxLength: 8000, value: goal,
+          onChange: e => setGoal(e.target.value) })),
+        h('p', null, t(explore ? 'exploreHelp' : 'writes')),
+        h('footer', null, button(t('cancel'), close),
+          h('button', { className: 'tb-primary', type: 'submit', disabled: !valid }, t(explore ? 'openDraft' : 'new'))))
+      }
+
+      function Documents({ task, back }) {
+        const [files, setFiles] = useState(null)
+        const [name, setName] = useState('')
+        const [problem, setProblem] = useState('')
+        useEffect(() => {
+          let live = true
+          request({ action: 'documents', workspaceId: task.workspaceId, changeId: task.changeId,
+            archived: task.kind === 'archive' }).then(result => {
+            if (live) setFiles(result.files)
+          }).catch(error => { if (live) setProblem(error.message) })
+          return () => { live = false }
+        }, [task.workspaceId, task.changeId, task.kind])
+        const selected = files?.find(file => file.name === name) || files?.[0]
+        return h(React.Fragment, null,
+          selected ? h(React.Fragment, null,
+            h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => setName(e.target.value) },
+              files.map(file => h('option', { key: file.name, value: file.name }, file.name))),
+            h('pre', { className: 'tb-doc' }, selected.text))
+            : h('p', null, t(problem ? (Object.hasOwn(labels, problem) ? problem : 'error') : files ? 'noFiles' : 'loading')),
+          h('footer', null, button(t('back'), back)))
+      }
+
+      function Progress({ task }) {
+        if (task.kind !== 'change') return null
+        const { done, total } = task.progress
+        if (!total) return h('small', null, t('pending'))
+        return h('div', { className: 'tb-progress' },
+          h('progress', { max: total, value: done, 'aria-label': t('checklist') }),
+          h('small', null, done + '/' + total),
+          done === total && h('small', null, t('complete')))
       }
 
       function Picker({ model, task, select, back }) {
@@ -298,6 +392,9 @@ window.__ModuleLoader__.load({
       function Details({ task, model, go, update, close }) {
         const available = model.workspaces.some(w => w.workspaceId === task.workspaceId)
         return h(React.Fragment, null,
+          h('div', { className: 'tb-change-meta' }, h('small', null, task.changeId), button(t('files'), () => go('files'))),
+          h(Progress, { task }),
+          task.summary && h('p', { className: 'tb-notes' }, task.summary),
           task.description && h('p', { className: 'tb-notes' }, task.description),
           task.sharedPrompt?.trim() && h('details', { className: 'tb-shared' },
             h('summary', null, t('shared')), h('p', { className: 'tb-notes' }, task.sharedPrompt)),
@@ -321,14 +418,16 @@ window.__ModuleLoader__.load({
                   action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
                   button(t('unlink'), () => update(unlink(task, id)))))
             })),
-          h('footer', null, button(t('remove'), () => go('remove'), 'tb-remove'),
+          h('footer', null,
             button(t('edit'), () => go('edit')), button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
       }
 
       function Card({ task, counts, name, open }) {
         return h('button', { className: 'tb-card', type: 'button', onClick: open },
           h('small', null, name), h('strong', null, task.title),
-          task.description && h('span', { className: 'tb-excerpt' }, task.description),
+          task.changeId && task.changeId !== task.title && h('small', { title: task.changeId }, task.changeId),
+          (task.summary || task.description) && h('span', { className: 'tb-excerpt' }, task.summary || task.description),
+          h(Progress, { task }),
           h('span', { className: 'tb-counts' }, !task.sessionIds.length ? t('none')
             : Object.keys(counts).filter(key => counts[key]).map(key =>
               h('span', { key, 'data-state': key }, h('i'), t(key) + ' ' + counts[key]))))
@@ -336,7 +435,7 @@ window.__ModuleLoader__.load({
 
       function Board() {
         const model = ctx.threadShelves.useCatalog()
-        const { loaded, tasks, target, workspace, busy, error } = useView()
+        const { loaded, tasks, projects, tab, target, workspace, busy, error } = useView()
         const [page, setPage] = useState(null)
         const [query, setQuery] = useState('')
         const spaces = useWorkspaceNavigation(model.workspaces)
@@ -344,9 +443,10 @@ window.__ModuleLoader__.load({
         const scope = names.has(workspace) ? workspace : ''
         useEffect(() => {
           refresh()
-          const onFocus = () => { if (!view.get().error) refresh() }
+          const onFocus = () => { if (!view.get().error && !document.hidden) refresh() }
+          const timer = window.setInterval(onFocus, 20000)
           window.addEventListener('focus', onFocus)
-          return () => window.removeEventListener('focus', onFocus)
+          return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus) }
         }, [])
         useEffect(() => {
           if (target) {
@@ -368,7 +468,8 @@ window.__ModuleLoader__.load({
         } })
         const reveal = (next, id) => {
           if (scope && scope !== next.workspaceId) view.set({ workspace: next.workspaceId })
-          if (!(next.title + ' ' + next.description).toLowerCase().includes(query.trim().toLowerCase())) setQuery('')
+          view.set({ tab: 'change' })
+          setQuery('')
           detail(id)
         }
         const ready = loaded && model.ready
@@ -378,26 +479,51 @@ window.__ModuleLoader__.load({
           // Preserve draft text while the Host refreshes either catalog.
           if (page.mode === 'member') return h(MemberEditor, { draft: page.draft, sessionId: page.sessionId,
             model, submit: update, back: () => detail(page.id) })
-          if (page.draft) return h(Editor, { draft: page.draft, items: spaces, close,
-            submit: next => save(next.id ? 'save' : 'create', next, id => reveal(next, id)) })
+          if (page.mode === 'new') return h(NewChange, { draft: page.draft, items: spaces, close,
+            submit: next => save('scaffold', next, id => reveal(next, id)) })
+          if (page.draft) return h(Editor, { draft: page.draft, close, submit: update })
           if (!ready) return !error && h('p', null, t('loading'))
           if (page.mode === 'link') {
             const row = model.rows.get(page.target.sessionId)
             if (!row || row.state === 'archived') return h('p', null, t('unavailable'))
+            const choices = tasks.filter(item => item.kind === 'change' && item.workspaceId === row.workspaceId)
             return h(React.Fragment, null,
               h('p', null, row.title || page.target.displayTitle || t('untitled')),
-              h('div', { className: 'tb-list' }, tasks.filter(item => item.workspaceId === row.workspaceId).map(item => {
+              !choices.length && h('p', null, t('noChoices')),
+              h('div', { className: 'tb-list' }, choices.map(item => {
                 const linked = item.sessionIds.includes(row.id)
                 return h('button', { type: 'button', key: item.id, onClick: () => linked ? reveal(item, item.id)
                   : save('save', link(item, row.id), id => reveal(item, id)) },
-                  h('span', null, item.title), linked ? h('small', null, t('linked'))
+                  h('span', null, changeLabel(item)), linked ? h('small', null, t('linked'))
                     : item.sharedPrompt?.trim() && h('small', null, t('sharedOn')))
               })), h('footer', null, button(t('new'), () => create(row), 'tb-primary')))
           }
           if (!task) return h('p', null, t('unavailable'))
+          if (page.mode === 'files' && ['change', 'archive'].includes(task.kind)) {
+            return h(Documents, { key: task.changeId, task, back: () => detail(task.id) })
+          }
+          if (task.kind === 'archive') return h(React.Fragment, null, h('p', null, t('history')),
+            h('p', null, 'openspec/changes/archive/' + task.changeId),
+            task.sessionIds.map(id => h('p', { key: id }, (memberOf(task, id).role || t('noRole')) + ' · ' + (model.rows.get(id)?.title || id))),
+            h('footer', null, button(t('files'), () => setPage({ mode: 'files', id: task.id }), 'tb-primary')))
           if (page.mode === 'remove') return h(React.Fragment, null, h('strong', null, task.title), h('p', null, t('keep')),
             h('footer', null, button(t('cancel'), () => detail(task.id)),
               button(t('confirm'), () => save('delete', page.original, () => setPage(null)), 'tb-remove')))
+          if (task.kind !== 'change') {
+            const available = names.has(task.workspaceId)
+            const choices = tasks.filter(item => item.kind === 'change' && item.workspaceId === task.workspaceId && item.revision === null)
+            return h(React.Fragment, null,
+              task.description && h('p', { className: 'tb-notes' }, task.description),
+              task.kind === 'missing' && h('p', null, t('unavailableChange')),
+              h('p', null, t(!available ? 'unavailable' : choices.length ? 'selectChange' : 'noChoices')),
+              choices.length > 0 && h('div', { className: 'tb-list' }, choices.map(item =>
+                h('button', { key: item.id, type: 'button', onClick: () =>
+                  save('bind', { ...task, changeId: item.changeId }, id => reveal(task, id)) },
+                h('span', null, changeLabel(item)), h('small', null, t('bind'))))),
+              h('footer', null, task.kind === 'legacy' && button(t('remove'), () =>
+                setPage({ mode: 'remove', id: task.id, original: task }), 'tb-remove'),
+              button(t('new'), () => setPage({ mode: 'new', draft: task }), 'tb-primary', !available)))
+          }
           if (page.mode === 'more') return h(Picker, { model, task, back: () => detail(task.id),
             select: id => update(link(task, id)) })
           return h(Details, { task, model, update, close,
@@ -406,8 +532,12 @@ window.__ModuleLoader__.load({
         }
         const groups = Object.fromEntries(lanes.map(key => [key, []]))
         const needle = query.trim().toLowerCase()
-        const visible = tasks.filter(item => (!scope || item.workspaceId === scope)
-          && (item.title + ' ' + item.description).toLowerCase().includes(needle))
+        const scoped = tasks.filter(item => !scope || item.workspaceId === scope)
+        const sources = projects.filter(item => !scope || item.workspaceId === scope)
+        const problems = sources.filter(item => item.error || item.warnings?.length)
+        const uninitialized = sources.length && sources.every(item => !item.initialized && !item.error)
+        const visible = scoped.filter(item => inTab(item, tab)
+          && [item.title, item.changeId, item.summary, item.description].join(' ').toLowerCase().includes(needle))
         for (const item of visible) {
           const { lane, counts } = summarize(item, model.rows)
           groups[lane].push(h(Card, { key: item.id, task: item, counts, name: names.get(item.workspaceId) || t('missing'),
@@ -420,10 +550,24 @@ window.__ModuleLoader__.load({
             h('input', { type: 'search', value: query, placeholder: t('find'), 'aria-label': t('find'),
               onChange: e => setQuery(e.target.value) }),
             button('＋ ' + t('new'), () => create(), 'tb-primary', !ready || !spaces.length)),
+          h('div', { className: 'tb-switch' },
+            ['change', 'archive', 'legacy'].map(key => {
+              const count = scoped.filter(item => inTab(item, key)).length
+              return (key !== 'legacy' || count || tab === key) ? h('button', { type: 'button', key,
+                'aria-pressed': tab === key, onClick: () => { setQuery(''); view.set({ tab: key }) } },
+                t(key) + ' · ' + count) : null
+            }),
+            button(t('refresh'), refresh, 'tb-refresh', busy)),
+          problems.length > 0 && h('div', { className: 'tb-alert', role: 'status' }, t('scanError'),
+            problems.map(item => names.get(item.workspaceId)).join('、')),
           !page && alert,
           !ready ? !error && h('p', null, t('loading')) :
-            !visible.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle ? 'noMatches' : 'empty')),
-              !needle && h('p', null, t(spaces.length ? 'hint' : 'unavailable'))) :
+            !visible.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle || tab !== 'change' ? 'noMatches' : 'empty')),
+              !needle && tab === 'change' && h('p', null, t(!spaces.length ? 'unavailable' : uninitialized ? 'initialize' : 'hint'))) :
+              tab !== 'change' ? h('div', { className: 'tb-records' }, visible.map(item =>
+                h('button', { type: 'button', key: item.id, onClick: () => detail(item.id) },
+                  h('small', null, names.get(item.workspaceId) || t('missing')), h('strong', null, item.title),
+                  h('span', null, t(tab === 'archive' ? 'files' : 'bind'))))) :
               h('div', { className: 'tb-lanes' }, lanes.map(key =>
                 h('section', { key, 'data-state': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
                   h('div', { className: 'tb-cards' }, groups[key])))),
@@ -536,6 +680,7 @@ window.__ModuleLoader__.load({
   border-radius: var(--dsw-radius-panel, 28px); box-shadow: var(--dsw-elevation-prominent);
   background: var(--tb-surface); color: var(--tb-text); font: inherit; font-size: 14px; line-height: 22px;
 }
+.tb-modal:has(.tb-doc) { width: min(760px, calc(100vw - 48px)); }
 .tb-modal::backdrop {
   inset: var(--dsh-frame-chrome-top, 0px) 0 0;
   background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur);
@@ -597,8 +742,23 @@ window.__ModuleLoader__.load({
 .tb-list button { border: none; text-align: start; }
 .tb-list > button, .tb-line > button { width: 100%; }
 .tb-list small { flex: none; }
+.tb-list > button span, .tb-change-meta small { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .tb-member-actions > small { flex: 1 1 90px; overflow-wrap: anywhere; }
-.tb-alert { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.tb-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.tb-switch, .tb-change-meta, .tb-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-switch button { border: 0; color: var(--tb-sub); padding: 6px 10px; }
+.tb-switch button[aria-pressed=true] { color: var(--tb-text); background: var(--tb-hover); font-weight: 600; }
+.tb-switch .tb-refresh { margin-left: auto; }
+.tb-modal .tb-switch, .tb-change-meta { margin-bottom: 12px; }
+.tb-change-meta { justify-content: space-between; }
+.tb-progress { width: 100%; padding: 6px 0; }
+.tb-progress progress { flex: 1; min-width: 60px; height: 6px; border: 0; appearance: none; }
+.tb-progress progress::-webkit-progress-bar { background: var(--tb-hover); border-radius: 6px; }
+.tb-progress progress::-webkit-progress-value { background: var(--tb-accent); border-radius: 6px; }
+.tb-doc { max-height: 52vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.tb-records { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.tb-records button { display: flex; gap: 12px; text-align: start; flex-wrap: wrap; overflow-wrap: anywhere; }
+.tb-records span { margin-left: auto; color: var(--tb-accent); }
 `
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
