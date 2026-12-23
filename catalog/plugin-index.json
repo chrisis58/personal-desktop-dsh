@@ -467,8 +467,8 @@
         "zh": "任务看板"
       },
       "description": {
-        "en": "Create tasks, link sessions and follow their live status. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "手动创建任务、关联会话，按会话状态动态分列。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Assign roles, choose contacts and share prompts with linked sessions. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
+        "zh": "关联会话并跟踪任务进度，配置成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
       },
       "metadata": {
         "category": "workflow",
@@ -477,12 +477,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjYwIiBoZWlnaHQ9IjYwIiByeD0iMTYiIGZpbGw9IiMxNTU5NTIiLz4KICA8cGF0aCBmaWxsPSIjZTlmZmY0IiBkPSJNMTMgMTVoMTB2MzFIMTN6TTI3IDE1aDEwdjE5SDI3ek00MSAxNWgxMHYxMUg0MXoiLz4KICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNhM2VkYmEiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJtMzQgNDQgNSA1IDEyLTEzIi8+Cjwvc3ZnPgo=",
       "versions": [
         {
-          "version": "1.1.0",
-          "publishTimestamp": 1798036499,
+          "version": "1.2.0",
+          "publishTimestamp": 1798040359,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "247daabbb50754081ab5fe71ca0bf84700c8220e",
+            "commit": "281246d39a6254d6f49c0fb647c8e1a245645897",
             "path": "plugins/task-board"
           },
           "engines": {
