@@ -448,6 +448,82 @@ window.__ModuleLoader__.load({
       return React.useSyncExternalStore(subscribe, () => store?.getSnapshot())
     }
 
+    // The session column can unmount while a different panel owns the sidebar.
+    // Share identities independently of its lifetime and keep the existing storage format.
+    const styleListeners = new Set()
+    let currentStyles
+    const getWorkspaceStyles = () => currentStyles ??= readJson(WORKSPACE_STYLE_KEY, {})
+    function subscribeStyles(listener) {
+      styleListeners.add(listener)
+      return () => styleListeners.delete(listener)
+    }
+    function setWorkspaceStyles(update) {
+      currentStyles = update(getWorkspaceStyles())
+      writeJson(WORKSPACE_STYLE_KEY, currentStyles)
+      for (const listener of styleListeners) listener()
+    }
+    function useWorkspaceStyles() {
+      return React.useSyncExternalStore(subscribeStyles, getWorkspaceStyles)
+    }
+
+    function workspaceStyle(id, defaultId, styles) {
+      if (id === defaultId) return DEFAULT_WORKSPACE_STYLE
+      const explicit = styles[id]
+      if (!WORKSPACE_ICONS.includes(explicit?.icon)) return defaultWorkspaceStyle(id)
+      if (explicit.color === FOREGROUND_COLOR || PALETTE.some(entry => entry.id === explicit.color)) return explicit
+      return { icon: explicit.icon, color: defaultWorkspaceStyle(id).color }
+    }
+
+    function WorkspaceIcon({ identity = ALL_STYLE, size = 14 }) {
+      return h(NativeIcon, { name: identity.icon, color: colorHexOf(identity.color), size })
+    }
+
+    function workspaceLabel(item, defaultId, t) {
+      return item.workspaceId === defaultId ? t('workspace.defaultName')
+        : (item.displayTitle || basename(item.path) || item.workspaceId)
+    }
+
+    function orderedWorkspaces(items, defaultId) {
+      const index = items.findIndex(item => item.workspaceId === defaultId)
+      return index <= 0 ? items : [items[index], ...items.slice(0, index), ...items.slice(index + 1)]
+    }
+
+    let defaultLookup
+    function lookupDefaultWorkspace() {
+      // The board and its navigation may mount together. Share the Host lookup.
+      return defaultLookup ??= Promise.resolve().then(async () => {
+        const view = await clientCtx.workspaces.initializeDefault()
+        return view?.workspaceId
+      }).catch(error => {
+        console.warn('thread-shelves: default workspace lookup failed', error)
+      }).finally(() => { defaultLookup = undefined })
+    }
+
+    function useDefaultWorkspaceId(items, resolve) {
+      const [id, setId] = useState(null)
+      useEffect(() => {
+        if (typeof resolve !== 'function') return
+        let alive = true
+        resolve().then(value => {
+          if (alive && typeof value === 'string') setId(value)
+        })
+        return () => { alive = false }
+      }, [resolve])
+      // Localize the standard directory even before the Host responds.
+      return id ?? items.find(item => item.displayTitle === 'default-workspace'
+        || basename(item.path) === 'default-workspace')?.workspaceId ?? null
+    }
+
+    function useWorkspaceNavigation(items) {
+      const defaultId = useDefaultWorkspaceId(items, lookupDefaultWorkspace)
+      const styles = useWorkspaceStyles()
+      const t = clientCtx.locale.bind(NS)
+      return orderedWorkspaces(items, defaultId).map(item => ({
+        ...item, workspaceLabel: workspaceLabel(item, defaultId, t),
+        workspaceStyle: workspaceStyle(item.workspaceId, defaultId, styles),
+      }))
+    }
+
     function useWorkspaceList() {
       return useSource(clientCtx.workspaces.list)
     }
@@ -1625,8 +1701,8 @@ window.__ModuleLoader__.load({
       const reading = useSource(props.readingStore)
       const [collapsed, setCollapsed] = useStoredJson(COLLAPSE_KEY, {})
       const [filter, setFilter] = useStoredJson(FILTER_KEY, { workspaceId: null })
-      const [workspaceStyles, setWorkspaceStyles] = useStoredJson(WORKSPACE_STYLE_KEY, {})
-      const [defaultWorkspaceId, setDefaultWorkspaceId] = useState(null)
+      const workspaceStyles = useWorkspaceStyles()
+      const defaultWorkspaceId = useDefaultWorkspaceId(workspaceState?.items || [], defaultWorkspace)
       const { threads, now, setNow, openRow, change } = useModel(list, workspaceState, statuses, reading, open, t)
       const [menu, setMenu] = useState(null)
       const [wsMenu, setWsMenu] = useState(null)
@@ -1668,30 +1744,6 @@ window.__ModuleLoader__.load({
       const pendingFilter = useRef(null)
       const startingRef = useRef(false)
       const addingRef = useRef(false)
-
-      // Resolve which Workspace is the Host's default one; its identity is fixed.
-      useEffect(() => {
-        if (typeof defaultWorkspace !== 'function') return undefined
-        let alive = true
-        defaultWorkspace()
-          .then((workspaceId) => {
-            if (alive && typeof workspaceId === 'string') setDefaultWorkspaceId(workspaceId)
-          })
-          .catch(() => {})
-        return () => { alive = false }
-      }, [defaultWorkspace])
-
-      // The Host names its default Workspace "default-workspace". Recognize it
-      // synchronously (before the async lookup settles and before paint) so the
-      // localized name never flickers through the raw directory title.
-      useLayoutEffect(() => {
-        if (defaultWorkspaceId !== null) return
-        const items = (workspaceState && workspaceState.items) || []
-        const inferred = items.find((item) => item.displayTitle === 'default-workspace'
-          || basename(item.path) === 'default-workspace')
-        if (inferred !== undefined) setDefaultWorkspaceId(inferred.workspaceId)
-      }, [defaultWorkspaceId, workspaceState])
-
 
       useEffect(() => {
         if (notice === null) return undefined
@@ -1778,21 +1830,11 @@ window.__ModuleLoader__.load({
       const storedFilter = filter && typeof filter.workspaceId === 'string' ? filter.workspaceId : null
       const activeFilter = storedFilter !== null && workspaceById.has(storedFilter) ? storedFilter : null
       const workspaceNameOf = (workspaceId) => {
-        if (workspaceId === defaultWorkspaceId) return t('workspace.defaultName')
         const item = workspaceById.get(workspaceId)
-        return item === undefined ? '' : (item.displayTitle || basename(item.path))
+        return item ? workspaceLabel(item, defaultWorkspaceId, t) : ''
       }
-      const styleOf = useCallback((workspaceId, source) => {
-        // The Host's default Workspace keeps a fixed, uneditable identity.
-        if (workspaceId === defaultWorkspaceId) return DEFAULT_WORKSPACE_STYLE
-        const explicit = (source || workspaceStyles)[workspaceId]
-        if (explicit !== undefined && WORKSPACE_ICONS.includes(explicit.icon)) {
-          if (explicit.color === FOREGROUND_COLOR
-            || PALETTE.some((entry) => entry.id === explicit.color)) return explicit
-          return { icon: explicit.icon, color: defaultWorkspaceStyle(workspaceId).color }
-        }
-        return defaultWorkspaceStyle(workspaceId)
-      }, [workspaceStyles, defaultWorkspaceId])
+      const styleOf = useCallback((workspaceId, source = workspaceStyles) =>
+        workspaceStyle(workspaceId, defaultWorkspaceId, source), [workspaceStyles, defaultWorkspaceId])
 
       const activeStyle = activeFilter === null ? null : styleOf(activeFilter)
 
@@ -3237,15 +3279,12 @@ window.__ModuleLoader__.load({
       if (top + estimated > viewportHeight - 8) top = Math.max(8, menu.y - estimated - 36)
       // The default Workspace leads the list, right under "All workspaces",
       // and the custom Workspaces follow after a separator.
-      const defaultWorkspace = workspaces.find((workspace) => workspace.workspaceId === lockedWorkspaceId)
-      const customWorkspaces = workspaces.filter((workspace) => workspace.workspaceId !== lockedWorkspaceId)
+      const ordered = orderedWorkspaces(workspaces, lockedWorkspaceId)
+      const hasDefault = ordered.length > 0 && ordered[0].workspaceId === lockedWorkspaceId
       const renderRow = (workspace) => {
         const locked = workspace.workspaceId === lockedWorkspaceId
-        const name = locked
-          ? t('workspace.defaultName')
-          : (workspace.displayTitle || basename(workspace.path))
-        const style = styleOf(workspace.workspaceId)
-        const glyph = h(NativeIcon, { name: style.icon, color: colorHexOf(style.color), size: 14 })
+        const name = workspaceLabel(workspace, lockedWorkspaceId, t)
+        const glyph = h(WorkspaceIcon, { identity: styleOf(workspace.workspaceId) })
         return h('div', { className: 'ts-menu-row', key: workspace.workspaceId },
           locked
             ? h('span', { className: 'ts-ws-glyph ts-ws-glyph-static', title: name }, glyph)
@@ -3286,7 +3325,7 @@ window.__ModuleLoader__.load({
         },
           h('div', { className: 'ts-menu-row' },
             h('span', { className: 'ts-ws-glyph ts-ws-glyph-static' },
-              h(NativeIcon, { name: ALL_STYLE.icon, color: colorHexOf(ALL_STYLE.color), size: 14 })),
+              h(WorkspaceIcon)),
             h('button', {
               type: 'button',
               role: 'menuitem',
@@ -3297,9 +3336,9 @@ window.__ModuleLoader__.load({
               activeId === null && h('span', { className: 'ts-menu-item-check' }, h(CheckIcon)),
             ),
           ),
-          defaultWorkspace !== undefined && renderRow(defaultWorkspace),
-          (defaultWorkspace !== undefined || customWorkspaces.length > 0) && h('div', { className: 'ts-menu-sep' }),
-          customWorkspaces.map(renderRow),
+          hasDefault && renderRow(ordered[0]),
+          ordered.length > 0 && h('div', { className: 'ts-menu-sep' }),
+          ordered.slice(hasDefault ? 1 : 0).map(renderRow),
           h('div', { className: 'ts-menu-sep' }),
           h('button', {
             type: 'button',
@@ -3321,9 +3360,7 @@ window.__ModuleLoader__.load({
       const left = Math.max(8, Math.min(menu.x, viewportWidth - width - 8))
       let top = menu.y
       if (top + estimated > viewportHeight - 8) top = Math.max(8, menu.y - estimated - 36)
-      const ordered = defaultWorkspaceId === null || defaultWorkspaceId === undefined
-        ? workspaces
-        : [...workspaces].sort((a, b) => Number(b.workspaceId === defaultWorkspaceId) - Number(a.workspaceId === defaultWorkspaceId))
+      const ordered = orderedWorkspaces(workspaces, defaultWorkspaceId)
       return h(React.Fragment, null,
         h('div', { className: 'ts-backdrop', onClick: onClose }),
         h('div', {
@@ -3336,10 +3373,7 @@ window.__ModuleLoader__.load({
         },
           h('div', { className: 'ts-menu-title' }, t('workspace.pickForSession')),
           ordered.map((workspace) => {
-            const name = workspace.workspaceId === defaultWorkspaceId
-              ? t('workspace.defaultName')
-              : (workspace.displayTitle || basename(workspace.path))
-            const style = styleOf(workspace.workspaceId)
+            const name = workspaceLabel(workspace, defaultWorkspaceId, t)
             return h('button', {
               key: workspace.workspaceId,
               type: 'button',
@@ -3348,7 +3382,7 @@ window.__ModuleLoader__.load({
               onClick: () => onPick(workspace.workspaceId),
             },
               h('span', { className: 'ts-menu-item-glyph' },
-                h(NativeIcon, { name: style.icon, color: colorHexOf(style.color), size: 14 })),
+                h(WorkspaceIcon, { identity: styleOf(workspace.workspaceId) })),
               h('span', { className: 'ts-menu-item-label' }, name),
             )
           }),
@@ -3457,7 +3491,16 @@ window.__ModuleLoader__.load({
       __test: { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf, sessionMenuTarget },
       apply(ctx) {
         clientCtx = ctx
-        ctx.provide('threadShelves', { useCatalog, useWorkspaceList })
+        ctx.provide('threadShelves', { useCatalog, useWorkspaceList, useWorkspaceNavigation, WorkspaceIcon })
+        ctx.effect(() => {
+          const onStorage = event => {
+            if (event.key !== WORKSPACE_STYLE_KEY && event.key !== null) return
+            currentStyles = undefined
+            for (const listener of styleListeners) listener()
+          }
+          window.addEventListener('storage', onStorage)
+          return () => window.removeEventListener('storage', onStorage)
+        }, 'thread-shelves: workspace styles across windows')
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'thread-shelves: dictionaries')
         // A Windows rail toggle unmounts the wide tree. Keep the stylesheet
         // stable so that measuring the queues doesn't invalidate the whole page.
@@ -3530,19 +3573,7 @@ window.__ModuleLoader__.load({
               if (!result.ok) throw new Error('session search failed: ' + result.error.code)
               return result.value
             },
-            defaultWorkspace: async () => {
-              const service = ctx.get('workspaces')
-              if (service === undefined) return null
-              try {
-                // Idempotent: on an initialized installation this resolves the
-                // existing default Workspace instead of creating anything.
-                const view = await service.initializeDefault()
-                return view === undefined ? null : view.workspaceId
-              } catch (error) {
-                console.warn('thread-shelves: default workspace lookup failed', error)
-                return null
-              }
-            },
+            defaultWorkspace: lookupDefaultWorkspace,
           }),
         }, ThreadShelves))
 

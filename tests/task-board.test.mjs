@@ -314,7 +314,56 @@ function checkPanelSources(workspace) {
   const main = ctx.slots.entries.get('main').fn()
   assert.equal(main.type, 'section')
   assert.equal(main.children[0].children.at(-1).children[0], '＋ new')
+  return { sidebar: ctx.slots.entries.get('sidebarCompact.column').fn,
+    main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves }
 }
+
+test('workspace navigation shares shelf identity, order and selection across column remounts', () => {
+  const key = 'dsh.thread-shelves.workspaces.v1'
+  const items = [
+    { workspaceId: 'z', path: 'C:\\Projects\\backend\\', sessionIds: [] },
+    { workspaceId: 'home', path: 'C:\\DSH\\default-workspace', sessionIds: [] },
+    { workspaceId: 'a', path: '/projects/web', displayTitle: 'Frontend', sessionIds: [] },
+  ]
+  const source = observable({ phase: 'ready', items })
+  records.set(key, JSON.stringify({
+    home: { icon: 'layers-outline', color: 'blue' },
+    a: { icon: 'globe-outline', color: 'teal' },
+  }))
+  try {
+    const { sidebar, main, api } = checkPanelSources(source)
+    const [all, , rows] = sidebar().children
+    const glyph = row => {
+      const icon = row.children[0]
+      assert.equal(icon.type, api.WorkspaceIcon)
+      return icon.type(icon.props).props
+    }
+    assert.equal(glyph(all).name, 'enhance-outline')
+    assert.equal(all.props['aria-pressed'], true)
+    assert.deepEqual(rows.map(row => row.children[1].children[0]), ['workspace.defaultName', 'backend', 'Frontend'])
+    assert.deepEqual(rows.map(row => row.props.title), [items[1].path, items[0].path, items[2].path])
+    assert.equal(glyph(rows[0]).name, 'queue-outline')
+    assert.equal(glyph(rows[0]).color, null)
+    assert.equal(glyph(rows[2]).name, 'globe-outline')
+    assert.equal(glyph(rows[2]).color, '#3fb8b0')
+    assert.equal(rows[1].children[2].children[0], 0)
+    assert.deepEqual(items.map(item => item.workspaceId), ['z', 'home', 'a'])
+
+    rows[2].props.onClick()
+    const picker = main().children[0].children[1]
+    const select = picker.type(picker.props).children[1]
+    assert.equal(select.props.value, 'a')
+    assert.deepEqual(select.children.at(-1).map(option => option.children[0]), ['workspace.defaultName', 'backend', 'Frontend'])
+    select.props.onChange({ target: { value: 'z' } })
+    assert.equal(sidebar().children[2][1].props['aria-pressed'], true)
+    source.value = { phase: 'ready', items: [items[2]] }
+    assert.equal(sidebar().children[0].props['aria-pressed'], true)
+    assert.equal(main().children[0].children[1].props.value, '')
+    assert.equal(source.listeners.size, 0)
+  } finally {
+    records.delete(key)
+  }
+})
 
 test('board and workspace column retain the receiver for snapshot reads and subscriptions', () => {
   const source = observable({ phase: 'ready', items: [{ workspaceId: 'w', sessionIds: [] }] })

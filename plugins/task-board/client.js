@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const PANEL = 'local-task-board'
     const lanes = ['active', 'working', 'snoozed', 'settled']
     const labels = {
-      title: ['任务看板', 'Task board'], all: ['全部工作区', 'All workspaces'],
+      title: ['任务看板', 'Task board'], all: ['全部任务', 'All tasks'],
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
       snoozed: ['稍后提醒', 'Snoozed'], settled: ['已收尾', 'Settled'], archived: ['已归档', 'Archived'],
       auto: ['自动收尾', 'Auto-settled'], missing: ['暂不可用', 'Unavailable'],
@@ -47,7 +47,8 @@ window.__ModuleLoader__.load({
     }
 
     function workspaceName(item) {
-      return item.displayTitle || item.path || item.workspaceId
+      // Keep the board usable during a staggered update from Thread Shelves 1.1.1.
+      return item.workspaceLabel || item.displayTitle || item.path?.split(/[\\/]/).filter(Boolean).at(-1) || item.workspaceId
     }
 
     function link(task, id) {
@@ -146,17 +147,39 @@ window.__ModuleLoader__.load({
         }), 'task-board: session menu')
       }
 
+      const { WorkspaceIcon, useWorkspaceNavigation = items => items } = ctx.threadShelves
+      const glyph = item => WorkspaceIcon && h(WorkspaceIcon, { identity: item?.workspaceStyle, size: 16 })
+
       function Sidebar() {
         const { workspace, tasks } = useView()
         const { items } = ctx.threadShelves.useWorkspaceList()
-        function row(id, name) {
-          return h('button', { type: 'button', key: id, title: name, 'aria-pressed': workspace === id,
-            onClick: () => view.set({ workspace: id }) },
-            h('span', null, name), h('small', null, id ? tasks.filter(task => task.workspaceId === id).length : tasks.length))
+        const spaces = useWorkspaceNavigation(items)
+        const scope = spaces.some(item => item.workspaceId === workspace) ? workspace : ''
+        const counts = new Map()
+        for (const task of tasks) counts.set(task.workspaceId, (counts.get(task.workspaceId) || 0) + 1)
+        function row(item) {
+          const id = item?.workspaceId || ''
+          const name = item ? workspaceName(item) : t('all')
+          return h('button', { type: 'button', key: id, title: item?.path || name, 'aria-pressed': scope === id,
+            onClick: () => view.set({ workspace: id }) }, glyph(item),
+            h('span', { className: 'tb-name' }, name), h('small', null, id ? counts.get(id) || 0 : tasks.length))
         }
         return h('nav', { className: 'tb-root tb-side', 'aria-label': t('workspace') },
-          h('h3', null, t('title')), row('', t('all')), h('h4', null, t('workspace')),
-          items.map(item => row(item.workspaceId, workspaceName(item))))
+          row(null), h('h4', null, t('workspace')), spaces.map(row))
+      }
+
+      function WorkspaceSelect({ items, value, onChange, disabled, filter }) {
+        const selected = items.find(item => item.workspaceId === value)
+        return h('span', { className: 'tb-select' }, glyph(selected),
+          h('select', { value, disabled, title: selected?.path, 'aria-label': t('workspace'),
+            onChange: event => onChange(event.target.value) },
+            filter && h('option', { value: '' }, t('all')),
+            !filter && !selected && h('option', { value }, t('missing')),
+            items.map(item => h('option', { key: item.workspaceId, value: item.workspaceId, title: item.path },
+              workspaceName(item)))),
+          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            h('path', { d: 'M3 6l5 5 5-5' })))
       }
 
       function Modal({ title, close, children }) {
@@ -185,14 +208,8 @@ window.__ModuleLoader__.load({
         } },
         h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
           onChange: e => setTitle(e.target.value) })),
-        h('label', null, t('workspace'), h('span', { className: 'tb-select' },
-          h('select', { value: workspaceId, disabled: !!draft.id || !!draft.sessionIds.length,
-            onChange: e => setWorkspace(e.target.value) },
-            !items.some(w => w.workspaceId === workspaceId) && h('option', { value: workspaceId }, t('missing')),
-            items.map(w => h('option', { key: w.workspaceId, value: w.workspaceId }, workspaceName(w)))),
-          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-            h('path', { d: 'M3 6l5 5 5-5' })))),
+        h('label', null, t('workspace'), h(WorkspaceSelect, { items, value: workspaceId,
+          disabled: !!draft.id || !!draft.sessionIds.length, onChange: setWorkspace })),
         h('label', null, t('description'), h('textarea', { rows: 5, maxLength: 8000, value: description,
           onChange: e => setDescription(e.target.value) })),
         h('footer', null, button(t('cancel'), close),
@@ -251,7 +268,7 @@ window.__ModuleLoader__.load({
         const { loaded, tasks, target, workspace, busy, error } = useView()
         const [page, setPage] = useState(null)
         const [query, setQuery] = useState('')
-        const spaces = model.workspaces
+        const spaces = useWorkspaceNavigation(model.workspaces)
         const names = new Map(spaces.map(w => [w.workspaceId, workspaceName(w)]))
         const scope = names.has(workspace) ? workspace : ''
         useEffect(() => {
@@ -324,9 +341,7 @@ window.__ModuleLoader__.load({
         return h('section', { className: 'tb-root tb-board', 'aria-label': t('title') },
           h('header', { className: 'tb-tools' },
             h('h2', null, t('title')),
-            h('select', { value: scope, 'aria-label': t('workspace'), onChange: e => view.set({ workspace: e.target.value }) },
-              h('option', { value: '' }, t('all')), spaces.map(item =>
-                h('option', { key: item.workspaceId, value: item.workspaceId }, workspaceName(item)))),
+            h(WorkspaceSelect, { items: spaces, value: scope, filter: true, onChange: workspace => view.set({ workspace }) }),
             h('input', { type: 'search', value: query, placeholder: t('find'), 'aria-label': t('find'),
               onChange: e => setQuery(e.target.value) }),
             button('＋ ' + t('new'), () => create(), 'tb-primary', !ready || !spaces.length)),
@@ -402,18 +417,22 @@ window.__ModuleLoader__.load({
 }
 .tb-root header, .tb-side button, .tb-list button { justify-content: space-between; }
 .tb-side, .tb-board { height: 100%; width: 100%; flex: 1; }
-.tb-side { padding: 16px 10px; overflow: auto; }
-.tb-side h3, .tb-side h4 { padding: 6px 10px 12px; }
-.tb-side h4 { margin-top: 16px; }
-.tb-side button { border-color: transparent; width: 100%; text-align: start; }
+.tb-side { padding: 8px 10px; overflow: auto; }
+.tb-side h4 { padding: 16px 10px 6px; }
+.tb-side button { border: 0; width: 100%; height: 36px; text-align: start; font-size: 14px; }
+.tb-side .tb-name { flex: 1; min-width: 0; }
+.tb-side small { flex: none; font-variant-numeric: tabular-nums; }
 .tb-side button[aria-pressed=true] { background: var(--tb-hover); font-weight: 600; }
-.tb-side span, .tb-list button span, .tb-card small {
+.tb-side .tb-name, .tb-list button span, .tb-card small {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .tb-board { display: flex; flex-direction: column; overflow: hidden; gap: 18px; padding: 22px 22px 14px; }
 .tb-tools { flex-wrap: wrap; }
 .tb-tools input { width: 160px; max-width: 100%; }
-.tb-tools select { max-width: min(200px,100%); text-overflow: ellipsis; }
+.tb-tools .tb-select { max-width: min(220px,100%); }
+.tb-tools select { width: 100%; height: 36px; }
+/* Keep a filter when the column is collapsed, unmounted or unavailable. */
+:has(> [data-shell-overlay]):has(.tb-side):not([data-sidebar-collapsed]) .tb-tools .tb-select { display: none; }
 .tb-empty { margin: auto; text-align: center; padding: 24px; }
 .tb-empty p { margin-top: 8px; color: var(--tb-sub); }
 .tb-lanes { flex: 1; display: grid; grid-template-columns: repeat(4,minmax(212px,1fr)); gap: 14px; overflow-x: auto; min-height: 0; }
@@ -463,9 +482,12 @@ window.__ModuleLoader__.load({
 .tb-modal :is(input,select) { height: 32px; }
 .tb-modal :is(input,textarea,select):focus { border-color: var(--tb-accent); outline: none; }
 .tb-modal textarea { padding: 8px; min-height: 76px; resize: vertical; }
-.tb-select { position: relative; min-width: 0; }
+.tb-select { position: relative; min-width: 0; color: var(--tb-text); }
 .tb-select select { appearance: none; padding-right: 32px; text-overflow: ellipsis; }
-.tb-select svg { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.tb-select > span + select { padding-left: 34px; }
+.tb-select > span, .tb-select > svg { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.tb-select > span { left: 10px; }
+.tb-select > svg { right: 10px; color: var(--tb-sub); }
 .tb-modal footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 20px; }
 .tb-modal footer button, .tb-tools button {
   height: 36px; border-radius: var(--dsw-radius-md, 12px); padding: 0 14px; font-size: 14px; line-height: 22px;

@@ -25,6 +25,11 @@ A 36px toolbar sits above the shelves:
 
 ## Workspace identity
 
+Task Board 1.1.0 and later use the same workspace labels, icons, colors and ordering via
+`threadShelves.useWorkspaceNavigation(items)` and `threadShelves.WorkspaceIcon`.
+The default workspace comes first, followed by the other workspaces in their original order.
+Each panel keeps its own filter.
+
 Workspace identities come from the app's native icon set: layers, globe, browse, deliver-doc,
 context-injection, paper-plane, folder-open, follow-system, database, goal, inspect, shield, drag-handle, and
 workspace-tree. A custom Workspace defaults to one of the nine palette colors — blue, violet, pink, red,

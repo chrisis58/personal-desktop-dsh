@@ -1,6 +1,6 @@
 {
   "name": "@local/thread-shelves",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Status shelves (Working / Snoozed / Settled) that replace the sidebar's workspace grouping.",
