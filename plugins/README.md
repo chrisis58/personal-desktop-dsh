@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 界面 | [dsh-better-sidebar](https://www.npmjs.com/package/dsh-better-sidebar) | 在侧栏查看文件、变更和任务，使用编辑器和侧边聊天。 |
 | 界面 | [sidebar-compact](sidebar-compact/) | 提供图标栏、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包，使用前请阅读[兼容性与恢复说明](sidebar-compact/README.md#windows-mica)。 |
-| 界面 | [file-browser](file-browser/) | 提供文件树和文件预览页。先安装 `@local/sidebar-compact` 和 `dsh-better-sidebar`。 |
+| 界面 | [file-browser](file-browser/) | 在文件树旁用多标签页编辑代码、预览和即时编辑 Markdown。先安装 `@local/sidebar-compact` 和 `dsh-better-sidebar`。 |
 | 界面 | [dsh-model-logos](https://www.npmjs.com/package/dsh-model-logos) | 在模型选择器和设置中显示模型图标。 |
 | 界面 | [@nagi-ovo/dsh-visualize](https://www.npmjs.com/package/@nagi-ovo/dsh-visualize) | 在对话中展示交互式 HTML 卡片。 |
 | 上下文 | [billion-context](https://www.npmjs.com/package/billion-context) | 压缩长会话的上下文。 |
