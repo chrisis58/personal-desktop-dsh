@@ -110,8 +110,8 @@
       "category": "workflow",
       "title": { "en": "Task board", "zh": "任务看板" },
       "description": {
-        "en": "Create tasks, link sessions and follow their live status. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "手动创建任务、关联会话，按会话状态动态分列。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Assign roles, choose contacts and share prompts with linked sessions. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
+        "zh": "关联会话并跟踪任务进度，配置成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
       }
     },
     {

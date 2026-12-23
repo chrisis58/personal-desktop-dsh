@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "任务看板",
-    "description": "从左侧图标栏打开看板，或右键会话添加到任务。仅展示手动创建的任务，按关联会话实时分列。需启用 sidebar-compact 和支持看板的 thread-shelves。"
+    "description": "关联会话并跟踪任务进度，配置成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
   }
 }

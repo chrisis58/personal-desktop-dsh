@@ -395,14 +395,107 @@ test('installed DSH ClientWorkspaceModel works in both panel entries', { skip: !
   }
 })
 
-function route(storageDomain) {
-  let handler
+const collaboration = {
+  ...draft, title: 'Import', description: 'private notes', sharedPrompt: 'Keep {{order}} literal',
+  sessionIds: ['dev', 'review', 'test'],
+  members: [
+    { sessionId: 'dev', role: 'Developer', contacts: ['review'], instructions: 'Request review after tests' },
+    { sessionId: 'review', role: 'Reviewer', instructions: 'Review the diff' },
+  ],
+}
+
+function registry() {
+  return {
+    archivedSessionIds: [],
+    headers: [{ id: 'dev' }, { id: 'review' }, { id: 'test' }, { id: 'other' }],
+    get(id) { return id === 'w' ? { getSessionHeaders: () => this.headers } : undefined },
+  }
+}
+
+test('workspace and task membership scope roles, shared text and one-way contacts', async () => {
+  const workspace = registry()
+  const board = createBoard(makeTable())
+  const context = id => board.context(id, workspace)
+  await board.write({ action: 'create', task: collaboration })
+  assert.match(context('dev'), /"session_id":"review","role":"Reviewer"/)
+  assert.match(context('dev'), /Request review after tests/)
+  assert.doesNotMatch(context('dev'), /Review the diff|private notes|"session_id":"test"/)
+  assert.match(context('review'), /Review the diff/)
+  assert.doesNotMatch(context('review'), /"session_id":"dev"|Request review after tests/)
+  assert.match(context('test'), /Keep {{order}} literal/)
+  assert.doesNotMatch(context('test'), /Developer|Reviewer|private notes/)
+  assert.equal(context('other'), '')
+  await board.write({ action: 'create', task: { ...draft, sessionIds: ['dev'], sharedPrompt: 'Second task' } })
+  assert.match(context('dev'), /Second task/)
+  assert.doesNotMatch(context('review'), /Second task/)
+  workspace.archivedSessionIds = ['review']
+  assert.equal(context('review'), '')
+  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
+  workspace.archivedSessionIds = []
+  workspace.headers[1].origin = 'subagent'
+  assert.equal(context('review'), '')
+  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
+  workspace.headers = [{ id: 'dev' }]
+  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
+  workspace.headers = []
+  assert.equal(context('dev'), '')
+})
+
+test('rejects broken member data and unlinked, self or duplicate members', async () => {
+  const board = createBoard(makeTable())
+  const dev = { sessionId: 'dev' }
+  for (const invalid of [{ sharedPrompt: 'x'.repeat(4001) }, { members: null },
+    ...[[dev, dev], [{ sessionId: 'other' }], [{ ...dev, contacts: ['dev'] }],
+      [{ ...dev, contacts: ['other'] }], [{ ...dev, contacts: 'review' }],
+      [{ ...dev, role: 'x'.repeat(49) }], [{ ...dev, instructions: 'x'.repeat(2001) }]]
+      .map(members => ({ members }))]) {
+    assert.equal((await board.write({ action: 'create', task: { ...collaboration, ...invalid } })).status, 400)
+  }
+  assert.deepEqual(board.list(), [])
+})
+
+test('old links stay quiet, member edits survive reopening, unlink and delete withdraw their context', async () => {
+  const { memberOf, withMember, unlink } = plugin.__test
+  const table = makeTable()
+  const old = { ...link(draft, 'dev'), id: 'old', revision: 'old', updatedAt: 0 }
+  table.set(old.id, old)
+  const workspace = registry()
+  let board = createBoard(table)
+  assert.equal(board.context('dev', workspace), '')
+  const dev = { ...memberOf(old, 'dev'), role: 'API Developer', contacts: ['review'] }
+  const task = withMember(link(old, 'review'), dev)
+  const saved = await board.write({ action: 'save', task })
+  assert.equal(saved.status, 200)
+  assert.equal((await board.write({ action: 'save', task: old })).status, 409)
+  board = createBoard(table)
+  assert.match(board.context('dev', workspace), /API Developer/)
+  assert.equal(board.context('review', workspace), '')
+  const original = saved.tasks[0]
+  const next = unlink(original, 'review')
+  assert.deepEqual(memberOf(next, 'dev').contacts, [])
+  assert.deepEqual(memberOf(original, 'dev').contacts, ['review'])
+  const put = table.put
+  table.put = () => { throw new Error('disk full') }
+  await assert.rejects(board.write({ action: 'save', task: next }), /disk full/)
+  assert.match(board.context('dev', workspace), /"session_id":"review"/)
+  table.put = put
+  const { tasks: [removed] } = await board.write({ action: 'save', task: next })
+  assert.doesNotMatch(board.context('dev', workspace), /"session_id":"review"/)
+  assert.deepEqual(memberOf(link(removed, 'review'), 'dev').contacts, [])
+  await board.write({ action: 'delete', task: removed })
+  assert.equal(board.context('dev', workspace), '')
+})
+
+function route(storageDomain, systemPrompt) {
+  let handler, provider
   const dispose = []
-  apply({ storageDomain,
+  const ready = apply({ storageDomain, workspaceRegistry: registry(),
+    systemPrompt: systemPrompt ?? { context(source) { provider = source } },
     connection: { fetch: { register: route => { handler = route.fetch; return () => {} } } },
     effect(fn) { dispose.push(fn()) },
   })
   return {
+    ready, context: id => provider.text({ session: { id } }),
     call: input => handler(new Request('http://localhost/api/local-task-board/tasks', {
       method: input ? 'POST' : 'GET', headers: { 'x-task-board': '1' }, body: input && JSON.stringify(input),
     })),
@@ -410,7 +503,7 @@ function route(storageDomain) {
   }
 }
 
-test('host route opens storage lazily, no automatic task creation, disposal closes storage', async () => {
+test('host and context share one open domain, no automatic task creation, disposal closes storage', async () => {
   let opens = 0, closes = 0
   const table = makeTable()
   const api = route({ async open(spec) {
@@ -418,7 +511,8 @@ test('host route opens storage lazily, no automatic task creation, disposal clos
     opens++
     return { table: () => table, close() { closes++ } }
   } })
-  assert.equal(opens, 0)
+  await api.ready
+  assert.equal(opens, 1)
   await Promise.all([api.call(), api.call()])
   assert.equal(opens, 1)
   assert.equal(table.size, 0)
@@ -428,6 +522,58 @@ test('host route opens storage lazily, no automatic task creation, disposal clos
   assert.equal(closes, 1)
   assert.equal((await api.call()).status, 503)
 })
+
+test('installed DSH refreshes literal task context and its native tool delivers to a test inbox',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+    const root = join(process.env.DSH_INSTALL_DIR, '..')
+    const { Context, Service } = require(join(root, 'cordis'))
+    const { SystemPrompt, renderContextSnapshot } = require(join(root, 'dsh-system-prompt/lib/index.js'))
+    const control = require(join(root, 'dsh-tool-session-control/lib/index.js'))
+    const ctx = new Context()
+    ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => ({ sections: [] }) }) })
+    const empty = { get: () => '' }
+    const prompt = new SystemPrompt(ctx, { includeHarnessIdentity: false, personaPrefix: empty, personaSuffix: empty })
+    await prompt[Service.init]()
+    const table = makeTable()
+    const api = route({ async open() { return { table: () => table, close() {} } } }, prompt)
+    await api.ready
+    try {
+      const { tasks: [task] } = await (await api.call({ action: 'create', task: collaboration })).json()
+      const input = { session: { id: 'dev' } }
+      const initial = await prompt.assemble(input)
+      const snapshot = renderContextSnapshot(initial)
+      assert.match(snapshot, /Keep {{order}} literal/)
+      assert.doesNotMatch(snapshot, /private notes/)
+      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble({ session: { id: 'other' } })), /Task Board/)
+      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble()), /Task Board/)
+      const [details] = JSON.parse(snapshot.trim().split('\n').at(-1))
+      const inbox = []
+      let tool
+      control.apply({
+        tools: { register(def) { tool = def } }, workspaceRegistry: registry(),
+        sessionController: { resolveAgent: async id => {
+          assert.equal(id, 'review')
+          return { agent: { steer: message => inbox.push(message) } }
+        } },
+      })
+      assert.equal(tool.name, 'session_send_message')
+      const result = await tool.execute({ session_id: details.contacts[0].session_id, message: 'Review the test diff' },
+        { agent: { id: 'dev' }, signal: new AbortController().signal })
+      assert.equal(inbox.length, 1)
+      assert.equal(result.message_id, inbox[0].id)
+      assert.equal(inbox[0].source.senderSessionId, 'dev')
+      const { tasks: [updated] } = await (await api.call({ action: 'save', task: {
+        ...task, sharedPrompt: 'Updated', members: [],
+      } })).json()
+      const refreshed = renderContextSnapshot(prompt.refreshContext(initial, input))
+      assert.match(refreshed, /Updated/)
+      assert.doesNotMatch(refreshed, /Developer|review|{{order}}/)
+      await api.call({ action: 'delete', task: updated })
+      assert.doesNotMatch(renderContextSnapshot(prompt.refreshContext(initial, input)), /Task Board/)
+    } finally {
+      await api.close()
+    }
+  })
 
 test('installed DSH domain and JSON backend survive reopen', { skip: !process.env.DSH_INSTALL_DIR }, async () => {
   const root = process.env.DSH_INSTALL_DIR
@@ -442,11 +588,14 @@ test('installed DSH domain and JSON backend survive reopen', { skip: !process.en
   }
   try {
     const api = instance()
-    const created = await api.call({ action: 'create', task: link(draft, 'a') })
+    const created = await api.call({ action: 'create', task: collaboration })
     assert.equal(created.status, 200)
     const { tasks } = await created.json()
     await api.close()
     const restored = instance()
+    await restored.ready
+    assert.match(restored.context('dev'), /session_send_message/)
+    assert.doesNotMatch(restored.context('review'), /Request review after tests/)
     assert.deepEqual((await (await restored.call()).json()).tasks, tasks)
     await restored.close()
   } finally {

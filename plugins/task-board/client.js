@@ -17,7 +17,16 @@ window.__ModuleLoader__.load({
       empty: ['这里还没有任务', 'No tasks here yet'],
       hint: ['新建任务，或在会话上右键选择「添加到任务」。', 'Create a task or right-click a session and choose “Add to task”.'],
       menu: ['添加到任务…', 'Add to task…'], link: ['添加到任务', 'Add to task'],
-      linked: ['已关联', 'Linked'], sessions: ['关联会话', 'Linked sessions'],
+      linked: ['已关联', 'Linked'], sessions: ['任务成员', 'Task members'],
+      shared: ['共享提示词', 'Shared prompt'], sharedHint: ['写给所有关联会话。原有备注不会共享。', 'For all linked sessions. Notes stay private.'],
+      sharedOn: ['将共享提示词传给新成员', 'New members receive the shared prompt'],
+      member: ['成员设置', 'Member settings'], role: ['角色', 'Role'], custom: ['输入角色或选择下方常用角色', 'Enter a role or pick a suggestion'],
+      noRole: ['未设角色', 'No role'], contacts: ['通讯录', 'Contacts'],
+      contactHint: ['只给当前成员提供所选会话的角色和 ID。双向联系需分别勾选。', 'Only this member receives the selected roles and IDs. Configure the reverse direction separately.'],
+      noContacts: ['再关联一个会话即可添加联系人。', 'Link another session to add a contact.'],
+      instructions: ['成员协作指令', 'Member instructions'],
+      example: ['例如，完成开发和测试后，请向 Reviewer 发送审查请求，附修改范围和测试结果。', 'For example, after tests pass, send Reviewer a review request with the changes and test results.'],
+      delivery: ['下一次模型请求时生效。保存不会发信。请启用 DSH 的 session_send_message 并明确指示何时发给谁。通讯录不限制工具权限。', 'Applies on the next model request. Saving sends nothing. Enable DSH session_send_message and explicitly say who to contact and when. Contacts do not restrict tool access.'],
       more: ['关联已有会话', 'Link existing session'], unlink: ['解除关联', 'Unlink'],
       start: ['新建关联会话', 'New linked session'], untitled: ['未命名会话', 'Untitled session'],
       none: ['尚未关联会话', 'No sessions linked'], find: ['搜索任务', 'Search tasks'],
@@ -53,6 +62,22 @@ window.__ModuleLoader__.load({
 
     function link(task, id) {
       return { ...task, sessionIds: [...new Set([...task.sessionIds, id])] }
+    }
+
+    function memberOf(task, sessionId) {
+      return task.members?.find(m => m.sessionId === sessionId) || { sessionId, role: '', contacts: [], instructions: '' }
+    }
+
+    function withMember(task, member) {
+      const members = (task.members || []).filter(m => m.sessionId !== member.sessionId)
+      if (member.role.trim() || member.contacts.length || member.instructions.trim()) members.push(member)
+      return { ...task, members }
+    }
+
+    function unlink(task, id) {
+      return { ...task, sessionIds: task.sessionIds.filter(other => other !== id),
+        members: (task.members || []).filter(m => m.sessionId !== id)
+          .map(m => ({ ...m, contacts: m.contacts.filter(other => other !== id) })) }
     }
 
     function createView() {
@@ -201,17 +226,21 @@ window.__ModuleLoader__.load({
       function Editor({ draft, items, submit, close }) {
         const [title, setTitle] = useState(draft.title)
         const [description, setDescription] = useState(draft.description)
+        const [sharedPrompt, setSharedPrompt] = useState(draft.sharedPrompt || '')
         const [workspaceId, setWorkspace] = useState(draft.workspaceId)
         return h('form', { onSubmit: event => {
           event.preventDefault()
-          if (title.trim() && workspaceId) submit({ ...draft, title, description, workspaceId })
+          if (title.trim() && workspaceId) submit({ ...draft, title, description, sharedPrompt, workspaceId })
         } },
         h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
           onChange: e => setTitle(e.target.value) })),
         h('label', null, t('workspace'), h(WorkspaceSelect, { items, value: workspaceId,
           disabled: !!draft.id || !!draft.sessionIds.length, onChange: setWorkspace })),
-        h('label', null, t('description'), h('textarea', { rows: 5, maxLength: 8000, value: description,
+        h('label', null, t('description'), h('textarea', { rows: 3, maxLength: 8000, value: description,
           onChange: e => setDescription(e.target.value) })),
+        h('label', null, t('shared'), h('textarea', { rows: 4, maxLength: 4000, value: sharedPrompt,
+          onChange: e => setSharedPrompt(e.target.value) }),
+          h('small', null, t('sharedHint'))),
         h('footer', null, button(t('cancel'), close),
           h('button', { className: 'tb-primary', type: 'submit', disabled: !title.trim() || !workspaceId }, t('save'))))
       }
@@ -223,6 +252,7 @@ window.__ModuleLoader__.load({
           && (row.title || t('untitled')).toLowerCase().includes(query.trim().toLowerCase()))
           .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         return h(React.Fragment, null,
+          task.sharedPrompt?.trim() && h('p', null, t('sharedOn')),
           h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'),
             value: query, onChange: e => setQuery(e.target.value) }),
           h('div', { className: 'tb-list' }, rows.length ? rows.map(row => h('button', { type: 'button', key: row.id,
@@ -230,10 +260,47 @@ window.__ModuleLoader__.load({
             : h('p', null, t('noMatches'))), h('footer', null, button(t('back'), back)))
       }
 
+      function MemberEditor({ draft, sessionId, model, submit, back }) {
+        const [member, setMember] = useState(() => memberOf(draft, sessionId))
+        const patch = delta => setMember(current => ({ ...current, ...delta }))
+        const contacts = draft.sessionIds.filter(id => id !== sessionId)
+        const name = id => {
+          const row = model.rows.get(id)
+          return row?.workspaceId === draft.workspaceId && row.title ? row.title : t('untitled')
+        }
+        return h('form', { onSubmit: e => { e.preventDefault(); submit(withMember(draft, member)) } },
+          h('div', { className: 'tb-identity' }, h('strong', null, name(sessionId)), h('small', null, sessionId)),
+          h('label', null, t('role'), h('input', { value: member.role, maxLength: 48, placeholder: t('custom'),
+            onChange: e => patch({ role: e.target.value }) })),
+          h('div', { className: 'tb-roles' }, ['Planner', 'Developer', 'Reviewer', 'Tester'].map(role =>
+            h('button', { type: 'button', key: role, 'aria-pressed': member.role === role,
+              onClick: () => patch({ role: member.role === role ? '' : role }) }, role))),
+          h('fieldset', { className: 'tb-directory' },
+            h('legend', null, t('contacts')),
+            h('small', null, t(contacts.length ? 'contactHint' : 'noContacts')),
+            h('div', { className: 'tb-options' }, contacts.map(id => {
+              const row = model.rows.get(id)
+              const available = row?.workspaceId === draft.workspaceId && row.state !== 'archived'
+              const checked = member.contacts.includes(id)
+              return h('label', { key: id, title: id },
+                h('input', { type: 'checkbox', checked, disabled: !available && !checked,
+                  onChange: e => patch({ contacts: e.target.checked ? [...member.contacts, id]
+                    : member.contacts.filter(other => other !== id) }) }),
+                h('span', null, name(id)),
+                h('small', null, (available ? memberOf(draft, id).role || t('noRole') : t('missing')) + ' · ' + id.slice(-6)))
+            }))),
+          h('label', null, t('instructions'), h('textarea', { rows: 3, maxLength: 2000,
+            placeholder: t('example'), value: member.instructions, onChange: e => patch({ instructions: e.target.value }) }),
+            h('small', null, t('delivery'))),
+          h('footer', null, button(t('cancel'), back), h('button', { className: 'tb-primary', type: 'submit' }, t('save'))))
+      }
+
       function Details({ task, model, go, update, close }) {
         const available = model.workspaces.some(w => w.workspaceId === task.workspaceId)
         return h(React.Fragment, null,
           task.description && h('p', { className: 'tb-notes' }, task.description),
+          task.sharedPrompt?.trim() && h('details', { className: 'tb-shared' },
+            h('summary', null, t('shared')), h('p', { className: 'tb-notes' }, task.sharedPrompt)),
           h('header', null, h('h4', null, t('sessions') + ' · ' + task.sessionIds.length),
             button(t('more'), () => go('more'), '', !available)),
           !available && h('p', null, t('unavailable')),
@@ -242,13 +309,17 @@ window.__ModuleLoader__.load({
               const row = model.rows.get(id)
               const state = row?.workspaceId === task.workspaceId ? row.state : 'missing'
               const action = { active: 'settle', settled: 'unsettle', snoozed: 'wake' }[state]
+              const member = memberOf(task, id)
               return h('div', { key: id, className: 'tb-line' },
-                h('button', { type: 'button', title: row?.title || id, disabled: ['missing', 'archived'].includes(state),
+                h('button', { type: 'button', title: id, disabled: ['missing', 'archived'].includes(state),
                   onClick: () => { close(); model.open(id) } },
-                  h('span', null, row?.title || (row ? t('untitled') : id)),
+                  h('span', null, row?.title || (row ? t('untitled') + ' · ' + id.slice(-6) : id)),
                   h('small', null, t(row?.autoSettled && state === 'settled' ? 'auto' : state))),
-                action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
-                button(t('unlink'), () => update({ ...task, sessionIds: task.sessionIds.filter(other => other !== id) })))
+                h('div', { className: 'tb-member-actions' },
+                  h('small', null, (member.role || t('noRole')) + ' · ' + t('contacts') + ' ' + member.contacts.length),
+                  button(t('member'), () => go('member', id)),
+                  action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
+                  button(t('unlink'), () => update(unlink(task, id)))))
             })),
           h('footer', null, button(t('remove'), () => go('remove'), 'tb-remove'),
             button(t('edit'), () => go('edit')), button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
@@ -305,6 +376,8 @@ window.__ModuleLoader__.load({
           button(t(page?.draft ? 'discard' : 'reload'), () => { setPage(null); refresh() }))
         function content() {
           // Preserve draft text while the Host refreshes either catalog.
+          if (page.mode === 'member') return h(MemberEditor, { draft: page.draft, sessionId: page.sessionId,
+            model, submit: update, back: () => detail(page.id) })
           if (page.draft) return h(Editor, { draft: page.draft, items: spaces, close,
             submit: next => save(next.id ? 'save' : 'create', next, id => reveal(next, id)) })
           if (!ready) return !error && h('p', null, t('loading'))
@@ -317,7 +390,8 @@ window.__ModuleLoader__.load({
                 const linked = item.sessionIds.includes(row.id)
                 return h('button', { type: 'button', key: item.id, onClick: () => linked ? reveal(item, item.id)
                   : save('save', link(item, row.id), id => reveal(item, id)) },
-                  h('span', null, item.title), linked && h('small', null, t('linked')))
+                  h('span', null, item.title), linked ? h('small', null, t('linked'))
+                    : item.sharedPrompt?.trim() && h('small', null, t('sharedOn')))
               })), h('footer', null, button(t('new'), () => create(row), 'tb-primary')))
           }
           if (!task) return h('p', null, t('unavailable'))
@@ -327,7 +401,8 @@ window.__ModuleLoader__.load({
           if (page.mode === 'more') return h(Picker, { model, task, back: () => detail(task.id),
             select: id => update(link(task, id)) })
           return h(Details, { task, model, update, close,
-            go: mode => setPage({ mode, id: task.id, original: task, draft: mode === 'edit' ? task : undefined }) })
+            go: (mode, sessionId) => setPage({ mode, sessionId, id: task.id, original: task,
+              draft: mode === 'edit' || mode === 'member' ? task : undefined }) })
         }
         const groups = Object.fromEntries(lanes.map(key => [key, []]))
         const needle = query.trim().toLowerCase()
@@ -495,17 +570,40 @@ window.__ModuleLoader__.load({
 .tb-modal p { margin: 10px 0; color: var(--tb-sub); }
 .tb-modal .tb-notes { white-space: pre-wrap; max-height: 22vh; overflow: auto; }
 .tb-list { max-height: 38vh; overflow: auto; margin-top: 8px; }
-.tb-line { border-bottom: 1px solid var(--tb-line); flex-wrap: wrap; }
+.tb-line { border-bottom: 1px solid var(--tb-line); flex-direction: column; gap: 0; padding: 4px 0 6px; }
+.tb-shared { margin-bottom: 16px; background: var(--dsw-alias-bg-layer-1); border-radius: 12px; padding: 8px 10px; }
+.tb-shared summary { cursor: pointer; font-weight: 500; }
+.tb-member-actions, .tb-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tb-member-actions { width: 100%; padding-left: 10px; }
+.tb-member-actions button, .tb-roles button { font-size: 12px; line-height: 18px; padding: 5px 8px; }
+.tb-member-actions button:first-of-type { color: var(--tb-accent); }
+.tb-identity { margin-bottom: 14px; overflow-wrap: anywhere; }
+.tb-identity small { display: block; }
+.tb-roles { margin-top: 8px; gap: 6px; }
+.tb-roles button[aria-pressed=true] { border-color: var(--tb-accent); color: var(--tb-accent); }
+.tb-modal .tb-directory { margin: 16px 0; }
+.tb-directory legend { padding: 0; color: var(--tb-sub); }
+.tb-modal small { line-height: 18px; }
+.tb-options { max-height: 21vh; overflow-y: auto; margin-top: 6px; }
+.tb-options label { flex-direction: row; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.tb-options label + label { margin-top: 0; }
+.tb-options label:hover { background: var(--tb-hover); }
+.tb-options input[type=checkbox] {
+  appearance: auto; flex: none; margin: 0; width: 15px; height: 15px; padding: 0; accent-color: var(--tb-accent);
+}
+.tb-options input[type=checkbox]:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 2px; }
+.tb-options span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tb-text); }
+.tb-options small { max-width: 50%; overflow-wrap: anywhere; }
 .tb-list button { border: none; text-align: start; }
-.tb-list > button { width: 100%; }
-.tb-line button:first-child { flex: 1 1 120px; }
+.tb-list > button, .tb-line > button { width: 100%; }
 .tb-list small { flex: none; }
+.tb-member-actions > small { flex: 1 1 90px; overflow-wrap: anywhere; }
 .tb-alert { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 `
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
-      __test: { summarize, link, controller, CSS },
+      __test: { summarize, link, unlink, withMember, memberOf, controller, CSS },
     }
   },
 })

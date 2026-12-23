@@ -1,9 +1,9 @@
 {
   "name": "@local/task-board",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "Workspace task board with explicit session links and live Thread Shelves status.",
+  "description": "Workspace tasks with session roles, contact lists, shared prompts and live Thread Shelves status.",
   "engines": { "dsh": "^0.3.0-rc.4" },
   "exports": {
     ".": "./index.js",

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Task board",
-    "description": "Open the board from the icon rail or add a session from its menu. Only explicitly created tasks appear. Requires sidebar-compact and a board-compatible thread-shelves."
+    "description": "Assign roles, choose contacts and share prompts with linked sessions. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
   }
 }
