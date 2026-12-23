@@ -1,4 +1,0 @@
-- insert:
-    - id: surface-tint
-      name: '@local/surface-tint'
-      config: {}

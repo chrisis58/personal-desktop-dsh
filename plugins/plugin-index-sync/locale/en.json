@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Plugin index sync",
-    "description": "Rebuilds the local catalog from the curated npm list about 8 seconds after a plugin change. Review and push the changes manually."
+    "description": "Rebuilds the Git and npm catalog locally after plugin changes. For a Discover installation, set scriptPath to the build script in your checkout. Review and push changes manually."
   }
 }

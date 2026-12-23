@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, statSync, truncateSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -63,6 +63,12 @@ export function apply(ctx, config = {}) {
     } catch {
       // Logging is best effort.
     }
+  }
+
+  // A Git subdirectory install does not include the checkout's build tools.
+  if (!existsSync(settings.scriptPath)) {
+    console.warn('[plugin-index-sync] Set scriptPath to tools/plugin-index/build.ps1 in your local checkout.')
+    return
   }
 
   const schedule = (delay = settings.debounceMs) => {
