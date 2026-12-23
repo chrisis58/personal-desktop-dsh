@@ -1,7 +1,8 @@
 # Build or validate the repository catalog with the installed DSH parser.
 [CmdletBinding()]
-param([switch]$Check)
+param([switch]$Check, [switch]$GitOnly)
 $ErrorActionPreference = 'Stop'
+if ($Check -and $GitOnly) { throw 'Choose either -Check or -GitOnly.' }
 
 $exe = $env:DSH_NODE_EXECUTABLE
 if (!$exe) {
@@ -20,6 +21,7 @@ if (!$env:DSH_INSTALL_DIR) {
 }
 $start.ArgumentList.Add((Join-Path $PSScriptRoot 'build-index.mjs'))
 if ($Check) { $start.ArgumentList.Add('--check') }
+if ($GitOnly) { $start.ArgumentList.Add('--git-only') }
 $child = [System.Diagnostics.Process]::Start($start)
 try {
   $child.WaitForExit()

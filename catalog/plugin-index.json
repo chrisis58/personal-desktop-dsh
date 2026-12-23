@@ -5,11 +5,17 @@
     "zh": "自用插件索引"
   },
   "description": {
-    "en": "A personal, curated list of DSH bundles kept in sync with npm by tools/plugin-index/build-index.mjs.",
-    "zh": "自用 DSH 插件清单，由 tools/plugin-index/build-index.mjs 从 npm 同步生成。"
+    "en": "Personal DSH plugins from Git and selected third-party packages from npm.",
+    "zh": "收录本仓库的自用插件和选定的第三方 npm 插件。"
   },
   "metadata": {
     "categories": {
+      "local": {
+        "title": {
+          "en": "Personal plugins",
+          "zh": "自用插件"
+        }
+      },
       "ui": {
         "title": {
           "en": "Interface",
@@ -37,6 +43,164 @@
     }
   },
   "plugins": [
+    {
+      "name": "@local/sidebar-compact",
+      "title": {
+        "en": "Compact sidebar",
+        "zh": "侧边栏紧凑导航"
+      },
+      "description": {
+        "en": "Adds compact navigation, page history and shared sidebar slots. The optional Windows Mica feature modifies the desktop installation.",
+        "zh": "提供紧凑导航、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.4.5",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/sidebar-compact"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/sidebar-compact"
+      }
+    },
+    {
+      "name": "@local/thread-shelves",
+      "title": {
+        "en": "Thread shelves",
+        "zh": "线程搁架"
+      },
+      "description": {
+        "en": "Organize sessions by status, search threads and filter by workspace.",
+        "zh": "按状态组织会话，支持搜索和工作区筛选。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/thread-shelves"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/thread-shelves"
+      }
+    },
+    {
+      "name": "@local/file-browser",
+      "title": {
+        "en": "File browser",
+        "zh": "文件浏览"
+      },
+      "description": {
+        "en": "Browse workspace files and preview content. Install @local/sidebar-compact and dsh-better-sidebar first.",
+        "zh": "浏览工作区文件树并预览文件。请先安装 @local/sidebar-compact 和 dsh-better-sidebar。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/file-browser"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/file-browser"
+      }
+    },
+    {
+      "name": "@local/dsh-context-adblock",
+      "title": {
+        "en": "dsh-context ad blocker",
+        "zh": "dsh-context 广告拦截"
+      },
+      "description": {
+        "en": "Hides the sponsored recommendation card in dsh-context.",
+        "zh": "隐藏 dsh-context 插件的推广卡片。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/dsh-context-adblock"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/dsh-context-adblock"
+      }
+    },
+    {
+      "name": "@local/plugin-index-sync",
+      "title": {
+        "en": "Plugin index sync",
+        "zh": "插件索引同步"
+      },
+      "description": {
+        "en": "Rebuild the catalog locally after plugin changes. Requires a repository checkout, PowerShell 7 and a configured scriptPath.",
+        "zh": "插件变动后重建本地索引。需要完整仓库、PowerShell 7，并配置 scriptPath 指向构建脚本。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/plugin-index-sync"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/plugin-index-sync"
+      }
+    },
     {
       "name": "dsh-better-sidebar",
       "title": {

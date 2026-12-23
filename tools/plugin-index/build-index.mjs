@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Build a format-1 DSH plugin market index from plugins.json and npm registry metadata,
- * then validate it with the same parser the running DSH install uses.
- *
- * Run build.ps1 with -Check for offline validation or without it to refresh npm versions.
+ * Build a format-1 index from a pinned Git tree and curated npm releases.
+ * -Check validates offline. -GitOnly reuses the existing npm snapshot.
  */
+import { execFileSync } from 'node:child_process'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { dirname, join } from 'node:path'
@@ -15,10 +14,12 @@ const catalog = join(here, '..', '..', 'catalog')
 const outputPath = join(catalog, 'plugin-index.json')
 const config = JSON.parse(await readFile(join(catalog, 'plugins.json'), 'utf8'))
 const check = process.argv.includes('--check')
+const gitOnly = process.argv.includes('--git-only')
 const installDir = process.env.DSH_INSTALL_DIR
 if (!installDir) throw new Error('Use tools/plugin-index/build.ps1 to load the DSH parser')
 const parserPath = join(installDir, '..', 'dsh-plugin-market-index', 'lib', 'index.js')
-const { parseMarketIndex } = await import(pathToFileURL(parserPath).href)
+const { parseMarketIndex, marketInstallTarget } = await import(pathToFileURL(parserPath).href)
+const repositoryUrl = 'https://github.com/chrisis58/personal-desktop-dsh'
 const indexUrl = 'https://raw.githubusercontent.com/chrisis58/personal-desktop-dsh/main/catalog/plugin-index.json'
 const keepVersions = Number(process.env.INDEX_VERSIONS ?? 3)
 
@@ -49,7 +50,46 @@ const normalizeRepository = (raw) => {
   return { url: normalized, ...(typeof directory === 'string' && directory !== '' ? { directory } : {}) }
 }
 
-async function buildPlugin(entry) {
+function metadata(entry) {
+  return {
+    name: entry.name,
+    ...(entry.title === undefined ? {} : { title: entry.title }),
+    ...(entry.description === undefined ? {} : { description: entry.description }),
+    ...(entry.author === undefined ? {} : { author: entry.author }),
+    metadata: { category: entry.category, keywords: entry.keywords ?? [] },
+  }
+}
+
+function git(...args) {
+  return execFileSync('git', args, { cwd: join(here, '..', '..'), encoding: 'utf8', windowsHide: true }).trim()
+}
+
+const commit = config.gitCommit
+if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('gitCommit must be a full Git commit ID')
+const published = check ? undefined : Number(git('show', '-s', '--format=%ct', commit))
+
+async function gitPlugin(entry, saved) {
+  const slug = entry.name.slice('@local/'.length)
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('Invalid local package: ' + entry.name)
+  const path = 'plugins/' + slug
+  // Use the release tree, never an uncommitted manifest, for the published version.
+  const manifest = JSON.parse(check
+    ? await readFile(join(here, '..', '..', path, 'package.json'), 'utf8')
+    : git('show', commit + ':' + path + '/package.json'))
+  if (manifest.name !== entry.name || manifest.private !== true) throw new Error('Unexpected manifest: ' + path)
+  return {
+    ...metadata(entry),
+    versions: [{
+      version: manifest.version,
+      publishTimestamp: published ?? saved?.versions[0]?.publishTimestamp,
+      source: { type: 'git', url: repositoryUrl, commit, path },
+      ...(manifest.engines?.dsh ? { engines: { dsh: manifest.engines.dsh } } : {}),
+    }],
+    repository: { url: repositoryUrl, directory: path },
+  }
+}
+
+async function npmPlugin(entry) {
   const packument = await fetchPackument(entry.name)
   const stable = Object.keys(packument.versions)
     .filter(version => /^\d+\.\d+\.\d+$/u.test(version))
@@ -60,14 +100,7 @@ async function buildPlugin(entry) {
 
   const latest = packument.versions[stable[0]]
   const plugin = {
-    name: entry.name,
-    ...(entry.title === undefined ? {} : { title: entry.title }),
-    ...(entry.description === undefined ? {} : { description: entry.description }),
-    ...(entry.author === undefined ? {} : { author: entry.author }),
-    metadata: {
-      category: entry.category,
-      keywords: entry.keywords ?? [],
-    },
+    ...metadata(entry),
     versions: stable.map((version) => {
       const manifest = packument.versions[version]
       const published = Date.parse(packument.time[version])
@@ -87,9 +120,26 @@ async function buildPlugin(entry) {
   return plugin
 }
 
+const saved = check || gitOnly ? JSON.parse(await readFile(outputPath, 'utf8')) : null
+const previous = new Map(saved?.plugins.map(item => [item.name, item]))
 const plugins = []
-if (!check) {
-  for (const entry of config.plugins) plugins.push(await buildPlugin(entry))
+for (const entry of config.plugins) {
+  const item = previous.get(entry.name)
+  if (entry.name.startsWith('@local/')) {
+    plugins.push(await gitPlugin(entry, item))
+  } else if (saved) {
+    if (!item || item.versions.some(v => v.source.type !== 'npm')) {
+      throw new Error('Missing npm snapshot for ' + entry.name + '. Run a full build.')
+    }
+    const { versions, repository, homepage } = item
+    plugins.push({
+      ...metadata(entry), versions,
+      ...(repository ? { repository } : {}),
+      ...(homepage ? { homepage } : {}),
+    })
+  } else {
+    plugins.push(await npmPlugin(entry))
+  }
 }
 
 const document = {
@@ -100,26 +150,19 @@ const document = {
   plugins,
 }
 
-if (check) {
-  const saved = JSON.parse(await readFile(outputPath, 'utf8'))
-  parseMarketIndex(saved, indexUrl)
-  const { plugins: snapshot, ...header } = saved
-  const { plugins: unused, ...expected } = document
-  if (!isDeepStrictEqual(header, expected) || snapshot.length !== config.plugins.length) {
-    throw new Error('Catalog header or entry count differs from plugins.json')
-  }
-  for (const [i, entry] of config.plugins.entries()) {
-    const item = snapshot[i]
-    if (item.name !== entry.name || item.metadata.category !== entry.category ||
-        !isDeepStrictEqual(item.metadata.keywords, entry.keywords ?? []) ||
-        !['title', 'description', 'author'].every(key => isDeepStrictEqual(item[key], entry[key])) ||
-        item.versions.some(v => v.source.type !== 'npm')) {
-      throw new Error('Catalog entry differs from plugins.json: ' + entry.name)
+const parsed = parseMarketIndex(document, indexUrl)
+for (const plugin of parsed.plugins) {
+  for (const release of plugin.versions) {
+    if (release.source.type !== 'git') continue
+    const target = marketInstallTarget(plugin.name, release)
+    if (target.spec !== `git+${repositoryUrl}.git#${commit}&path:/${release.source.path}`) {
+      throw new Error('Invalid Git install target: ' + plugin.name)
     }
   }
-  plugins.push(...snapshot)
+}
+if (check) {
+  if (!isDeepStrictEqual(saved, document)) throw new Error('Catalog differs from the manifest or package metadata')
 } else {
-  parseMarketIndex(document, indexUrl)
   const tmp = outputPath + '.' + process.pid + '.tmp'
   try {
     await writeFile(tmp, JSON.stringify(document, null, 2) + '\n')

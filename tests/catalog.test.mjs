@@ -23,7 +23,7 @@ test('local bundles are private, self-contained packages', async () => {
   }
 })
 
-test('the Discover index contains only the curated third-party npm packages', async () => {
+test('Discover covers all local packages and the curated npm releases', async () => {
   const config = await json('catalog/plugins.json')
   const index = await json('catalog/plugin-index.json')
   assert.equal(index.format, 1)
@@ -32,14 +32,28 @@ test('the Discover index contains only the curated third-party npm packages', as
   assert.deepEqual(index.metadata, config.metadata)
   assert.deepEqual(index.plugins.map(p => p.name), config.plugins.map(p => p.name))
   assert.equal(new Set(index.plugins.map(p => p.name)).size, config.plugins.length)
+  assert.match(config.gitCommit, /^[0-9a-f]{40}$/)
+  const dirs = await readdir(new URL('plugins/', root), { withFileTypes: true })
+  const local = dirs.filter(d => d.isDirectory()).map(d => '@local/' + d.name)
+  assert.deepEqual(index.plugins.map(p => p.name).filter(n => n.startsWith('@local/')).sort(), local.sort())
   for (const [i, plugin] of index.plugins.entries()) {
     const entry = config.plugins[i]
-    assert.ok(!plugin.name.startsWith('@local/'))
     assert.ok(Object.hasOwn(config.metadata.categories, entry.category))
     assert.equal(plugin.metadata.category, entry.category)
     assert.deepEqual(plugin.title, entry.title)
     assert.deepEqual(plugin.description, entry.description)
     assert.ok(plugin.versions.length)
+    if (plugin.name.startsWith('@local/')) {
+      const path = 'plugins/' + plugin.name.slice('@local/'.length)
+      const pkg = await json(path + '/package.json')
+      const url = 'https://github.com/chrisis58/personal-desktop-dsh'
+      assert.equal(plugin.versions.length, 1)
+      assert.equal(plugin.versions[0].version, pkg.version)
+      assert.deepEqual(plugin.versions[0].engines, pkg.engines)
+      assert.deepEqual(plugin.versions[0].source, { type: 'git', url, commit: config.gitCommit, path })
+      assert.deepEqual(plugin.repository, { url, directory: path })
+      continue
+    }
     for (const release of plugin.versions) {
       assert.deepEqual(release.source, { type: 'npm' })
       assert.match(release.version, /^\d+\.\d+\.\d+$/)
