@@ -1,0 +1,4 @@
+- insert:
+    - id: catalog-entry-copy
+      name: '@local/catalog-entry-copy'
+      config: {}

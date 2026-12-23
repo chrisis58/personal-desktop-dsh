@@ -10,6 +10,7 @@
 | [thread-shelves](thread-shelves/docs/DETAIL.md) | 按会话状态组织侧栏，支持搜索和工作区筛选 | 替换默认的工作区分组。 |
 | [file-browser](file-browser/) | 提供文件树和文件预览页 | 先安装 [sidebar-compact](sidebar-compact/) 和第三方插件 `dsh-better-sidebar`。 |
 | [dsh-context-adblock](dsh-context-adblock/) | 隐藏第三方插件 `dsh-context` 的推广卡片 | 依赖 `dsh-context` 的界面结构和接口路径。 |
+| [catalog-entry-copy](catalog-entry-copy/) | 在已安装插件的详情页复制清单条目 | 使用 DSH 插件管理器的详情操作区。 |
 
 ## 维护约定
 

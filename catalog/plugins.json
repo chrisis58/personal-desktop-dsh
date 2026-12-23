@@ -53,6 +53,15 @@
       }
     },
     {
+      "name": "@local/catalog-entry-copy",
+      "category": "local",
+      "title": { "en": "Copy catalog entry", "zh": "复制清单条目" },
+      "description": {
+        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
+        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
+      }
+    },
+    {
       "name": "dsh-better-sidebar",
       "category": "ui",
       "title": { "en": "Better Sidebar", "zh": "更好用的侧边栏" },

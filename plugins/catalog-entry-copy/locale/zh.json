@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "复制清单条目",
+    "description": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
+  }
+}

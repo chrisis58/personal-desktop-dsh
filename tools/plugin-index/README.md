@@ -18,6 +18,10 @@
 
 ## 更新第三方插件
 
+1. 确认插件已在公共 npm 仓库发布稳定版本。安装[复制清单条目](../../plugins/catalog-entry-copy/)后，可在「插件 → 已安装 → 目标插件详情」选择分类并复制。
+2. 把对象粘贴到 [plugins.json](../../catalog/plugins.json) 的 `plugins` 数组中，用逗号分隔相邻条目。也可以手填，例如 `{ "name": "dsh-context", "category": "context" }`。已收录的包直接编辑原条目，避免重名。
+3. 按需补充 `title`、`description` 等展示字段，然后提交并推送到 `main`。在 GitHub Actions 中查看构建结果。
+
 清单中其余条目使用 npm 包名。默认保留每个包最新的 3 个稳定版本。可用环境变量 `INDEX_VERSIONS` 调整全局数量，或在清单条目里用 `versions` 单独覆盖。所有条目都需要使用已声明的分类。
 
 ## 本地构建

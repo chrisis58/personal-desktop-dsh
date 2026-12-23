@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Copy catalog entry",
+    "description": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json."
+  }
+}
