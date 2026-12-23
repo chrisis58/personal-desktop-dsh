@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Workspace task board with explicit session links and live Thread Shelves status.",
@@ -17,7 +17,12 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@local/thread-shelves", "@local/sidebar-compact", "@deepseek-ai/dsh-client-ui-workspace"]
+      "inject": [
+        "@local/thread-shelves",
+        "@local/sidebar-compact",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-context-menu"
+      ]
     }
   }
 }

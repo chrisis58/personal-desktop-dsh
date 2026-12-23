@@ -125,13 +125,25 @@ window.__ModuleLoader__.load({
           h('path', { d: 'M8 8v8m4-8v5m4-5v3' }))
       }
 
-      function SessionMenu({ sessionId, displayTitle, useMenuOpenState }) {
-        const [, setOpen] = useMenuOpenState()
-        return h('button', { type: 'button', role: 'menuitem', onClick: () => {
-          setOpen(false)
-          view.set({ target: { sessionId, displayTitle }, error: '' })
-          ctx.layout.selectPanel(PANEL)
-        } }, t('menu'))
+      // Let the shared menu render and dismiss the row, including keyboard
+      // selection. Only the glyph and the action belong to this plugin.
+      function registerSessionMenu() {
+        const key = 'taskBoard.addSession'
+        slot({ name: 'contextMenu.icon', key }, () => h(BoardIcon, { size: 14 }))
+        ctx.effect(() => ctx.contextMenus.register({
+          id: key, target: 'session', order: 590,
+          observe: () => [ctx.locale, ctx.workspaces.list],
+          resolve({ sessionId, displayTitle }) {
+            if (ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(sessionId)) return []
+            return [{
+              id: 'add', label: t('menu'), icon: { key },
+              run() {
+                view.set({ target: { sessionId, displayTitle }, error: '' })
+                ctx.layout.selectPanel(PANEL)
+              },
+            }]
+          },
+        }), 'task-board: session menu')
       }
 
       function Sidebar() {
@@ -334,7 +346,7 @@ window.__ModuleLoader__.load({
       if (ready) {
         slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
         slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
-        slot({ name: 'sidebar.workspaces.session.menu.item', id: PANEL, order: 500 }, SessionMenu)
+        registerSessionMenu()
       }
       // Both sidebar-compact and the standard shell render this entry.
       slot({ name: 'sidebar.panellist', id: PANEL, order: 30, locale: PANEL, label: () => t('title') }, BoardIcon)
@@ -434,7 +446,7 @@ window.__ModuleLoader__.load({
 .tb-alert { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 `
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'threadShelves'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
       __test: { summarize, link, controller },
     }

@@ -146,18 +146,88 @@ test('board consumes live shelf API with the sidebar unmounted, including guarde
   assert.deepEqual(opened, ['a'])
 })
 
-test('rail, column and native right-click contribution all target the same page', () => {
+function mountMenu(contextMenus) {
   const selected = []
   const registry = slots()
-  plugin.apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} },
-    layout: { selectPanel: id => selected.push(id) } })
+  let dispose
+  const entry = files.get('@local/task-board')(() => ({
+    createElement: (type, props) => ({ type, props }),
+  }))
+  assert.ok(entry.inject.includes('contextMenus'))
+  entry.apply({
+    slots: registry, contextMenus, locale: { ...locale, ...observable('zh') },
+    workspaces: { list: observable({ archivedSessionIds: ['archived'] }) },
+    effect(fn, label) { if (label === 'task-board: session menu') dispose = fn() },
+    threadShelves: { useWorkspaceList() {}, useCatalog() {} },
+    layout: { selectPanel: id => selected.push(id) },
+  })
+  return { selected, entries: registry.entries, dispose }
+}
+
+test('Add to task is a native session action with a matching glyph, never a raw button', () => {
+  let contribution
+  const { selected, entries, dispose } = mountMenu({
+    register(input) { contribution = input; return () => { contribution = undefined } },
+  })
   for (const name of ['sidebarCompact.page', 'sidebarCompact.column', 'sidebar.panellist', 'main']) {
-    const { options } = registry.entries.get(name)
+    const { options } = entries.get(name)
     assert.equal(options.key ?? options.id, 'local-task-board')
   }
-  assert.equal(registry.entries.get('sidebar.workspaces.session.menu.item').options.order, 500)
+  assert.equal(entries.has('sidebar.workspaces.session.menu.item'), false)
+  assert.equal(contribution.target, 'session')
+  assert.ok(contribution.order > 450 && contribution.order < 600)
+  assert.deepEqual(contribution.resolve({ sessionId: 'archived', displayTitle: 'Archived' }), [])
+  const [action] = contribution.resolve({ sessionId: 'first', displayTitle: 'First' })
+  const icon = entries.get('contextMenu.icon')
+  assert.equal(action.label, 'menu')
+  assert.equal(action.icon.key, icon.options.key)
+  assert.equal(icon.fn().type, entries.get('sidebar.panellist').fn)
+  assert.equal(icon.fn().props.size, 14)
   assert.deepEqual(selected, [])
+  action.run()
+  assert.deepEqual(selected, ['local-task-board'])
+  dispose()
+  assert.equal(contribution, undefined)
 })
+
+test('installed DSH menu registry resolves, selects once and withdraws the task action',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+    const previous = globalThis.window
+    const stores = {
+      defineStore: () => ({ create: () => ({}) }),
+      createSnapshotStore: value => ({ ...observable(value), set(next) { this.value = next } }),
+    }
+    let api
+    try {
+      globalThis.window = { __ModuleLoader__: { load(entry) {
+        api = entry.factory(name => name === '@deepseek-ai/dsh-client-store' ? stores : {})
+      } } }
+      require(join(process.env.DSH_INSTALL_DIR, '../dsh-client-ui-context-menu/lib/client.js'))
+    } finally {
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+    const ctx = {
+      locale, effect() {}, provide(name, service) { this[name] = service },
+      slots: { registerFactory() {}, provideRoot() {}, inject() {} },
+    }
+    api.apply(ctx, { resolutionTimeoutMs: { get: () => 1000 } })
+    const { selected, dispose } = mountMenu(ctx.contextMenus)
+    const target = { kind: 'session', value: { sessionId: 'one', displayTitle: 'One' } }
+    const menu = ctx.contextMenus.resolve(target)
+    await menu.ready
+    const items = menu.source.getSnapshot()
+    assert.equal(items.length, 1)
+    assert.equal(items[0].icon.key, 'taskBoard.addSession')
+    menu.select(items[0].id)
+    menu.select(items[0].id)
+    assert.deepEqual(selected, ['local-task-board'])
+    const next = ctx.contextMenus.resolve(target)
+    await next.ready
+    dispose()
+    assert.deepEqual(next.source.getSnapshot(), [])
+    next.dispose()
+  })
 
 test('new linked session uses the exact created id and only opens after the save', async () => {
   const events = []
