@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Build a format-1 index from a pinned Git tree and curated npm releases.
- * -Check validates offline. -GitOnly reuses the existing npm snapshot.
+ * --check validates offline. --git-only requires existing npm snapshots.
+ * --reuse-npm fetches only newly listed packages on ordinary pushes.
  */
 import { execFileSync } from 'node:child_process'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -15,13 +16,15 @@ const outputPath = join(catalog, 'plugin-index.json')
 const config = JSON.parse(await readFile(join(catalog, 'plugins.json'), 'utf8'))
 const check = process.argv.includes('--check')
 const gitOnly = process.argv.includes('--git-only')
+const reuseNpm = process.argv.includes('--reuse-npm')
 const installDir = process.env.DSH_INSTALL_DIR
-if (!installDir) throw new Error('Use tools/plugin-index/build.ps1 to load the DSH parser')
-const parserPath = join(installDir, '..', 'dsh-plugin-market-index', 'lib', 'index.js')
-const { parseMarketIndex, marketInstallTarget } = await import(pathToFileURL(parserPath).href)
+const { parseMarketIndex, marketInstallTarget } = installDir
+  ? await import(pathToFileURL(join(installDir, '..', 'dsh-plugin-market-index', 'lib', 'index.js')).href)
+  : await import('@deepseek-ai/dsh-plugin-market-index')
 const repositoryUrl = 'https://github.com/chrisis58/personal-desktop-dsh'
 const indexUrl = 'https://raw.githubusercontent.com/chrisis58/personal-desktop-dsh/main/catalog/plugin-index.json'
 const keepVersions = Number(process.env.INDEX_VERSIONS ?? 3)
+if (!Number.isSafeInteger(keepVersions) || keepVersions < 1) throw new Error('Invalid INDEX_VERSIONS')
 
 const compareSemver = (left, right) => {
   const a = left.split('.').map(Number)
@@ -35,6 +38,7 @@ const compareSemver = (left, right) => {
 const fetchPackument = async (name) => {
   const response = await fetch(`https://registry.npmjs.org/${name.replace('/', '%2F')}`, {
     headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(30000),
   })
   if (!response.ok) throw new Error(`${name}: registry answered HTTP ${response.status}`)
   return response.json()
@@ -64,14 +68,25 @@ function git(...args) {
   return execFileSync('git', args, { cwd: join(here, '..', '..'), encoding: 'utf8', windowsHide: true }).trim()
 }
 
-const commit = config.gitCommit
-if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('gitCommit must be a full Git commit ID')
-const published = check ? undefined : Number(git('show', '-s', '--format=%ct', commit))
+function releaseFor(path, saved) {
+  const previous = saved?.versions[0]
+  const pin = previous?.source.commit
+  if (check) return [pin, previous?.publishTimestamp]
+  // Preserve a valid published pin when the directory has not changed.
+  if (/^[0-9a-f]{40}$/.test(pin) && git('rev-parse', pin + ':' + path) === git('rev-parse', 'HEAD:' + path)) {
+    return [pin, git('show', '-s', '--format=%ct', pin)]
+  }
+  return git('log', '-1', '--format=%H %ct', 'HEAD', '--', path).split(' ')
+}
 
 async function gitPlugin(entry, saved) {
   const slug = entry.name.slice('@local/'.length)
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('Invalid local package: ' + entry.name)
   const path = 'plugins/' + slug
+  // Pin each plugin independently. A catalog-only commit must never advance
+  // the source revision, or the next build would produce another commit.
+  const [commit, timestamp] = releaseFor(path, saved)
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('Missing release for ' + path)
   // Use the release tree, never an uncommitted manifest, for the published version.
   const manifest = JSON.parse(check
     ? await readFile(join(here, '..', '..', path, 'package.json'), 'utf8')
@@ -81,7 +96,7 @@ async function gitPlugin(entry, saved) {
     ...metadata(entry),
     versions: [{
       version: manifest.version,
-      publishTimestamp: published ?? saved?.versions[0]?.publishTimestamp,
+      publishTimestamp: Number(timestamp),
       source: { type: 'git', url: repositoryUrl, commit, path },
       ...(manifest.engines?.dsh ? { engines: { dsh: manifest.engines.dsh } } : {}),
     }],
@@ -120,14 +135,14 @@ async function npmPlugin(entry) {
   return plugin
 }
 
-const saved = check || gitOnly ? JSON.parse(await readFile(outputPath, 'utf8')) : null
+const saved = JSON.parse(await readFile(outputPath, 'utf8'))
 const previous = new Map(saved?.plugins.map(item => [item.name, item]))
 const plugins = []
 for (const entry of config.plugins) {
   const item = previous.get(entry.name)
   if (entry.name.startsWith('@local/')) {
     plugins.push(await gitPlugin(entry, item))
-  } else if (saved) {
+  } else if (check || gitOnly || (reuseNpm && item)) {
     if (!item || item.versions.some(v => v.source.type !== 'npm')) {
       throw new Error('Missing npm snapshot for ' + entry.name + '. Run a full build.')
     }
@@ -155,7 +170,7 @@ for (const plugin of parsed.plugins) {
   for (const release of plugin.versions) {
     if (release.source.type !== 'git') continue
     const target = marketInstallTarget(plugin.name, release)
-    if (target.spec !== `git+${repositoryUrl}.git#${commit}&path:/${release.source.path}`) {
+    if (target.spec !== `git+${repositoryUrl}.git#${release.source.commit}&path:/${release.source.path}`) {
       throw new Error('Invalid Git install target: ' + plugin.name)
     }
   }

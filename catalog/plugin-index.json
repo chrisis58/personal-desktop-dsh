@@ -171,37 +171,6 @@
       }
     },
     {
-      "name": "@local/plugin-index-sync",
-      "title": {
-        "en": "Plugin index sync",
-        "zh": "插件索引同步"
-      },
-      "description": {
-        "en": "Rebuild the catalog locally after plugin changes. Requires a repository checkout, PowerShell 7 and a configured scriptPath.",
-        "zh": "插件变动后重建本地索引。需要完整仓库、PowerShell 7，并配置 scriptPath 指向构建脚本。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "0.1.0",
-          "publishTimestamp": 1798016194,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
-            "path": "plugins/plugin-index-sync"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/plugin-index-sync"
-      }
-    },
-    {
       "name": "dsh-better-sidebar",
       "title": {
         "en": "Better Sidebar",

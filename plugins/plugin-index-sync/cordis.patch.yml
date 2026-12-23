@@ -1,5 +1,0 @@
-# Adds the index sync plugin to the profile when this bundle is active.
-# The default script rebuilds the repository catalog locally.
-- insert:
-    - id: plugin-index-sync
-      name: '@local/plugin-index-sync'

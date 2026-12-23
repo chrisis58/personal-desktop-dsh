@@ -6,7 +6,6 @@
       "zh": "收录本仓库的自用插件和选定的第三方 npm 插件。"
     }
   },
-  "gitCommit": "8768257706f47ff9678f552f2a7c86036a3377e2",
   "metadata": {
     "categories": {
       "local": { "title": { "en": "Personal plugins", "zh": "自用插件" } },
@@ -51,15 +50,6 @@
       "description": {
         "en": "Hides the sponsored recommendation card in dsh-context.",
         "zh": "隐藏 dsh-context 插件的推广卡片。"
-      }
-    },
-    {
-      "name": "@local/plugin-index-sync",
-      "category": "local",
-      "title": { "en": "Plugin index sync", "zh": "插件索引同步" },
-      "description": {
-        "en": "Rebuild the catalog locally after plugin changes. Requires a repository checkout, PowerShell 7 and a configured scriptPath.",
-        "zh": "插件变动后重建本地索引。需要完整仓库、PowerShell 7，并配置 scriptPath 指向构建脚本。"
       }
     },
     {

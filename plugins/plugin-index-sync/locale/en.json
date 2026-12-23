@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Plugin index sync",
-    "description": "Rebuilds the Git and npm catalog locally after plugin changes. For a Discover installation, set scriptPath to the build script in your checkout. Review and push changes manually."
-  }
-}

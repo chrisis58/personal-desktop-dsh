@@ -3,6 +3,11 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/catalog.yml
 !/plugins/
 !/catalog/
 !/tests/
@@ -13,6 +18,8 @@
 !/tools/plugin-index/build-index.mjs
 !/tools/plugin-index/build.ps1
 !/tools/plugin-index/README.md
+!/tools/plugin-index/package.json
+!/tools/plugin-index/package-lock.json
 
 node_modules/
 .env

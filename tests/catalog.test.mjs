@@ -32,7 +32,6 @@ test('Discover covers all local packages and the curated npm releases', async ()
   assert.deepEqual(index.metadata, config.metadata)
   assert.deepEqual(index.plugins.map(p => p.name), config.plugins.map(p => p.name))
   assert.equal(new Set(index.plugins.map(p => p.name)).size, config.plugins.length)
-  assert.match(config.gitCommit, /^[0-9a-f]{40}$/)
   const dirs = await readdir(new URL('plugins/', root), { withFileTypes: true })
   const local = dirs.filter(d => d.isDirectory()).map(d => '@local/' + d.name)
   assert.deepEqual(index.plugins.map(p => p.name).filter(n => n.startsWith('@local/')).sort(), local.sort())
@@ -50,7 +49,9 @@ test('Discover covers all local packages and the curated npm releases', async ()
       assert.equal(plugin.versions.length, 1)
       assert.equal(plugin.versions[0].version, pkg.version)
       assert.deepEqual(plugin.versions[0].engines, pkg.engines)
-      assert.deepEqual(plugin.versions[0].source, { type: 'git', url, commit: config.gitCommit, path })
+      const { commit } = plugin.versions[0].source
+      assert.match(commit, /^[a-f0-9]{40}$/)
+      assert.deepEqual(plugin.versions[0].source, { type: 'git', url, commit, path })
       assert.deepEqual(plugin.repository, { url, directory: path })
       continue
     }
