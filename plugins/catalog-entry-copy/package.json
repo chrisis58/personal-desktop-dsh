@@ -1,6 +1,6 @@
 {
   "name": "@local/catalog-entry-copy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Copy a catalog entry from the details of an installed DSH plugin.",

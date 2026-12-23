@@ -1,10 +1,10 @@
 # Personal Desktop DSH
 
-这里维护 DeepSeek Harness 桌面版的自用插件和订阅索引。DSH 的「发现」页可从同一份索引安装本仓库的自用插件和选定的第三方 npm 插件。
+这里维护 DeepSeek Harness 桌面版插件和订阅索引。订阅后，可在 DSH「发现」页按界面、上下文、会话和工作流查找插件。
 
 ## 仓库导航
 
-- [自用插件清单与安装说明](plugins/README.md)
+- [插件目录与安装说明](plugins/README.md)
 - [插件清单](catalog/plugins.json) 和 [DSH 订阅索引](catalog/plugin-index.json)
 - [索引构建与维护](tools/plugin-index/README.md)
 - [自动更新工作流](.github/workflows/catalog.yml)

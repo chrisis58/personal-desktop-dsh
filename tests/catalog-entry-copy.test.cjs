@@ -6,15 +6,15 @@ const catalog = require('../catalog/plugins.json')
 
 // Run the shipped client with the detail slot contract and an isolated clipboard.
 function harness(clipboard) {
-  let action, messages, status
+  let action, messages, state
   const react = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useEffect() {},
-    useState: initial => [initial, value => { status = value }],
+    useState: initial => [state ?? initial, value => { state = value }],
   }
   const modules = {
     react,
-    '@deepseek-ai/dsh-client-ui-primitives/client': { Button: 'button' },
+    '@deepseek-ai/dsh-client-ui-primitives/client': { Button: 'button', Menu: 'menu' },
   }
   const ctx = {
     effect: fn => fn(),
@@ -36,10 +36,13 @@ function harness(clipboard) {
     document: { createElement: () => ({}), head: { append() {} } },
   })
   function detail(name, extra = {}, kind = 'bundle') {
+    state = undefined
     return action({ subject: { kind, pkg: { name, installed: true, ...extra } }, t: id => messages.zh[id] })
   }
-  return { detail, status: () => status }
+  return { detail, status: () => state?.status }
 }
+
+const menu = view => view.type(view.props).children[0].props
 
 test('only installed, non-official bundles with package names offer the action', () => {
   const { detail } = harness()
@@ -51,21 +54,35 @@ test('only installed, non-official bundles with package names offer the action',
   }
 })
 
-test('only name and category are copied, and available categories match the catalog', async () => {
+test('opening and dismissing the menu leaves the clipboard untouched', async () => {
+  const writes = []
+  const { detail } = harness({ writeText: text => writes.push(text) })
+  const view = detail('example')
+  assert.equal(menu(view).open, false)
+  menu(view).anchor.props.onClick()
+  assert.equal(menu(view).open, true)
+  await menu(view).onSelect('local')
+  menu(view).onClose()
+  assert.equal(menu(view).open, false)
+  await menu(view).onSelect('ui')
+  assert.deepEqual(writes, [])
+})
+
+test('every package gets the same functional categories and only the chosen entry is copied', async () => {
   const writes = []
   const { detail, status } = harness({ writeText: text => writes.push(JSON.parse(text)) })
   for (const name of ['dsh-context', '@scope/example', '@local/example']) {
     const view = detail(name, { enabled: false, version: '1.2.3', rows: [{ rowId: 'private' }], path: 'private' })
-    const [select, button] = view.type(view.props).children
-    if (name.startsWith('@local/')) {
-      assert.equal(select, false)
-    } else {
-      const options = Array.from(select.children[0], option => option.props.value)
-      assert.deepEqual(options.sort(), Object.keys(catalog.metadata.categories).filter(id => id !== 'local').sort())
+    const options = Array.from(menu(view).items.filter(item => !item.type), item => item.id)
+    assert.deepEqual(options, Object.keys(catalog.metadata.categories))
+    assert.ok(!options.includes('local'))
+    for (const category of options) {
+      menu(view).anchor.props.onClick()
+      await menu(view).onSelect(category)
+      assert.equal(status(), 'copied')
+      assert.equal(menu(view).open, false)
+      assert.deepEqual(writes.splice(0), [{ name, category }])
     }
-    await button.props.onClick()
-    assert.equal(status(), 'copied')
-    assert.deepEqual(writes.pop(), { name, category: select ? 'workflow' : 'local' })
   }
 })
 
@@ -73,7 +90,10 @@ test('missing or denied clipboard offers manual copy', async () => {
   for (const clipboard of [undefined, { async writeText() { throw Error('denied') } }]) {
     const { detail, status } = harness(clipboard)
     const view = detail('example')
-    await view.type(view.props).children[1].props.onClick()
+    menu(view).anchor.props.onClick()
+    await menu(view).onSelect('sessions')
     assert.equal(status(), 'manual')
+    const fallback = view.type(view.props).children[1]
+    assert.deepEqual(JSON.parse(fallback.props.text), { name: 'example', category: 'sessions' })
   }
 })

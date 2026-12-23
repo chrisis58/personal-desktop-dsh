@@ -1,14 +1,13 @@
 {
   "index": {
-    "title": { "en": "DSH plugin catalog", "zh": "自用插件索引" },
+    "title": { "en": "DSH plugin catalog", "zh": "DSH 插件索引" },
     "description": {
-      "en": "Personal DSH plugins from Git and selected third-party packages from npm.",
-      "zh": "收录本仓库的自用插件和选定的第三方 npm 插件。"
+      "en": "Browse DSH plugins for the interface, context management, sessions and workflows.",
+      "zh": "按界面、上下文、会话和工作流查找 DSH 插件。"
     }
   },
   "metadata": {
     "categories": {
-      "local": { "title": { "en": "Personal plugins", "zh": "自用插件" } },
       "ui": { "title": { "en": "Interface", "zh": "界面" } },
       "context": { "title": { "en": "Context", "zh": "上下文" } },
       "sessions": { "title": { "en": "Sessions", "zh": "会话" } },
@@ -16,51 +15,6 @@
     }
   },
   "plugins": [
-    {
-      "name": "@local/sidebar-compact",
-      "category": "local",
-      "title": { "en": "Compact sidebar", "zh": "侧边栏紧凑导航" },
-      "description": {
-        "en": "Adds compact navigation, page history and shared sidebar slots. The optional Windows Mica feature modifies the desktop installation.",
-        "zh": "提供紧凑导航、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包。"
-      }
-    },
-    {
-      "name": "@local/thread-shelves",
-      "category": "local",
-      "title": { "en": "Thread shelves", "zh": "线程搁架" },
-      "description": {
-        "en": "Organize sessions by status, search threads and filter by workspace.",
-        "zh": "按状态组织会话，支持搜索和工作区筛选。"
-      }
-    },
-    {
-      "name": "@local/file-browser",
-      "category": "local",
-      "title": { "en": "File browser", "zh": "文件浏览" },
-      "description": {
-        "en": "Browse workspace files and preview content. Install @local/sidebar-compact and dsh-better-sidebar first.",
-        "zh": "浏览工作区文件树并预览文件。请先安装 @local/sidebar-compact 和 dsh-better-sidebar。"
-      }
-    },
-    {
-      "name": "@local/dsh-context-adblock",
-      "category": "local",
-      "title": { "en": "dsh-context ad blocker", "zh": "dsh-context 广告拦截" },
-      "description": {
-        "en": "Hides the sponsored recommendation card in dsh-context.",
-        "zh": "隐藏 dsh-context 插件的推广卡片。"
-      }
-    },
-    {
-      "name": "@local/catalog-entry-copy",
-      "category": "local",
-      "title": { "en": "Copy catalog entry", "zh": "复制清单条目" },
-      "description": {
-        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
-        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
-      }
-    },
     {
       "name": "dsh-better-sidebar",
       "category": "ui",
@@ -71,12 +25,30 @@
       }
     },
     {
-      "name": "dsh-context",
-      "category": "context",
-      "title": { "en": "Context insight", "zh": "上下文洞察" },
+      "name": "@local/sidebar-compact",
+      "category": "ui",
+      "title": { "en": "Compact sidebar", "zh": "侧边栏紧凑导航" },
       "description": {
-        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
-        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+        "en": "Adds compact navigation, page history and shared sidebar slots. The optional Windows Mica feature modifies the desktop installation.",
+        "zh": "提供紧凑导航、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包。"
+      }
+    },
+    {
+      "name": "@local/file-browser",
+      "category": "ui",
+      "title": { "en": "File browser", "zh": "文件浏览" },
+      "description": {
+        "en": "Browse workspace files and preview content. Install @local/sidebar-compact and dsh-better-sidebar first.",
+        "zh": "浏览工作区文件树并预览文件。请先安装 @local/sidebar-compact 和 dsh-better-sidebar。"
+      }
+    },
+    {
+      "name": "dsh-model-logos",
+      "category": "ui",
+      "title": { "en": "Model Logos", "zh": "模型图标" },
+      "description": {
+        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
+        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
       }
     },
     {
@@ -98,6 +70,24 @@
       }
     },
     {
+      "name": "dsh-context",
+      "category": "context",
+      "title": { "en": "Context insight", "zh": "上下文洞察" },
+      "description": {
+        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
+        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+      }
+    },
+    {
+      "name": "@local/dsh-context-adblock",
+      "category": "context",
+      "title": { "en": "dsh-context ad blocker", "zh": "dsh-context 广告拦截" },
+      "description": {
+        "en": "Hides the sponsored recommendation card in dsh-context.",
+        "zh": "隐藏 dsh-context 插件的推广卡片。"
+      }
+    },
+    {
       "name": "@michengai/dsh-archive-manager",
       "category": "sessions",
       "title": { "en": "Archive Manager", "zh": "会话归档" },
@@ -107,21 +97,30 @@
       }
     },
     {
+      "name": "@local/thread-shelves",
+      "category": "sessions",
+      "title": { "en": "Thread shelves", "zh": "线程搁架" },
+      "description": {
+        "en": "Organize sessions by status, search threads and filter by workspace.",
+        "zh": "按状态组织会话，支持搜索和工作区筛选。"
+      }
+    },
+    {
+      "name": "@local/catalog-entry-copy",
+      "category": "workflow",
+      "title": { "en": "Copy catalog entry", "zh": "复制清单条目" },
+      "description": {
+        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
+        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
+      }
+    },
+    {
       "name": "dsh-notify-me",
       "category": "workflow",
       "title": { "en": "Notify Me", "zh": "通知提醒" },
       "description": {
         "en": "System notifications, title markers and sounds when you are away; approval shortcuts and external push.",
         "zh": "离开页面时通过系统通知、标题标记和提示音提醒，支持审批快捷裁决与外部推送。"
-      }
-    },
-    {
-      "name": "dsh-model-logos",
-      "category": "ui",
-      "title": { "en": "Model Logos", "zh": "模型图标" },
-      "description": {
-        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
-        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
       }
     }
   ]
