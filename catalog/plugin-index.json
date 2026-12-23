@@ -171,6 +171,37 @@
       }
     },
     {
+      "name": "@local/catalog-entry-copy",
+      "title": {
+        "en": "Copy catalog entry",
+        "zh": "复制清单条目"
+      },
+      "description": {
+        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
+        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
+      },
+      "metadata": {
+        "category": "local",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798017271,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "62bc96474bb60ef420accb7a1fd75acb37cfa3f3",
+            "path": "plugins/catalog-entry-copy"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/catalog-entry-copy"
+      }
+    },
+    {
       "name": "dsh-better-sidebar",
       "title": {
         "en": "Better Sidebar",
