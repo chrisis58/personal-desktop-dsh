@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
       search: ['搜索此工作区的会话', 'Search sessions in this workspace'],
       noMatches: ['没有匹配项', 'No matches'], back: ['返回', 'Back'],
       loading: ['正在加载…', 'Loading…'], saving: ['正在保存…', 'Saving…'],
+      outdated: ['请将 thread-shelves 更新到 1.1.1 或更高版本并重新加载 DSH。', 'Update thread-shelves to 1.1.1 or later and reload DSH.'],
       error: ['未能读取或保存任务，请重试。', 'Could not load or save tasks. Please retry.'],
       createError: ['无法创建会话，请检查工作区。', 'Could not create a session. Check the workspace.'],
       linkError: ['已创建会话，但关联未保存。请刷新后重新关联。', 'Session created, but linking failed. Refresh and link it again.'],
@@ -135,8 +136,7 @@ window.__ModuleLoader__.load({
 
       function Sidebar() {
         const { workspace, tasks } = useView()
-        const store = ctx.workspaces.list
-        const { items } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const { items } = ctx.threadShelves.useWorkspaceList()
         function row(id, name) {
           return h('button', { type: 'button', key: id, title: name, 'aria-pressed': workspace === id,
             onClick: () => view.set({ workspace: id }) },
@@ -325,12 +325,19 @@ window.__ModuleLoader__.load({
       }
 
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
-      slot({ name: 'main', key: PANEL, locale: PANEL }, Board)
-      slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
-      slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
+      // A marketplace update can activate one bundle before its companion.
+      const ready = typeof ctx.threadShelves.useWorkspaceList === 'function'
+        && typeof ctx.threadShelves.useCatalog === 'function'
+      const UpdateNotice = () => h('section', { className: 'tb-root tb-board', role: 'status' },
+        h('h2', null, t('title')), h('p', null, t('outdated')))
+      slot({ name: 'main', key: PANEL, locale: PANEL }, ready ? Board : UpdateNotice)
+      if (ready) {
+        slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
+        slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
+        slot({ name: 'sidebar.workspaces.session.menu.item', id: PANEL, order: 500 }, SessionMenu)
+      }
       // Both sidebar-compact and the standard shell render this entry.
       slot({ name: 'sidebar.panellist', id: PANEL, order: 30, locale: PANEL, label: () => t('title') }, BoardIcon)
-      slot({ name: 'sidebar.workspaces.session.menu.item', id: PANEL, order: 500 }, SessionMenu)
       ctx.effect(() => {
         const style = document.createElement('style')
         style.textContent = CSS
@@ -427,7 +434,7 @@ window.__ModuleLoader__.load({
 .tb-alert { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 `
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'threadShelves'],
       apply: install,
       __test: { summarize, link, controller },
     }

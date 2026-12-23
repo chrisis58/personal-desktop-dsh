@@ -1,6 +1,6 @@
 # 任务看板
 
-安装并启用 `@local/sidebar-compact` 和 `@local/thread-shelves` 1.1.0 或更新版，再添加 `@local/task-board`。看板面向 DSH 0.3.0-rc.4 桌面端。
+安装并启用 `@local/sidebar-compact` 和 `@local/thread-shelves` 1.1.1 或更新版，再添加 `@local/task-board`。看板面向 DSH 0.3.0-rc.4 桌面端。
 
 ## 使用
 

@@ -89,7 +89,12 @@ function slots() {
     register: (options, fn) => entries.set(options.name, { options, fn }),
   }
 }
-const observable = value => ({ getSnapshot: () => value, subscribe: () => () => {} })
+// Host stores can be class instances. Both methods need their receiver.
+const observable = value => ({
+  value, listeners: new Set(),
+  getSnapshot() { return this.value },
+  subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn) },
+})
 const locale = { bind: () => key => key }
 test('board consumes live shelf API with the sidebar unmounted, including guarded actions and reload', () => {
   records.clear()
@@ -144,7 +149,8 @@ test('board consumes live shelf API with the sidebar unmounted, including guarde
 test('rail, column and native right-click contribution all target the same page', () => {
   const selected = []
   const registry = slots()
-  plugin.apply({ slots: registry, locale, effect() {}, layout: { selectPanel: id => selected.push(id) } })
+  plugin.apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} },
+    layout: { selectPanel: id => selected.push(id) } })
   for (const name of ['sidebarCompact.page', 'sidebarCompact.column', 'sidebar.panellist', 'main']) {
     const { options } = registry.entries.get(name)
     assert.equal(options.key ?? options.id, 'local-task-board')
@@ -184,6 +190,73 @@ test('failed save leaves the task unchanged and never opens an unrelated session
   await save('save', draft, assert.fail)
   assert.equal(view.get().error, 'conflict')
   assert.equal(view.get().busy, false)
+})
+
+test('stale thread-shelves shows an update notice instead of mounting broken views', () => {
+  const registry = slots()
+  const board = files.get('@local/task-board')(() => ({ createElement: (type, props, ...children) => ({ type, children }) }))
+  board.apply({ slots: registry, locale, effect() {}, threadShelves: { useCatalog: assert.fail } })
+  assert.equal(registry.entries.get('main').fn().children[1].children[0], 'outdated')
+  assert.equal(registry.entries.has('sidebarCompact.column'), false)
+})
+
+function checkPanelSources(workspace) {
+  // Exercise the actual two plugin entry points, including React's detached
+  // external-store callback convention. No desktop or profile is needed.
+  const ctx = {
+    provide(name, api) { this[name] = api }, effect() {}, slots: slots(), locale,
+    sessions: { list: observable({ phase: 'ready', byId: {} }) },
+    workspaces: { list: workspace }, get: () => observable(new Map()),
+  }
+  const hooks = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useCallback: fn => fn, useMemo: fn => fn(), useRef: current => ({ current }),
+    useSyncExternalStore(subscribe, read) {
+      const snapshot = read()
+      const dispose = subscribe(() => {})
+      assert.equal(typeof dispose, 'function')
+      dispose()
+      return snapshot
+    },
+    useEffect() {}, useLayoutEffect() {},
+  }
+  for (const id of ['@local/thread-shelves', '@local/task-board']) files.get(id)(() => hooks).apply(ctx)
+  const column = ctx.slots.entries.get('sidebarCompact.column').fn()
+  assert.equal(column.type, 'nav')
+  const main = ctx.slots.entries.get('main').fn()
+  assert.equal(main.type, 'section')
+  assert.equal(main.children[0].children.at(-1).children[0], '＋ new')
+}
+
+test('board and workspace column retain the receiver for snapshot reads and subscriptions', () => {
+  const source = observable({ phase: 'ready', items: [{ workspaceId: 'w', sessionIds: [] }] })
+  checkPanelSources(source)
+  assert.equal(source.listeners.size, 0)
+})
+
+test('installed DSH ClientWorkspaceModel works in both panel entries', { skip: !process.env.DSH_INSTALL_DIR }, () => {
+  const root = process.env.DSH_INSTALL_DIR
+  const previous = globalThis.window
+  let api
+  try {
+    globalThis.window = { __ModuleLoader__: { load(entry) {
+      api = entry.factory(name => name === '@deepseek-ai/cordis' ? require(join(root, '../cordis')) : {})
+    } } }
+    require(join(root, '../dsh-api-workspace-controller/lib/client.js'))
+    const model = new api.ClientWorkspaceModel({})
+    assert.equal(model.getSnapshot().phase, 'pending')
+    checkPanelSources(model)
+    model.replaceBaseline({
+      items: [{ workspaceId: 'w', displayTitle: 'Work', sessionIds: [] }],
+      archivedSessionIds: [], pinnedSessionIds: [],
+    })
+    assert.equal(model.getSnapshot().phase, 'ready')
+    checkPanelSources(model)
+  } finally {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  }
 })
 
 function route(storageDomain) {

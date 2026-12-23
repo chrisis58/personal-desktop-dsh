@@ -214,6 +214,8 @@ Session list pull.
 
 ## Shared session state for task-board
 
+Since 1.1.1, `ctx.threadShelves.useWorkspaceList()` returns the Host workspace snapshot for the board's sidebar. Both views subscribe through the same adapter to preserve the receiver of the Host's store methods.
+
 A Client plugin that injects `threadShelves` can call `ctx.threadShelves.useCatalog()` from a React component. The hook returns `ready`, `workspaces`, a `rows` Map keyed by Session id, `open(id)`, and `change(id, action, until?)`. Supported actions are `settle`, `unsettle`, `snooze` (absolute milliseconds or zero for manual wake), and `wake`. Archived sessions cannot be changed here.
 
 The hook covers all workspaces and ignores sidebar search and animation delays. It shares the sidebar lifecycle store, including deadline processing when the task board replaces the entire sidebar. Consumers should keep links to temporarily missing rows. The board owns its task records and never imports the session list as tasks.

@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Workspace task board with explicit session links and live Thread Shelves status.",

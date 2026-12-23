@@ -441,8 +441,16 @@ window.__ModuleLoader__.load({
       return { shelf: 'working', wokeAt: thread.woke?.seen ? undefined : thread.woke?.at }
     }
 
-    const noReading = () => undefined
-    const noSubscription = () => () => {}
+    // React calls both callbacks as plain functions. WorkspaceSource and other
+    // Host stores may implement them as prototype methods that use this.
+    function useSource(store) {
+      const subscribe = useCallback(listener => store ? store.subscribe(listener) : () => {}, [store])
+      return React.useSyncExternalStore(subscribe, () => store?.getSnapshot())
+    }
+
+    function useWorkspaceList() {
+      return useSource(clientCtx.workspaces.list)
+    }
 
     // The rail can unmount the sidebar entirely. Every mounted consumer reads
     // the same immutable snapshot and may drive reconciliation on its own.
@@ -541,14 +549,10 @@ window.__ModuleLoader__.load({
     function useCatalog() {
       const ctx = clientCtx
       const statusStore = ctx.get('uiSession.sessionStatus')
-      const read = store => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-      const list = read(ctx.sessions.list)
-      const workspace = read(ctx.workspaces.list)
-      const statuses = read(statusStore)
-      const readingStore = statusStore.reading?.state
-      const reading = React.useSyncExternalStore(
-        readingStore?.subscribe ?? noSubscription, readingStore?.getSnapshot ?? noReading,
-      )
+      const list = useSource(ctx.sessions.list)
+      const workspace = useWorkspaceList()
+      const statuses = useSource(statusStore)
+      const reading = useSource(statusStore.reading?.state)
       const open = id => ctx.uiWorkspace.openSession(id)
       const { threads, now, openRow, change } = useModel(list, workspace, statuses, reading, open, ctx.locale.bind(NS))
       const rows = useMemo(() => {
@@ -1618,10 +1622,7 @@ window.__ModuleLoader__.load({
         : EMPTY_WS
 
       // Optional Host reading model. Older clients only expose the status hook.
-      const readingStore = props.readingStore
-      const reading = React.useSyncExternalStore(
-        readingStore?.subscribe ?? noSubscription, readingStore?.getSnapshot ?? noReading,
-      )
+      const reading = useSource(props.readingStore)
       const [collapsed, setCollapsed] = useStoredJson(COLLAPSE_KEY, {})
       const [filter, setFilter] = useStoredJson(FILTER_KEY, { workspaceId: null })
       const [workspaceStyles, setWorkspaceStyles] = useStoredJson(WORKSPACE_STYLE_KEY, {})
@@ -3456,7 +3457,7 @@ window.__ModuleLoader__.load({
       __test: { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf, sessionMenuTarget },
       apply(ctx) {
         clientCtx = ctx
-        ctx.provide('threadShelves', { useCatalog })
+        ctx.provide('threadShelves', { useCatalog, useWorkspaceList })
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'thread-shelves: dictionaries')
         // A Windows rail toggle unmounts the wide tree. Keep the stylesheet
         // stable so that measuring the queues doesn't invalidate the whole page.
