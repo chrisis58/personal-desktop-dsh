@@ -164,6 +164,23 @@ function mountMenu(contextMenus) {
   return { selected, entries: registry.entries, dispose }
 }
 
+test('dialog and cards have a solid fallback if the host changes its theme variables', () => {
+  const { CSS } = plugin.__test
+  assert.match(CSS, /--tb-surface:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*Canvas\)\)/)
+  for (const selector of ['.tb-modal', '.tb-card']) {
+    const rules = CSS.split(selector + ' {').slice(1).map(block => block.split('}')[0])
+    assert.ok(rules.some(rule => rule.includes('background: var(--tb-surface)')), selector)
+  }
+})
+
+test('installed DSH defines the Task Board colors in both light and dark themes',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+    const theme = await readFile(join(process.env.DSH_INSTALL_DIR,
+      '../dsh-client-ui-theme/src/styles/design-platform.css'), 'utf8')
+    const tokens = new Set(plugin.__test.CSS.match(/--dsw-alias-[\w-]+/g))
+    for (const token of tokens) assert.ok(theme.split(token + ':').length >= 3, token)
+  })
+
 test('Add to task is a native session action with a matching glyph, never a raw button', () => {
   let contribution
   const { selected, entries, dispose } = mountMenu({

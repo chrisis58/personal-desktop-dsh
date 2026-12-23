@@ -170,7 +170,9 @@ window.__ModuleLoader__.load({
         return h('dialog', { className: 'tb-modal', ref, 'aria-label': title,
           onCancel: event => { event.preventDefault(); close() } },
           h('header', null, h('h3', null, title), h('button', { type: 'button', 'aria-label': t('close'),
-            onClick: close, className: 'tb-cross' }, '×')), children)
+            onClick: close, className: 'tb-cross' },
+            h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+              strokeWidth: 1.5, strokeLinecap: 'round', 'aria-hidden': true }, h('path', { d: 'M3 3l10 10M13 3L3 13' })))), children)
       }
 
       function Editor({ draft, items, submit, close }) {
@@ -183,10 +185,14 @@ window.__ModuleLoader__.load({
         } },
         h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
           onChange: e => setTitle(e.target.value) })),
-        h('label', null, t('workspace'), h('select', { value: workspaceId, disabled: !!draft.id || !!draft.sessionIds.length,
-          onChange: e => setWorkspace(e.target.value) },
-          !items.some(w => w.workspaceId === workspaceId) && h('option', { value: workspaceId }, t('missing')),
-          items.map(w => h('option', { key: w.workspaceId, value: w.workspaceId }, workspaceName(w))))),
+        h('label', null, t('workspace'), h('span', { className: 'tb-select' },
+          h('select', { value: workspaceId, disabled: !!draft.id || !!draft.sessionIds.length,
+            onChange: e => setWorkspace(e.target.value) },
+            !items.some(w => w.workspaceId === workspaceId) && h('option', { value: workspaceId }, t('missing')),
+            items.map(w => h('option', { key: w.workspaceId, value: w.workspaceId }, workspaceName(w)))),
+          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            h('path', { d: 'M3 6l5 5 5-5' })))),
         h('label', null, t('description'), h('textarea', { rows: 5, maxLength: 8000, value: description,
           onChange: e => setDescription(e.target.value) })),
         h('footer', null, button(t('cancel'), close),
@@ -365,6 +371,8 @@ window.__ModuleLoader__.load({
   --tb-line: var(--dsw-alias-border-l4);
   --tb-accent: var(--dsw-alias-state-business-primary);
   --tb-hover: var(--dsw-alias-interactive-bg-hover);
+  --tb-surface: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, Canvas));
+  font-family: var(--dsw-font-family, system-ui, sans-serif);
   color: var(--tb-text); font-size: 13px; line-height: 1.5; min-width: 0; min-height: 0;
 }
 .tb-root, .tb-root * { box-sizing: border-box; }
@@ -378,11 +386,15 @@ window.__ModuleLoader__.load({
   border-radius: 8px; padding: 7px 10px; min-width: 0;
 }
 .tb-root button { cursor: pointer; }
-.tb-root button:enabled:hover { background: var(--tb-hover); }
+.tb-root button:enabled:hover:where(:not(.tb-card)) { background: var(--tb-hover); }
 .tb-root :disabled { opacity: .56; cursor: default; }
 .tb-root :focus-visible { outline: 2px solid var(--tb-accent); outline-offset: -2px; }
-.tb-root button.tb-primary { background: var(--tb-accent); color: var(--dsw-alias-bg-base); border-color: transparent; }
-.tb-root button.tb-primary:enabled:hover { background: var(--tb-accent); filter: brightness(1.1); }
+.tb-root button.tb-primary {
+  background: var(--dsw-alias-button-primary-fill, var(--tb-accent));
+  color: var(--dsw-alias-label-primary-foreground); border-color: transparent;
+}
+.tb-root button.tb-primary:enabled:hover { background: var(--dsw-alias-button-primary-hover, var(--tb-accent)); }
+.tb-root button.tb-primary:disabled { opacity: .4; }
 .tb-root button.tb-primary:focus-visible { outline-color: currentColor; outline-offset: -4px; }
 .tb-root .tb-remove { color: var(--dsw-alias-state-error-primary, var(--tb-text)); margin-right: auto; }
 .tb-root :is(header,footer), .tb-side button, .tb-line, .tb-list button, .tb-counts, .tb-counts span, .tb-lanes h3 {
@@ -409,32 +421,55 @@ window.__ModuleLoader__.load({
 .tb-lanes h3 { padding: 4px 5px 12px; font-size: 13px; }
 .tb-root [data-state=active] { --dot: var(--tb-accent); }
 .tb-root [data-state=working] { --dot: var(--dsw-alias-state-success-primary, var(--tb-accent)); }
-.tb-root [data-state=snoozed] { --dot: var(--dsw-alias-state-warning-primary, var(--tb-sub)); }
+.tb-root [data-state=snoozed] { --dot: var(--dsw-alias-state-warn-primary, var(--tb-sub)); }
 .tb-root [data-state=settled], .tb-root [data-state=archived], .tb-root [data-state=missing] { --dot: var(--dsw-alias-label-caption); }
 .tb-root i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
 .tb-cards { flex: 1; overflow-y: auto; border-radius: 12px; padding: 7px; background: color-mix(in srgb,var(--tb-text) 4%,transparent); }
 .tb-root .tb-card {
   display: flex; flex-direction: column; align-items: stretch; text-align: start; gap: 6px;
-  width: 100%; background: var(--dsw-alias-bg-elevated); padding: 12px; border-radius: 10px; margin-bottom: 8px;
+  width: 100%; background: var(--tb-surface); padding: 12px; border-radius: 10px; margin-bottom: 8px;
 }
-.tb-card:enabled:hover { border-color: var(--tb-accent); }
+.tb-root .tb-card:enabled:hover { border-color: var(--tb-accent); }
 .tb-card strong { font-size: 14px; overflow-wrap: anywhere; }
 .tb-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--tb-sub); }
 .tb-counts { margin-top: 6px; gap: 5px 10px; flex-wrap: wrap; font-size: 12px; color: var(--tb-sub); }
 .tb-counts span { gap: 4px; }
 .tb-counts i { width: 6px; height: 6px; }
+/* Match the DSH dialog surface while keeping native focus containment and Escape. */
 .tb-modal {
-  background: var(--dsw-alias-bg-elevated); color: var(--tb-text); font: inherit;
-  width: min(500px,90vw); max-height: 85vh; border: 1px solid var(--tb-line);
-  padding: 20px; margin: auto; border-radius: 16px; overflow: auto;
+  width: min(480px, calc(100vw - 48px)); max-height: calc(100dvh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px)));
+  padding: 22px 24px 24px; margin: auto; border: 0; overflow: auto;
+  border-radius: var(--dsw-radius-panel, 28px); box-shadow: var(--dsw-elevation-prominent);
+  background: var(--tb-surface); color: var(--tb-text); font: inherit; font-size: 14px; line-height: 22px;
 }
-.tb-modal::backdrop { background: var(--dsw-alias-bg-mask-1); }
-.tb-modal header { margin-bottom: 14px; }
-.tb-modal .tb-cross { border: 0; font-size: 19px; padding: 1px 8px; flex: none; }
-.tb-modal label { display: block; color: var(--tb-sub); margin: 12px 0; }
-.tb-modal :is(input,textarea,select) { display: block; margin-top: 6px; width: 100%; color: var(--tb-text); }
-.tb-modal textarea { resize: vertical; }
-.tb-modal footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
+.tb-modal::backdrop {
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur);
+}
+.tb-modal header { margin-bottom: 12px; }
+.tb-modal > header { margin-bottom: 20px; }
+.tb-modal > header h3 { font-size: 16px; font-weight: 500; line-height: 24px; }
+.tb-modal .tb-cross {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; padding: 0; border: 0; color: var(--tb-sub); border-radius: var(--dsw-radius-sm, 8px);
+}
+.tb-modal form { margin: 0; }
+.tb-modal label { display: flex; flex-direction: column; gap: 6px; color: var(--tb-sub); }
+.tb-modal label + label { margin-top: 16px; }
+.tb-modal :is(input,textarea,select) {
+  display: block; width: 100%; color: var(--tb-text); background: var(--dsw-alias-bg-layer-1, var(--tb-surface));
+  border: .5px solid var(--tb-line); border-radius: var(--dsw-radius-md, 12px); padding: 0 8px;
+}
+.tb-modal :is(input,select) { height: 32px; }
+.tb-modal :is(input,textarea,select):focus { border-color: var(--tb-accent); outline: none; }
+.tb-modal textarea { padding: 8px; min-height: 76px; resize: vertical; }
+.tb-select { position: relative; min-width: 0; }
+.tb-select select { appearance: none; padding-right: 32px; text-overflow: ellipsis; }
+.tb-select svg { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.tb-modal footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 20px; }
+.tb-modal footer button, .tb-tools button {
+  height: 36px; border-radius: var(--dsw-radius-md, 12px); padding: 0 14px; font-size: 14px; line-height: 22px;
+}
 .tb-modal p { margin: 10px 0; color: var(--tb-sub); }
 .tb-modal .tb-notes { white-space: pre-wrap; max-height: 22vh; overflow: auto; }
 .tb-list { max-height: 38vh; overflow: auto; margin-top: 8px; }
@@ -448,7 +483,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
-      __test: { summarize, link, controller },
+      __test: { summarize, link, controller, CSS },
     }
   },
 })
