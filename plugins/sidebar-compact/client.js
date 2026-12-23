@@ -597,6 +597,15 @@ html[data-windows-titlebar]:has([data-sidebar-rail]) [data-sidebar-collapsed] {
   height: 22px !important;
 }
 
+/* DSH sets non-scaling strokes on shared symbols. Pass the width through
+   <use> only for the two 22px rail buttons, leaving More and other uses at 1. */
+[data-sidebar-rail] button:is([data-rail-key='panel:plugins'], [data-rail-key='panel:schedules']) [data-sidebar-rail-glyph] {
+  --sidebar-compact-icon-stroke: 1.6px;
+}
+:where(symbol#dsw-icon-plugin-pinwheel-outline-regular, symbol#dsw-icon-clock-outline-regular)[stroke-width='1'] {
+  stroke-width: var(--sidebar-compact-icon-stroke, 1);
+}
+
 /* Rail tooltip: to the right of the icon, in the shell tooltip's typography. */
 [data-sidebar-rail] button::after {
   content: attr(aria-label);
