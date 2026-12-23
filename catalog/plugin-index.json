@@ -2,20 +2,14 @@
   "format": 1,
   "title": {
     "en": "DSH plugin catalog",
-    "zh": "自用插件索引"
+    "zh": "DSH 插件索引"
   },
   "description": {
-    "en": "Personal DSH plugins from Git and selected third-party packages from npm.",
-    "zh": "收录本仓库的自用插件和选定的第三方 npm 插件。"
+    "en": "Browse DSH plugins for the interface, context management, sessions and workflows.",
+    "zh": "按界面、上下文、会话和工作流查找 DSH 插件。"
   },
   "metadata": {
     "categories": {
-      "local": {
-        "title": {
-          "en": "Personal plugins",
-          "zh": "自用插件"
-        }
-      },
       "ui": {
         "title": {
           "en": "Interface",
@@ -43,164 +37,6 @@
     }
   },
   "plugins": [
-    {
-      "name": "@local/sidebar-compact",
-      "title": {
-        "en": "Compact sidebar",
-        "zh": "侧边栏紧凑导航"
-      },
-      "description": {
-        "en": "Adds compact navigation, page history and shared sidebar slots. The optional Windows Mica feature modifies the desktop installation.",
-        "zh": "提供紧凑导航、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "1.4.5",
-          "publishTimestamp": 1798016194,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
-            "path": "plugins/sidebar-compact"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/sidebar-compact"
-      }
-    },
-    {
-      "name": "@local/thread-shelves",
-      "title": {
-        "en": "Thread shelves",
-        "zh": "线程搁架"
-      },
-      "description": {
-        "en": "Organize sessions by status, search threads and filter by workspace.",
-        "zh": "按状态组织会话，支持搜索和工作区筛选。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "1.0.0",
-          "publishTimestamp": 1798016194,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
-            "path": "plugins/thread-shelves"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/thread-shelves"
-      }
-    },
-    {
-      "name": "@local/file-browser",
-      "title": {
-        "en": "File browser",
-        "zh": "文件浏览"
-      },
-      "description": {
-        "en": "Browse workspace files and preview content. Install @local/sidebar-compact and dsh-better-sidebar first.",
-        "zh": "浏览工作区文件树并预览文件。请先安装 @local/sidebar-compact 和 dsh-better-sidebar。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "1.0.0",
-          "publishTimestamp": 1798016194,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
-            "path": "plugins/file-browser"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/file-browser"
-      }
-    },
-    {
-      "name": "@local/dsh-context-adblock",
-      "title": {
-        "en": "dsh-context ad blocker",
-        "zh": "dsh-context 广告拦截"
-      },
-      "description": {
-        "en": "Hides the sponsored recommendation card in dsh-context.",
-        "zh": "隐藏 dsh-context 插件的推广卡片。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "1.0.0",
-          "publishTimestamp": 1798016194,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
-            "path": "plugins/dsh-context-adblock"
-          },
-          "engines": {
-            "dsh": "^0.3.0-rc.4"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/dsh-context-adblock"
-      }
-    },
-    {
-      "name": "@local/catalog-entry-copy",
-      "title": {
-        "en": "Copy catalog entry",
-        "zh": "复制清单条目"
-      },
-      "description": {
-        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
-        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
-      },
-      "metadata": {
-        "category": "local",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "1.0.0",
-          "publishTimestamp": 1798017271,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "62bc96474bb60ef420accb7a1fd75acb37cfa3f3",
-            "path": "plugins/catalog-entry-copy"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/chrisis58/personal-desktop-dsh",
-        "directory": "plugins/catalog-entry-copy"
-      }
-    },
     {
       "name": "dsh-better-sidebar",
       "title": {
@@ -252,55 +88,117 @@
       }
     },
     {
-      "name": "dsh-context",
+      "name": "@local/sidebar-compact",
       "title": {
-        "en": "Context insight",
-        "zh": "上下文洞察"
+        "en": "Compact sidebar",
+        "zh": "侧边栏紧凑导航"
       },
       "description": {
-        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
-        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+        "en": "Adds compact navigation, page history and shared sidebar slots. The optional Windows Mica feature modifies the desktop installation.",
+        "zh": "提供紧凑导航、页面历史和侧栏扩展接口。可选的 Windows Mica 功能会修改桌面安装包。"
       },
       "metadata": {
-        "category": "context",
+        "category": "ui",
         "keywords": []
       },
       "versions": [
         {
-          "version": "0.99.1",
-          "publishTimestamp": 1798004741,
+          "version": "1.4.5",
+          "publishTimestamp": 1798016194,
           "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
-          }
-        },
-        {
-          "version": "0.99.0",
-          "publishTimestamp": 1797903932,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
-          }
-        },
-        {
-          "version": "0.98.0",
-          "publishTimestamp": 1797858361,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/sidebar-compact"
           }
         }
       ],
       "repository": {
-        "url": "https://github.com/bowenliang123/dsh-context"
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/sidebar-compact"
+      }
+    },
+    {
+      "name": "@local/file-browser",
+      "title": {
+        "en": "File browser",
+        "zh": "文件浏览"
       },
-      "homepage": "https://github.com/bowenliang123/dsh-context"
+      "description": {
+        "en": "Browse workspace files and preview content. Install @local/sidebar-compact and dsh-better-sidebar first.",
+        "zh": "浏览工作区文件树并预览文件。请先安装 @local/sidebar-compact 和 dsh-better-sidebar。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/file-browser"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/file-browser"
+      }
+    },
+    {
+      "name": "dsh-model-logos",
+      "title": {
+        "en": "Model Logos",
+        "zh": "模型图标"
+      },
+      "description": {
+        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
+        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.10.1",
+          "publishTimestamp": 1797228005,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+          }
+        },
+        {
+          "version": "0.10.0",
+          "publishTimestamp": 1796416010,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
+          }
+        },
+        {
+          "version": "0.9.0",
+          "publishTimestamp": 1796262651,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/Altermoe/dsh-model-logos"
+      },
+      "homepage": "https://github.com/Altermoe/dsh-model-logos#readme"
     },
     {
       "name": "@nagi-ovo/dsh-visualize",
@@ -387,6 +285,91 @@
       "homepage": "https://github.com/ranxianglei/billion-context#readme"
     },
     {
+      "name": "dsh-context",
+      "title": {
+        "en": "Context insight",
+        "zh": "上下文洞察"
+      },
+      "description": {
+        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
+        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+      },
+      "metadata": {
+        "category": "context",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.99.1",
+          "publishTimestamp": 1798004741,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
+          }
+        },
+        {
+          "version": "0.99.0",
+          "publishTimestamp": 1797903932,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
+          }
+        },
+        {
+          "version": "0.98.0",
+          "publishTimestamp": 1797858361,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/bowenliang123/dsh-context"
+      },
+      "homepage": "https://github.com/bowenliang123/dsh-context"
+    },
+    {
+      "name": "@local/dsh-context-adblock",
+      "title": {
+        "en": "dsh-context ad blocker",
+        "zh": "dsh-context 广告拦截"
+      },
+      "description": {
+        "en": "Hides the sponsored recommendation card in dsh-context.",
+        "zh": "隐藏 dsh-context 插件的推广卡片。"
+      },
+      "metadata": {
+        "category": "context",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/dsh-context-adblock"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/dsh-context-adblock"
+      }
+    },
+    {
       "name": "@michengai/dsh-archive-manager",
       "title": {
         "en": "Archive Manager",
@@ -438,6 +421,68 @@
       "homepage": "https://github.com/MichengAI/dsh-archive-manager#readme"
     },
     {
+      "name": "@local/thread-shelves",
+      "title": {
+        "en": "Thread shelves",
+        "zh": "线程搁架"
+      },
+      "description": {
+        "en": "Organize sessions by status, search threads and filter by workspace.",
+        "zh": "按状态组织会话，支持搜索和工作区筛选。"
+      },
+      "metadata": {
+        "category": "sessions",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798016194,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "path": "plugins/thread-shelves"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/thread-shelves"
+      }
+    },
+    {
+      "name": "@local/catalog-entry-copy",
+      "title": {
+        "en": "Copy catalog entry",
+        "zh": "复制清单条目"
+      },
+      "description": {
+        "en": "Choose a category on an installed plugin’s detail page and copy a JSON entry for catalog/plugins.json.",
+        "zh": "在已安装插件的详情页选择分类，复制可粘贴到 catalog/plugins.json 的 JSON 条目。"
+      },
+      "metadata": {
+        "category": "workflow",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.1.0",
+          "publishTimestamp": 1798017771,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "511d9aa1ca2ee740d7473181490b6d597288f13d",
+            "path": "plugins/catalog-entry-copy"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/catalog-entry-copy"
+      }
+    },
+    {
       "name": "dsh-notify-me",
       "title": {
         "en": "Notify Me",
@@ -478,57 +523,6 @@
         "url": "https://github.com/chromoany/dsh-notify-me"
       },
       "homepage": "https://github.com/chromoany/dsh-notify-me#readme"
-    },
-    {
-      "name": "dsh-model-logos",
-      "title": {
-        "en": "Model Logos",
-        "zh": "模型图标"
-      },
-      "description": {
-        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
-        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
-      },
-      "metadata": {
-        "category": "ui",
-        "keywords": []
-      },
-      "versions": [
-        {
-          "version": "0.10.1",
-          "publishTimestamp": 1797228005,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.3.0-rc.1 <0.4.0-0"
-          }
-        },
-        {
-          "version": "0.10.0",
-          "publishTimestamp": 1796416010,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
-          }
-        },
-        {
-          "version": "0.9.0",
-          "publishTimestamp": 1796262651,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
-          }
-        }
-      ],
-      "repository": {
-        "url": "https://github.com/Altermoe/dsh-model-logos"
-      },
-      "homepage": "https://github.com/Altermoe/dsh-model-logos#readme"
     }
   ]
 }
