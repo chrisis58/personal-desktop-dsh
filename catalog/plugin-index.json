@@ -85,7 +85,8 @@
       ],
       "repository": {
         "url": "https://github.com/omdsh-dev/DSH-better-sidebar"
-      }
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+CiAgPHJlY3QgeD0iMiIgeT0iNCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjI4IiByeD0iNyIgZmlsbD0iIzA4N0U4MCIvPgogIDxyZWN0IHg9IjUiIHk9IjciIHdpZHRoPSIxNyIgaGVpZ2h0PSIyMiIgcng9IjQiIGZpbGw9IiNFMEZGRkEiLz4KICA8ZyBmaWxsPSIjNUNEQ0NBIj4KICAgIDxyZWN0IHg9IjI1IiB5PSI4IiB3aWR0aD0iNiIgaGVpZ2h0PSI1IiByeD0iMS41Ii8+CiAgICA8cmVjdCB4PSIyNSIgeT0iMTUuNSIgd2lkdGg9IjYiIGhlaWdodD0iNSIgcng9IjEuNSIvPgogICAgPHJlY3QgeD0iMjUiIHk9IjIzIiB3aWR0aD0iNiIgaGVpZ2h0PSI1IiByeD0iMS41Ii8+CiAgPC9nPgogIDxwYXRoIGQ9Ik0xNSAxNGwtNCA0IDQgNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDg3RTgwIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPg=="
     },
     {
       "name": "@local/sidebar-compact",
@@ -101,6 +102,7 @@
         "category": "ui",
         "keywords": []
       },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkNvbXBhY3Qgc2lkZWJhciBuYXZpZ2F0aW9uIj4KICA8cmVjdCB4PSI3LjUiIHk9IjYiIHdpZHRoPSIyMSIgaGVpZ2h0PSIyNCIgcng9IjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzRmOGNmZiIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPHJlY3QgeD0iMTEiIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMTciIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMjMiIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMTEiIHk9IjE5IiB3aWR0aD0iMTMiIGhlaWdodD0iMi40IiByeD0iMS4yIiBmaWxsPSIjOGI5MDk4Ii8+CiAgPHJlY3QgeD0iMTEiIHk9IjI0IiB3aWR0aD0iOCIgaGVpZ2h0PSIyLjQiIHJ4PSIxLjIiIGZpbGw9IiM4YjkwOTgiLz4KPC9zdmc+",
       "versions": [
         {
           "version": "1.4.5",
@@ -132,6 +134,7 @@
         "category": "ui",
         "keywords": []
       },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkZpbGUgYnJvd3NlciI+CiAgPHBhdGggZD0iTTYgMTIuMmEyLjQgMi40IDAgMCAxIDIuNC0yLjRoOGwyLjYgMy4yaDguNmEyLjQgMi40IDAgMCAxIDIuNCAyLjR2MTIuMmEyLjQgMi40IDAgMCAxLTIuNCAyLjRIOC40QTIuNCAyLjQgMCAwIDEgNiAyNy42eiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNGY4Y2ZmIiBzdHJva2Utd2lkdGg9IjIiLz4KICA8cmVjdCB4PSIxNCIgeT0iOS4yIiB3aWR0aD0iMTIiIGhlaWdodD0iMyIgcng9IjEuNSIgZmlsbD0iIzRmOGNmZiIvPgogIDxyZWN0IHg9IjEyLjUiIHk9IjE4IiB3aWR0aD0iMTEiIGhlaWdodD0iMi4yIiByeD0iMS4xIiBmaWxsPSIjOGI5MDk4Ii8+CiAgPHJlY3QgeD0iMTIuNSIgeT0iMjIuNiIgd2lkdGg9IjciIGhlaWdodD0iMi4yIiByeD0iMS4xIiBmaWxsPSIjOGI5MDk4Ii8+Cjwvc3ZnPg==",
       "versions": [
         {
           "version": "1.0.0",
@@ -198,7 +201,8 @@
       "repository": {
         "url": "https://github.com/Altermoe/dsh-model-logos"
       },
-      "homepage": "https://github.com/Altermoe/dsh-model-logos#readme"
+      "homepage": "https://github.com/Altermoe/dsh-model-logos#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+CiAgPHJlY3QgeD0iMyIgeT0iMyIgd2lkdGg9IjEzIiBoZWlnaHQ9IjEzIiByeD0iNCIgZmlsbD0iIzc2NTVEOSIvPgogIDxjaXJjbGUgY3g9IjI2LjUiIGN5PSI5LjUiIHI9IjYuNSIgZmlsbD0iI0VFODA1MiIvPgogIDxwYXRoIGQ9Ik05LjUgMTguNSAxNyAzMkgyWiIgZmlsbD0iIzE5OUI4QiIgc3Ryb2tlPSIjMTk5QjhCIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPHBhdGggZD0iTTI2LjUgMThxMS4yIDcuMyA4IDguNS02LjggMS4yLTggOC41LTEuMi03LjMtOC04LjUgNi44LTEuMiA4LTguNVoiIGZpbGw9IiNDMDU0QTYiLz4KPC9zdmc+"
     },
     {
       "name": "@nagi-ovo/dsh-visualize",
@@ -240,7 +244,8 @@
       "repository": {
         "url": "https://github.com/Nagi-ovo/dsh-visualize"
       },
-      "homepage": "https://github.com/Nagi-ovo/dsh-visualize#readme"
+      "homepage": "https://github.com/Nagi-ovo/dsh-visualize#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiIgZmlsbD0ibm9uZSI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOSIgZmlsbD0iI0I4MzQ2MyIvPgogIDxwYXRoIGQ9Ik05IDI2di00bTkgNFYxNm05IDEwdi03IiBzdHJva2U9IiNGRkU2REYiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJtNyAxNiAxMC04IDEwIDQiIHN0cm9rZT0iI0ZGQjU2OSIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjI3IiBjeT0iMTIiIHI9IjIuNyIgZmlsbD0iI0ZGQ0U4NSIvPgo8L3N2Zz4="
     },
     {
       "name": "billion-context",
@@ -282,7 +287,8 @@
       "repository": {
         "url": "https://github.com/ranxianglei/billion-context"
       },
-      "homepage": "https://github.com/ranxianglei/billion-context#readme"
+      "homepage": "https://github.com/ranxianglei/billion-context#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+CiAgPHBhdGggZD0iTTMgMjNsMTUtOCAxNSA4LTE1IDhaIiBmaWxsPSIjMTc2NDU2IiBzdHJva2U9IiMxNzY0NTYiIHN0cm9rZS13aWR0aD0iMiIvPgogIDxwYXRoIGQ9Ik0zIDE3bDE1LTggMTUgOC0xNSA4WiIgZmlsbD0iIzEzQTA3NyIgc3Ryb2tlPSIjMTNBMDc3IiBzdHJva2Utd2lkdGg9IjIiLz4KICA8cGF0aCBkPSJNMyAxMWwxNS04IDE1IDgtMTUgOFoiIGZpbGw9IiM3OUUzQjgiIHN0cm9rZT0iIzc5RTNCOCIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPHBhdGggZD0ibTEyIDExIDYtMyA2IDMtNiAzWiIgZmlsbD0iIzE3NjQ1NiIvPgo8L3N2Zz4="
     },
     {
       "name": "dsh-context",
@@ -333,7 +339,8 @@
       "repository": {
         "url": "https://github.com/bowenliang123/dsh-context"
       },
-      "homepage": "https://github.com/bowenliang123/dsh-context"
+      "homepage": "https://github.com/bowenliang123/dsh-context",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiIgZmlsbD0ibm9uZSIgc3Ryb2tlLXdpZHRoPSI3Ij4KICA8cGF0aCBkPSJNMTYuNSA2LjFBMTIgMTIgMCAwIDAgOCAyNC42IiBzdHJva2U9IiMzOTcxQ0QiLz4KICA8cGF0aCBkPSJNOS44IDI2LjhBMTIgMTIgMCAwIDAgMzAgMTkuNSIgc3Ryb2tlPSIjRTU2QjMxIi8+CiAgPHBhdGggZD0iTTIwIDIuNUExNS41IDE1LjUgMCAwIDEgMzMuNSAxNkgyMFoiIGZpbGw9IiNGN0I4MzYiLz4KPC9zdmc+"
     },
     {
       "name": "@local/dsh-context-adblock",
@@ -349,6 +356,7 @@
         "category": "context",
         "keywords": []
       },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9ImRzaC1jb250ZXh0IGFkIGJsb2NrZXIiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJkc2hDb250ZXh0QWRibG9ja1NoaWVsZCIgeDE9IjE4IiB5MT0iNCIgeDI9IjE4IiB5Mj0iMzIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzViOTZmZiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMzZjYyZDkiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxwYXRoIGQ9Ik0xOCA0LjUgMjguNSA4djguMWMwIDYuNS00LjEgMTEtMTAuNSAxNC40QzExLjYgMjcuMSA3LjUgMjIuNiA3LjUgMTYuMVY4TDE4IDQuNVoiIGZpbGw9InVybCgjZHNoQ29udGV4dEFkYmxvY2tTaGllbGQpIi8+CiAgPHJlY3QgeD0iMTIiIHk9IjEyIiB3aWR0aD0iMTIiIGhlaWdodD0iMTAuNiIgcng9IjIuMiIgZmlsbD0iI2ZmZiIvPgogIDxwYXRoIGQ9Ik0xNC43IDE1LjFoNi42IiBmaWxsPSJub25lIiBzdHJva2U9IiMzZjYyZDkiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxNSIgY3k9IjE5LjIiIHI9IjEiIGZpbGw9IiMzZjYyZDkiLz4KICA8cGF0aCBkPSJNMTcuNSAxOS4yaDMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzNmNjJkOSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Im0xMS43IDI2LjMgMTIuNi0xNS40IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZjc1NmIiIHN0cm9rZS13aWR0aD0iMi43IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+",
       "versions": [
         {
           "version": "1.0.0",
@@ -418,7 +426,8 @@
       "repository": {
         "url": "https://github.com/MichengAI/dsh-archive-manager"
       },
-      "homepage": "https://github.com/MichengAI/dsh-archive-manager#readme"
+      "homepage": "https://github.com/MichengAI/dsh-archive-manager#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+CiAgPHBhdGggZD0iTTUgMTFoMjZ2MTdhNCA0IDAgMCAxLTQgNEg5YTQgNCAwIDAgMS00LTRaIiBmaWxsPSIjNjU1NEI4Ii8+CiAgPHJlY3QgeD0iMiIgeT0iNCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjkiIHJ4PSIzIiBmaWxsPSIjOUU4Q0YwIi8+CiAgPHBhdGggZD0iTTUgMTNoMjZ2Mkg1WiIgZmlsbD0iIzQ5M0M5NSIvPgogIDxwYXRoIGQ9Ik0xOCAxOHY5bS00LTQgNCA0IDQtNCIgc3Ryb2tlPSIjRkZGIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIi8+Cjwvc3ZnPg=="
     },
     {
       "name": "@local/thread-shelves",
@@ -434,6 +443,7 @@
         "category": "sessions",
         "keywords": []
       },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJUaHJlYWQgc2hlbHZlcyI+CiAgPHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjU2IiBoZWlnaHQ9IjU2IiByeD0iMTQiIGZpbGw9IiMxZjI0MzAiLz4KICA8cmVjdCB4PSIxNCIgeT0iMTYiIHdpZHRoPSIzNiIgaGVpZ2h0PSI3IiByeD0iMy41IiBmaWxsPSIjNWFhOWZmIi8+CiAgPGNpcmNsZSBjeD0iMTguNSIgY3k9IjE5LjUiIHI9IjIuMiIgZmlsbD0iIzFmMjQzMCIvPgogIDxyZWN0IHg9IjIzIiB5PSIxOCIgd2lkdGg9IjIwIiBoZWlnaHQ9IjMiIHJ4PSIxLjUiIGZpbGw9IiNkZmU3ZjUiLz4KICA8cmVjdCB4PSIxNCIgeT0iMjguNSIgd2lkdGg9IjM2IiBoZWlnaHQ9IjciIHJ4PSIzLjUiIGZpbGw9IiNlOGI1NjMiLz4KICA8Y2lyY2xlIGN4PSIxOC41IiBjeT0iMzIiIHI9IjIuMiIgZmlsbD0iIzFmMjQzMCIvPgogIDxyZWN0IHg9IjIzIiB5PSIzMC41IiB3aWR0aD0iMTUiIGhlaWdodD0iMyIgcng9IjEuNSIgZmlsbD0iIzNhMzMyNCIvPgogIDxyZWN0IHg9IjE0IiB5PSI0MSIgd2lkdGg9IjM2IiBoZWlnaHQ9IjciIHJ4PSIzLjUiIGZpbGw9IiM2YjczODUiLz4KICA8Y2lyY2xlIGN4PSIxOC41IiBjeT0iNDQuNSIgcj0iMi4yIiBmaWxsPSIjMWYyNDMwIi8+CiAgPHJlY3QgeD0iMjMiIHk9IjQzIiB3aWR0aD0iMTgiIGhlaWdodD0iMyIgcng9IjEuNSIgZmlsbD0iI2UzZTdlZSIgb3BhY2l0eT0iMC44Ii8+Cjwvc3ZnPg==",
       "versions": [
         {
           "version": "1.0.0",
@@ -465,6 +475,7 @@
         "category": "workflow",
         "keywords": []
       },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOCIgZmlsbD0iIzI2NUZBRCIvPgogIDxnIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik04IDIxSDdWN2gxM3YxIi8+CiAgICA8cmVjdCB4PSIxMSIgeT0iMTEiIHdpZHRoPSIxNCIgaGVpZ2h0PSIxNSIgcng9IjIiLz4KICAgIDxwYXRoIGQ9Ik0xNSAxNmg2bS02IDVoNCIvPgogIDwvZz4KPC9zdmc+",
       "versions": [
         {
           "version": "1.1.0",
@@ -522,7 +533,8 @@
       "repository": {
         "url": "https://github.com/chromoany/dsh-notify-me"
       },
-      "homepage": "https://github.com/chromoany/dsh-notify-me#readme"
+      "homepage": "https://github.com/chromoany/dsh-notify-me#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+CiAgPGNpcmNsZSBjeD0iMTYiIGN5PSIyOSIgcj0iNC41IiBmaWxsPSIjQjQ2NjE3Ii8+CiAgPHBhdGggZD0iTTYgMTZhMTAgMTAgMCAwIDEgMjAgMHYzYzAgMiAzLjUgNC4yIDMuNSA2QTIgMiAwIDAgMSAyNy41IDI3aC0yM2EyIDIgMCAwIDEtMi0yQzIuNSAyMy4yIDYgMjEgNiAxOVoiIGZpbGw9IiNFRUEzMjciLz4KICA8cGF0aCBkPSJNMTAgMTdxMC01IDQtNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRkZGMEI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS13aWR0aD0iMi41Ii8+CiAgPGNpcmNsZSBjeD0iMjciIGN5PSI4LjUiIHI9IjYuNSIgZmlsbD0iI0U2M0Y1NCIgc3Ryb2tlPSIjRkZGIiBzdHJva2Utd2lkdGg9IjIiLz4KPC9zdmc+"
     }
   ]
 }
