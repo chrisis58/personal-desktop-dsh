@@ -227,6 +227,19 @@ html[data-windows-titlebar]:where(:has([data-sidebar-rail])) #root {
   background: var(--dsw-specific-sidebar-fill);
 }
 
+/* Use the destination width for the transcript while the shell eases its
+   tracks. Otherwise each intermediate width can rewrap the entire history.
+   The native grid, composer, width preference and drawer retain their layout. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-windows-titlebar]:has([data-sidebar-rail])
+  [data-animating][data-rightbar-collapsed]:not([data-sidebar-drawer]):not([data-dragging])
+  [data-slot="main.conversation"] [data-conversation-content]:not([data-conversation-variant="embedded"]) {
+    --dsh-conversation-column-width: calc(100dvw - 56px - var(--dsh-windows-sidebar-width)) !important;
+    width: var(--dsh-conversation-column-width);
+    align-self: center;
+  }
+}
+
 html[data-windows-titlebar]:has([data-sidebar-rail]) #root::before {
   content: '';
   position: fixed;

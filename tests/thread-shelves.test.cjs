@@ -7,10 +7,7 @@
 //    React, proving the module scope still evaluates and that `apply()`
 //    registers exactly one `sidebar.workspaces` slot (priority -1000) without
 //    resolving services eagerly or touching localStorage at load time.
-// 2. Exercises the persist-cleanup predicates behind the shelves. The
-//    regression they guard is real: before the SessionListPhase gate, every
-//    desktop restart pruned `dsh.thread-shelves.settled.v1` while `byId` was
-//    still empty, so settled threads came back as Active.
+// 2. Checks the native menu, lifecycle, v1 migration and committed sidebar transitions.
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -34,14 +31,16 @@ function check(name, actual, expected) {
 /* ---- 1. bundle load ---------------------------------------------------- */
 
 const store = new Map()
+const styles = new Set()
 const doc = {
+  head: { appendChild(node) { styles.add(node) } },
   addEventListener() {},
   removeEventListener() {},
   hidden: false,
   visibilityState: 'visible',
   body: { appendChild() {}, removeChild() {} },
   documentElement: { style: {} },
-  createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, classList: { add() {}, remove() {} } }),
+  createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, remove() { styles.delete(this) }, classList: { add() {}, remove() {} } }),
   querySelector: () => null,
   querySelectorAll: () => [],
 }
@@ -104,9 +103,11 @@ check('inject list', mod.inject, ['slots', 'locale', 'sessions', 'workspaces', '
 check('no storage write at load', [...store.keys()], [])
 
 const registrations = []
+const disposers = []
 const ctx = {
   effect(run) {
     const dispose = run()
+    if (typeof dispose === 'function') disposers.push(dispose)
     return () => { if (typeof dispose === 'function') dispose() }
   },
   locale: { register: () => () => {}, bind: () => (key) => key },
@@ -129,6 +130,15 @@ check('slot priority', registrations[0].options.priority, -1000)
 check('slot locale', registrations[0].options.locale, 'threadShelves')
 check('component type', typeof registrations[0].component, 'function')
 check('no storage write after apply', [...store.keys()], [])
+check('styles: installed once for the plugin lifetime', styles.size, 1)
+// The host returns focus to the row after Mark unread. Only its buttons
+// should replace the status on keyboard focus, including on compact rows.
+const rowCss = [...styles][0].textContent
+check('menu: restored row focus cannot hide completion', /\.ts-row[^{}]*:focus-within/.test(rowCss), false)
+check('menu: pointer and keyboard can still reveal actions',
+  rowCss.includes('.ts-row:is(:hover, :has(button:focus-visible)) .ts-actions'), true)
+check('menu: inactive buttons stay tabbable without intercepting clicks',
+  /\.ts-actions\s*\{[^}]*display: inline-flex;[^}]*opacity: 0;[^}]*pointer-events: none;/.test(rowCss), true)
 
 /* ---- 2. native Session context-menu wiring --------------------------- */
 
@@ -201,6 +211,7 @@ function elements(node, predicate, found = []) {
   return found
 }
 const rows = elements(tree, (node) => node.props && node.props.className === 'ts-row')
+check('styles: reopening the rail does not mount an inline stylesheet', elements(tree, node => node.type === 'style').length, 0)
 const rowOf = (id) => rows.find((node) => node.props['data-id'] === id)
 check('menu: all shelf rows render', rows.map((node) => node.props['data-id']).sort(),
   ['session-draft', 'session-one', 'session-two'])
@@ -231,71 +242,253 @@ check('menu: Enter on the focused row still opens the Session', (() => {
   return { opened, prevented }
 })(), { opened: ['session-one'], prevented: true })
 
-/* ---- 3. cleanup predicates -------------------------------------------- */
-
-const { settlePruneIds, snoozePruneIds, vanishedIds, sessionMenuTarget } = mod.__test
+const { sessionMenuTarget } = mod.__test
 check('menu: pure target helper matches the rendered target',
   sessionMenuTarget({ id: 'session-one', blank: false, summary: { displayTitle: 'First thread' } }),
   { kind: 'session', value: { sessionId: 'session-one', displayTitle: 'First thread' } })
 check('menu: blank target helper returns undefined', sessionMenuTarget({ id: 'draft', blank: true, summary: {} }), undefined)
-const NOW = 1_000_000
 
-// Startup window: no list pull yet, so an empty catalog prunes nothing.
-check('settle: pending keeps stamps', settlePruneIds({ a: 100 }, {}, false), [])
-check('settle: pending keeps expired-looking stamps', settlePruneIds({ a: 1 }, {}, false), [])
-check('snooze: pending keeps manual hold', snoozePruneIds({ a: { until: 0, at: 10 } }, {}, NOW, false).stale, [])
-check('snooze: pending keeps timer hold', snoozePruneIds({ a: { until: NOW + 5, at: 10 } }, {}, NOW, false).stale, [])
-check('keptActive: pending keeps ids', vanishedIds({ a: 1 }, {}, false), [])
-check('woke: pending keeps markers', vanishedIds({ a: 1 }, {}, false), [])
+/* ---- 3. lifecycle transitions and storage migration -------------------- */
 
-// The first successful catalog pull has arrived.
-check('settle: ready preserves a missing session', settlePruneIds({ a: 100, b: 200 }, { b: { updatedAt: 200 } }, true), [])
-check('settle: ready keeps settled row', settlePruneIds({ a: 100 }, { a: { updatedAt: 100 } }, true), [])
-check('settle: ready keeps older activity', settlePruneIds({ a: 100 }, { a: { updatedAt: 99 } }, true), [])
-check('settle: ready reopens on new activity', settlePruneIds({ a: 100 }, { a: { updatedAt: 101 } }, true), ['a'])
-check('settle: missing updatedAt is zero', settlePruneIds({ a: 0 }, { a: {} }, true), [])
-check('keptActive: ready prunes vanished', vanishedIds({ a: 1, b: 2 }, { b: { updatedAt: 1 } }, true), ['a'])
-check('woke: ready prunes vanished', vanishedIds({ a: 1 }, {}, true), ['a'])
+const DAY = 86400000
+const old = now - 10 * DAY
+const recent = now - 5000
+const future = now + DAY
+const lifecycleKey = 'dsh.thread-shelves.lifecycle.v2'
+const legacy = (kind, value) => store.set('dsh.thread-shelves.' + kind + '.v1', JSON.stringify(value))
+const persisted = () => JSON.parse(store.get(lifecycleKey))
+const { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf } = mod.__test
+store.clear()
+legacy('snooze', {
+  manual: 0, timed: future, object: { at: recent, until: future },
+  invalid: null, bad: { until: 'soon' }, conflict: 0,
+})
+legacy('settled', { done: recent, conflict: now })
+legacy('woke', { awake: { at: recent, seen: false }, read: { at: old, seen: true } })
+legacy('active', { active: recent, object: old })
+const migrated = loadThreads()
+check('migration: numeric and object snoozes, manual zero, keep-active', migrated, {
+  done: { settledAt: recent }, conflict: { settledAt: now },
+  active: { keptActiveAt: recent },
+  object: { keptActiveAt: old, snooze: { until: future, at: recent } },
+  manual: { snooze: { until: 0 } }, timed: { snooze: { until: future } },
+  awake: { woke: { at: recent, seen: false } }, read: { woke: { at: old, seen: true } },
+})
+check('migration: no write during initialization', store.has(lifecycleKey), false)
+store.set(lifecycleKey, '{}')
+check('migration: an empty v2 snapshot never resurrects v1 records', loadThreads(), {})
 
-// Snoozes: timer expiry wakes the row; manual holds only react to activity.
-const timerLive = snoozePruneIds({ a: { until: NOW + 1, at: 5 } }, { a: { updatedAt: 5 } }, NOW, true)
-check('snooze: running timer kept', timerLive, { stale: [], expired: [] })
-const timerDone = snoozePruneIds({ a: { until: NOW - 1, at: 5 } }, { a: { updatedAt: 5 } }, NOW, true)
-check('snooze: elapsed timer wakes', timerDone, { stale: ['a'], expired: ['a'] })
-const timerGone = snoozePruneIds({ a: { until: NOW - 1, at: 5 } }, {}, NOW, true)
-check('snooze: elapsed timer for vanished row', timerGone, { stale: ['a'], expired: [] })
-const timerGonePending = snoozePruneIds({ a: { until: NOW - 1, at: 5 } }, {}, NOW, false)
-check('snooze: elapsed timer still expires while pending', timerGonePending, { stale: ['a'], expired: [] })
-check('snooze: manual hold survives restart', snoozePruneIds({ a: { until: 0, at: NOW - 10_000 } }, {}, NOW, false), { stale: [], expired: [] })
-check('snooze: manual hold survives old activity', snoozePruneIds({ a: { until: 0, at: NOW } }, { a: { updatedAt: NOW - 1 } }, NOW, true), { stale: [], expired: [] })
-check('snooze: manual hold wakes on activity', snoozePruneIds({ a: { until: 0, at: NOW } }, { a: { updatedAt: NOW + 1 } }, NOW, true), { stale: ['a'], expired: [] })
-check('snooze: manual hold pruned when vanished', snoozePruneIds({ a: { until: 0, at: NOW } }, {}, NOW, true), { stale: ['a'], expired: [] })
-check('snooze: legacy manual zero kept', snoozePruneIds({ a: 0 }, {}, NOW, true), { stale: [], expired: [] })
-check('snooze: legacy timestamp expires', snoozePruneIds({ a: NOW - 1 }, {}, NOW, true), { stale: ['a'], expired: ['a'] })
-check('snooze: malformed record dropped', snoozePruneIds({ a: null }, { a: {} }, NOW, true), { stale: ['a'], expired: [] })
-
-/* ---- 4. the restart scenario, end to end ------------------------------ */
-
-// A persisted settle map for a Session that is absent until the pull lands.
-const settled = { 'session-593f4dea': 1_796_483_074_924 }
-const mountPending = settlePruneIds(settled, {}, false)
-check('restart: mount before pull keeps every stamp', mountPending, [])
-const afterPull = settlePruneIds(settled, { 'session-593f4dea': { updatedAt: 1_796_400_000_000 } }, true)
-check('restart: stamp survives the first ready snapshot', afterPull, [])
-// A ready list can still omit a Session that appears in a later snapshot.
-const returningId = 'session-returning'
-const partialReady = { 'session-593f4dea': { updatedAt: 1_796_400_000_000 } }
-const stamps = { ...settled, [returningId]: NOW }
-for (const id of settlePruneIds(stamps, partialReady, true)) delete stamps[id]
-check('restart: a partial ready catalog retains stamps outside it', stamps[returningId], NOW)
-const afterReturn = {
-  ...partialReady,
-  [returningId]: { updatedAt: NOW - 1 },
+const observe = (thread, { updatedAt = recent, status = {}, turn, time = now } = {}) => {
+  const reading = turn === undefined ? undefined : { ready: true, items: { a: { completedTurn: turn } } }
+  return reconcileThreads({ a: thread }, { a: { updatedAt } }, new Map([['a', status]]), reading, time).a
 }
-check('restart: the returning Session keeps its stamp', settlePruneIds(stamps, afterReturn, true), [])
-const withNewActivity = { ...afterReturn, [returningId]: { updatedAt: NOW + 1 } }
-check('restart: genuine activity still clears the returning stamp',
-  settlePruneIds(stamps, withNewActivity, true), [returningId])
+const classify = (thread, updatedAt = old, status = {}, pinned = false, time = now) =>
+  resolveThreadShelf(thread || {}, updatedAt, status, pinned, time)
+const snoozed = (until, facts = {}) => transitionThread({}, { type: 'snooze', at: recent, until, ...facts })
+check('settle: equal activity retains stamp', observe(migrated.done), migrated.done)
+check('settle: missing updatedAt retains stamp', observe(migrated.done, { updatedAt: 0 }), migrated.done)
+check('settle: newer activity clears stamp', observe(migrated.done, { updatedAt: recent + 1 }), undefined)
+check('settle: explicit settlement survives old unread', classify(migrated.done, old, { completionUnread: true }).shelf, 'settled')
+check('settle: waiting for approval reopens permanently', classify(observe(migrated.done, {
+  status: { pendingInteraction: { kind: 'approval' } },
+})).shelf, 'working')
+check('settle: running reopens permanently', classify(observe(migrated.done, { status: { running: true } })).shelf, 'working')
+check('settle: seven full days are still active', classify({}, now - 7 * DAY).shelf, 'working')
+check('settle: quiet thread auto-settles', classify({}), { shelf: 'settled', settledAt: old, autoSettled: true })
+for (const flag of ['running', 'pendingInteraction', 'completionUnread']) {
+  check('settle: auto-settlement blocked by ' + flag, classify({}, old, { [flag]: true }).shelf, 'working')
+}
+check('settle: pinned threads stay active', classify({}, old, {}, true).shelf, 'working')
+check('settle: explicit settle removes keep-active and previous wake', transitionThread(
+  { ...migrated.active, ...migrated.awake }, { type: 'settle', at: now }), { settledAt: now })
+check('unsettle: explicit active override survives later inactivity',
+  classify(transitionThread(migrated.done, { type: 'unsettle', at: recent }), old, {}, false, future + 10 * DAY).shelf, 'working')
+check('archive: clears local state after success', transitionThread(migrated.done, { type: 'archive' }), {})
+
+for (const until of [0, future]) {
+  const hold = snoozed(until)
+  check('snooze: equal activity keeps hold ' + until, observe(hold), hold)
+  check('snooze: opening keeps hold ' + until, transitionThread(hold, { type: 'visit' }), hold)
+  const active = observe(hold, { updatedAt: recent + 1 })
+  check('snooze: new message releases hold ' + until, active.snooze, undefined)
+  check('snooze: old deadline cannot show Woke ' + until, classify(observe(active, { time: future }), recent, {}, false, future).wokeAt, undefined)
+  check('snooze: completed turn while viewed ' + until, observe(snoozed(until, { turn: 3 }), { turn: 4 }).snooze, undefined)
+  check('snooze: new completion wins at deadline ' + until, observe(hold, { updatedAt: now, time: future }).woke.seen, true)
+}
+check('snooze: legacy manual hold stays manual', observe(migrated.manual).snooze.until, 0)
+check('snooze: numeric hold gains a prompt baseline and wakes on next message',
+  observe(observe(migrated.manual), { updatedAt: now }).snooze, undefined)
+check('snooze: legacy numeric timer wakes at deadline', observe(migrated.timed, { time: future + DAY }), { woke: { at: future, seen: false } })
+check('snooze: existing completion baseline does not wake hold', observe(migrated.manual, { turn: 5 }).snooze.turn, 5)
+check('snooze: transient idle with unchanged completedTurn stays asleep',
+  observe(snoozed(0, { turn: 7, running: true }), { turn: 7, status: { running: false } }).snooze.until, 0)
+check('snooze: stopped run wakes without reading API', observe(snoozed(0, { running: true }), { status: { running: false } }).snooze, undefined)
+const alreadyUnread = observe(snoozed(0, { unread: true }), { status: { completionUnread: true } })
+const acknowledged = observe(alreadyUnread, { status: { completionUnread: false } })
+check('snooze: an old unread reminder is not a new completion', acknowledged.snooze.until, 0)
+check('snooze: subsequent unread permanently wakes', observe(acknowledged, { status: { completionUnread: true } }).snooze, undefined)
+check('snooze: keep-active survives manual wake', transitionThread(migrated.object, { type: 'wake', at: now }).keptActiveAt, old)
+check('snooze: timer wake restarts clock from deadline, not reconnect',
+  classify(observe(snoozed(future), { time: future + 8 * DAY }), old, {}, false, future + 8 * DAY).settledAt, future)
+check('restart: partial snapshot preserves all absent ids by identity',
+  reconcileThreads(migrated, { unrelated: { updatedAt: now } }, new Map(), undefined, now) === migrated, true)
+
+/* ---- 4. render the real sidebar across actions, updates and restarts --- */
+
+// Keep state between calls, commit layout effects after each render and use
+// the same in-memory localStorage across mounts. No browser timers or DOM.
+function mountSidebar(attachQueues) {
+  const slots = []
+  let cursor, effects
+  const hooks = {
+    ...React,
+    useState(init) {
+      const i = cursor++
+      if (i === slots.length) slots.push(typeof init === 'function' ? init() : init)
+      return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value }]
+    },
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useLayoutEffect: fn => effects.push(fn),
+  }
+  let reading
+  definition.factory(() => hooks).apply({
+    ...ctx,
+    get(name) {
+      if (name !== 'uiSession.sessionStatus') throw new Error('unexpected service ' + name)
+      if (!reading) return undefined
+      return { reading: { state: { getSnapshot: () => reading, subscribe() {} } } }
+    },
+  })
+  const { component, options } = registrations.at(-1)
+  return function render({ phase = 'ready', present = true, updatedAt = old, status = {}, turn, pinned = false, archived = false } = {}) {
+    cursor = 0
+    effects = []
+    const id = 'session-one'
+    const list = { phase, ids: present ? [id] : [], byId: present ? { [id]: { ...sessionList.byId[id], updatedAt } } : {} }
+    reading = turn === undefined ? undefined : { ready: true, items: { [id]: { completedTurn: turn } } }
+    const output = component({
+      ...options.inject(),
+      useSessions: select => select(list),
+      useSessionStatus: select => select(new Map([[id, status]])),
+      useWorkspaces: select => select({ ...workspaceState, pinnedSessionIds: pinned ? [id] : [], archivedSessionIds: archived ? [id] : [] }),
+      open() {}, t: key => key, wide: true,
+    })
+    if (attachQueues) attachQueues(output)
+    const cleanups = effects.map(effect => effect()).filter(fn => typeof fn === 'function')
+    const row = elements(output, node => node.props?.className === 'ts-row')[0]
+    return {
+      unmount() { for (const fn of cleanups) fn() },
+      shelf: row?.props['data-shelf'],
+      busy: row?.props['data-busy'],
+      action(name) {
+        const button = elements(row, node => node.props?.title === 'action.' + name)[0]
+        button.props.onClick({ stopPropagation() {}, currentTarget: { getBoundingClientRect: () => ({ right: 40, bottom: 40 }) } })
+      },
+      choose(until) { elements(output, node => node.props?.onSnooze)[0].props.onSnooze(until) },
+      visit() { elements(row, node => node.props?.className === 'ts-open')[0].props.onClick() },
+    }
+  }
+}
+
+const id = 'session-one'
+const record = () => persisted()[id]
+store.clear()
+legacy('snooze', { [id]: { until: recent, at: old } })
+const startup = mountSidebar()
+startup({ phase: 'pending', present: false })
+check('restart: pending cannot consume expired timer', record().snooze.until, recent)
+startup({ present: false })
+check('restart: ready still missing row retains timer', record().snooze.until, recent)
+const woke = startup()
+check('restart: first visible render is already active', woke.shelf, 'working')
+check('restart: deadline kept for Woke', record().woke, { at: recent, seen: false })
+woke.visit()
+startup()
+check('restart: visit acknowledges Woke without losing clock', record().woke, { at: recent, seen: true })
+check('restart: acknowledged wake survives remount', mountSidebar()().shelf, 'working')
+check('migration: original v1 backup still present', store.has('dsh.thread-shelves.snooze.v1'), true)
+
+store.clear()
+legacy('snooze', { [id]: { until: 0, at: recent } })
+const manual = mountSidebar()
+manual().action('wake')
+check('manual wake: old session stays active', manual().shelf, 'working')
+check('manual wake: no Woke label', record().woke.seen, true)
+check('manual wake: survives restart', mountSidebar()().shelf, 'working')
+
+store.clear()
+legacy('settled', { [id]: recent })
+const returning = mountSidebar()
+returning({ phase: 'pending', present: false })
+returning({ present: false })
+check('restart: missing settled thread returns unchanged', returning().shelf, 'settled')
+check('restart: a subsequent prompt reopens it', returning({ updatedAt: now }).shelf, 'working')
+check('restart: empty v2 overrides old settle after reopening', mountSidebar()({ updatedAt: now }).shelf, 'working')
+check('restart: stale settle is gone on disk', persisted(), {})
+
+store.clear()
+legacy('snooze', { [id]: { until: future, at: recent } })
+const interrupted = mountSidebar()
+check('timer: user prompt releases the row', interrupted({ updatedAt: now }).shelf, 'working')
+check('timer: interrupted deadline removed on disk', record().snooze, undefined)
+check('timer: original deadline cannot fire after restart', observe(record(), { time: future + 1 }).woke.seen, true)
+
+store.clear()
+const render = mountSidebar()
+check('pin: automatic settlement blocked', render({ pinned: true }).shelf, 'working')
+check('pin: removing pin restores eligibility', render().shelf, 'settled')
+check('archive: excluded entirely', render({ archived: true }).shelf, undefined)
+const running = { status: { running: true }, turn: 12 }
+render(running).action('snooze')
+render(running).choose(future)
+check('completion: running session can remain snoozed', render(running).shelf, 'snoozed')
+check('completion: Host cursor wakes even without unread', render({ turn: 13 }).shelf, 'working')
+check('completion: wake persisted', record().snooze, undefined)
+render(running).action('snooze')
+render(running).choose(0)
+check('completion: snoozed until unread', render(running).shelf, 'snoozed')
+check('completion: unread wakes immediately', render({ status: { completionUnread: true } }).shelf, 'working')
+check('completion: read cannot restore old snooze', render().shelf, 'working')
+check('completion: read survives remount', mountSidebar()().shelf, 'working')
+render().action('settle')
+check('settle: button writes manual state', render().shelf, 'settled')
+const pending = render({ status: { running: true, pendingInteraction: { kind: 'approval' } } })
+check('approval: visible and above divider despite previous busy hold', [pending.shelf, pending.busy], ['working', 'false'])
+check('approval: settled stamp removed', record().settledAt, undefined)
+check('approval: remains active after response', mountSidebar()().shelf, 'working')
+
+// On a rail reopen the same workspace has already had its initial reveal.
+// Reading offsetTop before the shell settles forces synchronous layout.
+{
+  const { requestAnimationFrame, cancelAnimationFrame } = win
+  const frames = new Set()
+  win.requestAnimationFrame = fn => { frames.add(fn); return fn }
+  win.cancelAnimationFrame = fn => frames.delete(fn)
+  let reads = 0
+  const reopen = mountSidebar(output => {
+    for (const name of ['ts-main', 'ts-active-queue', 'ts-working-group']) {
+      const [queue] = elements(output, node => node.props?.className === name)
+      queue.props.ref.current = {
+        children: [], animate() {}, get offsetTop() { reads++; return 0 },
+      }
+    }
+  })
+  reopen().unmount()
+  check('rail: initial display takes a baseline', reads > 0, true)
+  reads = 0
+  const interrupted = reopen()
+  check('rail: reopening defers the layout read', [frames.size, reads], [1, 0])
+  interrupted.unmount()
+  check('rail: closing cancels the pending read', frames.size, 0)
+  const visible = reopen()
+  for (const frame of frames) frame()
+  check('rail: next frame refreshes the motion baseline', reads > 0, true)
+  visible.unmount()
+  Object.assign(win, { requestAnimationFrame, cancelAnimationFrame })
+}
+
+for (const dispose of disposers.reverse()) dispose()
+check('styles: no stylesheet left after unload', styles.size, 0)
 
 if (failures > 0) {
   console.error('\n' + failures + ' check(s) failed')

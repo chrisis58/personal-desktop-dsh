@@ -277,64 +277,169 @@ window.__ModuleLoader__.load({
       return [value, update]
     }
 
-    /* ---- cleanup predicates -------------------------------------------- */
+    /* ---- thread lifecycle --------------------------------------------- */
 
-    // Pure predicates behind the persisted-state cleanups, kept outside the
-    // component so `tests/thread-shelves.test.cjs` can check them. `ready` is
-    // the SessionListPhase gate: before the first list pull `byId` is empty
-    // because nothing arrived (not because the rows vanished), and pruning on
-    // that signal is what used to wipe `settled.v1` on every desktop restart.
+    // A single snapshot commits a wake and the removal of its snooze together.
+    // Leave the four v1 maps untouched. Even an empty v2 map takes precedence.
+    const LIFECYCLE_KEY = 'dsh.thread-shelves.lifecycle.v2'
+    const EMPTY_THREAD = Object.freeze({})
 
-    /** Drop settles only when a Session summary confirms newer activity. */
-    function settlePruneIds(settled, byId, ready) {
-      if (!ready) return []
-      const stale = []
-      for (const id of Object.keys(settled)) {
-        const summary = byId[id]
-        // A ready catalog can omit a cold Session that appears again later.
-        if (summary !== undefined && (summary.updatedAt || 0) > settled[id]) stale.push(id)
+    function loadThreads() {
+      const saved = readJson(LIFECYCLE_KEY, null)
+      if (saved && !Array.isArray(saved)) return saved
+      const settled = readJson(SETTLED_KEY, {})
+      const active = readJson(KEPT_ACTIVE_KEY, {})
+      const snoozes = readJson(SNOOZE_KEY, {})
+      const wakes = readJson(WOKE_KEY, {})
+      const threads = Object.create(null)
+      for (const id of new Set([settled, active, snoozes, wakes].flatMap(Object.keys))) {
+        const record = {}
+        const snooze = snoozes[id]
+        const until = typeof snooze === 'number' ? snooze : snooze?.until
+        if (Number.isFinite(settled[id])) {
+          record.settledAt = settled[id]
+        } else {
+          if (Number.isFinite(active[id])) record.keptActiveAt = active[id]
+          if (Number.isFinite(until) && until >= 0) {
+            record.snooze = { until, at: Number.isFinite(snooze?.at) ? snooze.at : undefined }
+          } else if (Number.isFinite(wakes[id]?.at)) {
+            record.woke = { at: wakes[id].at, seen: wakes[id].seen === true }
+          }
+        }
+        if (Object.keys(record).length) threads[id] = record
       }
-      return stale
+      return threads
     }
 
-    /** Snooze records to drop, plus timer wakes that still owe a marker. */
-    function snoozePruneIds(snooze, byId, now, ready) {
-      const stale = []
-      const expired = []
-      for (const id of Object.keys(snooze)) {
-        const record = snooze[id]
-        if (typeof record === 'number') {
-          // Legacy numeric record; `0` is an explicit "wake manually".
-          if (record === 0 || record > now) continue
-          expired.push(id)
-          stale.push(id)
-          continue
-        }
-        if (record === null || typeof record !== 'object' || typeof record.until !== 'number') {
-          stale.push(id)
-          continue
-        }
-        if (record.until !== 0) {
-          if (record.until > now) continue
-          // A timer wake marks the row only while its summary is still known.
-          if (byId[id] !== undefined) expired.push(id)
-          stale.push(id)
-          continue
-        }
-        const summary = byId[id]
-        if (summary === undefined) {
-          if (ready) stale.push(id)
-          continue
-        }
-        if (typeof record.at === 'number' && (summary.updatedAt || 0) > record.at) stale.push(id)
-      }
-      return { stale, expired }
+    function wakeThread(thread, at, seen) {
+      const next = { woke: { at, seen } }
+      if (thread.keptActiveAt !== undefined) next.keptActiveAt = thread.keptActiveAt
+      return next
     }
 
-    /** Keys of a map whose Session is gone, once the first list pull landed. */
-    function vanishedIds(map, byId, ready) {
-      if (!ready) return []
-      return Object.keys(map).filter((id) => byId[id] === undefined)
+    function transitionThread(thread, event) {
+      switch (event.type) {
+        case 'settle':
+          return { settledAt: event.at }
+        case 'unsettle':
+          return { keptActiveAt: event.at }
+        case 'snooze': {
+          const { until, at, turn, running, unread } = event
+          const next = { snooze: { until, at, turn, running, unread } }
+          if (thread.keptActiveAt !== undefined) next.keptActiveAt = thread.keptActiveAt
+          return next
+        }
+        case 'wake':
+          return wakeThread(thread, event.at, true)
+        case 'visit':
+          return thread.woke && !thread.woke.seen ? wakeThread(thread, thread.woke.at, true) : thread
+        case 'archive':
+          return EMPTY_THREAD
+        default:
+          return thread
+      }
+    }
+
+    // The Host's updatedAt follows user prompts. A completion can advance the
+    // reading cursor without changing updatedAt or showing an unread reminder.
+    function observeThread(thread, updatedAt, status, turn, now) {
+      if (thread.settledAt !== undefined) {
+        if (updatedAt > thread.settledAt) return EMPTY_THREAD
+        if (status?.running || status?.pendingInteraction) return wakeThread(thread, now, true)
+        return thread
+      }
+      const snooze = thread.snooze
+      if (!snooze) return thread
+      if (snooze.at !== undefined && updatedAt > snooze.at) return wakeThread(thread, updatedAt, true)
+
+      const unread = Boolean(status?.completionUnread)
+      const completed = turn !== undefined && snooze.turn !== undefined && turn > snooze.turn
+      const stopped = snooze.running && status?.running === false && !status.pendingInteraction
+      if (completed || (unread && !snooze.unread) || (stopped && turn === undefined && snooze.turn === undefined)) {
+        return wakeThread(thread, now, true)
+      }
+      if (snooze.until !== 0 && snooze.until <= now) return wakeThread(thread, snooze.until, false)
+
+      // Establish missing baselines for v1 data without treating historical
+      // completions as new. A pre-existing unread flag must first clear.
+      const running = snooze.running || status?.running === true
+      const cleared = snooze.unread && status?.completionUnread === false
+      if (snooze.at === undefined || (snooze.turn === undefined && turn !== undefined)
+        || (running && !snooze.running) || cleared) {
+        const baseline = { ...snooze, at: snooze.at ?? updatedAt, turn: snooze.turn ?? turn, running }
+        if (cleared) baseline.unread = false
+        return { ...thread, snooze: baseline }
+      }
+      return thread
+    }
+
+    function completedTurn(reading, id) {
+      return reading?.ready ? reading.items[id]?.completedTurn ?? 0 : undefined
+    }
+
+    // Reconcile every saved Session, including those outside the current
+    // workspace. A missing row is never proof of deletion, even after ready.
+    function reconcileThreads(threads, byId, statuses, reading, now) {
+      let next = threads
+      for (const [id, thread] of Object.entries(threads)) {
+        const summary = byId[id]
+        if (!summary || !thread) continue
+        const status = statuses.get(id) ?? summary
+        const observed = observeThread(thread, summary.updatedAt || 0, status, completedTurn(reading, id), now)
+        if (observed === thread) continue
+        if (next === threads) next = { ...threads }
+        if (observed === EMPTY_THREAD) delete next[id]
+        else next[id] = observed
+      }
+      return next
+    }
+
+    function resolveThreadShelf(thread, updatedAt, status, pinned, now) {
+      const attention = status?.pendingInteraction || status?.completionUnread
+      if (thread.settledAt !== undefined && !status?.running && !status?.pendingInteraction) {
+        return { shelf: 'settled', settledAt: thread.settledAt }
+      }
+      if (thread.snooze && !attention) {
+        return { shelf: 'snoozed', wakeAt: thread.snooze.until }
+      }
+      const activityAt = Math.max(updatedAt, thread.woke?.at ?? 0)
+      if (!pinned && !attention && !status?.running && thread.keptActiveAt === undefined
+        && AUTO_SETTLE_DAYS > 0 && activityAt < now - AUTO_SETTLE_DAYS * DAY_MS) {
+        return { shelf: 'settled', settledAt: activityAt, autoSettled: true }
+      }
+      return { shelf: 'working', wokeAt: thread.woke?.seen ? undefined : thread.woke?.at }
+    }
+
+    const noReading = () => undefined
+    const noSubscription = () => () => {}
+
+    function useThreadLifecycle(byId, statuses, reading, now, ready) {
+      const [saved, setSaved] = useState(loadThreads)
+      const threads = useMemo(() => ready
+        ? reconcileThreads(saved, byId, statuses, reading, now)
+        : saved, [saved, byId, statuses, reading, now, ready])
+
+      // Render the reconciled snapshot immediately. Commit only after React
+      // accepts this render, never from a state updater or an abandoned render.
+      useLayoutEffect(() => {
+        if (threads !== saved) setSaved(current => current === saved ? threads : current)
+      }, [saved, threads])
+      useLayoutEffect(() => {
+        writeJson(LIFECYCLE_KEY, threads)
+      }, [threads])
+
+      const dispatch = useCallback((id, event) => {
+        setSaved((previous) => {
+          const current = previous[id] || EMPTY_THREAD
+          const record = transitionThread(current, event)
+          if (current === record) return previous
+          const next = { ...previous }
+          if (record === EMPTY_THREAD) delete next[id]
+          else next[id] = record
+          return next
+        })
+      }, [])
+      return [threads, dispatch]
     }
 
     function relativeTime(timestamp, now, nowLabel) {
@@ -864,12 +969,8 @@ window.__ModuleLoader__.load({
 /* On hover the two action buttons take the right end of the single line; drop
    the slot and reserve room so a long title truncates before them instead of
    running underneath. */
-.ts-row[data-compact='true']:hover .ts-open-compact .ts-slot,
-.ts-row[data-compact='true']:focus-within .ts-open-compact .ts-slot { display: none; }
-.ts-row[data-compact='true']:hover .ts-open-compact .ts-pin,
-.ts-row[data-compact='true']:focus-within .ts-open-compact .ts-pin { display: none; }
-.ts-row[data-compact='true']:hover .ts-open-compact .ts-title,
-.ts-row[data-compact='true']:focus-within .ts-open-compact .ts-title { margin-right: 54px; }
+.ts-row[data-compact='true']:is(:hover, :has(button:focus-visible)) .ts-open-compact :is(.ts-slot, .ts-pin) { display: none; }
+.ts-row[data-compact='true']:is(:hover, :has(button:focus-visible)) .ts-open-compact .ts-title { margin-right: 54px; }
 .ts-ws-mark {
   flex: none;
   display: inline-flex;
@@ -963,19 +1064,20 @@ window.__ModuleLoader__.load({
   position: absolute;
   top: 8px;
   right: calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px));
-  display: none;
+  /* Keep buttons in the tab order while focus moves from Open to Pin. */
+  display: inline-flex;
+  opacity: 0;
+  pointer-events: none;
   align-items: center;
   gap: 2px;
 }
-.ts-row:hover .ts-actions,
-.ts-row:focus-within .ts-actions { display: inline-flex; }
+/* The shared menu restores focus to the row itself on dismissal. Keep its
+   status visible until the pointer hovers or a button gets keyboard focus. */
+.ts-row:is(:hover, :has(button:focus-visible)) .ts-actions { opacity: 1; pointer-events: auto; }
 .ts-row[data-compact='true'] .ts-actions { top: 50%; transform: translateY(-50%); }
-.ts-row:hover .ts-slot,
-.ts-row:focus-within .ts-slot,
-.ts-row:hover .ts-meta,
-.ts-row:focus-within .ts-meta { visibility: hidden; }
+.ts-row:is(:hover, :has(button:focus-visible)) :is(.ts-slot, .ts-meta) { visibility: hidden; }
 @media (hover: none) {
-  .ts-actions { display: inline-flex; }
+  .ts-actions { opacity: 1; pointer-events: auto; }
   .ts-slot { visibility: hidden; }
 }
 .ts-icon-button {
@@ -1245,12 +1347,12 @@ window.__ModuleLoader__.load({
         ? useWorkspaces((state) => state)
         : EMPTY_WS
 
-      const [snooze, setSnooze] = useStoredJson(SNOOZE_KEY, {})
+      // Optional Host reading model. Older clients only expose the status hook.
+      const readingStore = props.readingStore
+      const reading = React.useSyncExternalStore(
+        readingStore?.subscribe ?? noSubscription, readingStore?.getSnapshot ?? noReading,
+      )
       const [collapsed, setCollapsed] = useStoredJson(COLLAPSE_KEY, {})
-      const [settled, setSettled] = useStoredJson(SETTLED_KEY, {})
-      const [keptActive, setKeptActive] = useStoredJson(KEPT_ACTIVE_KEY, {})
-      // A snooze whose timer fired: { at, seen } until the thread is visited.
-      const [woke, setWoke] = useStoredJson(WOKE_KEY, {})
       const [filter, setFilter] = useStoredJson(FILTER_KEY, { workspaceId: null })
       const [workspaceStyles, setWorkspaceStyles] = useStoredJson(WORKSPACE_STYLE_KEY, {})
       const [defaultWorkspaceId, setDefaultWorkspaceId] = useState(null)
@@ -1385,13 +1487,7 @@ window.__ModuleLoader__.load({
 
       const sessions = (list && list.ids) || []
       const byId = (list && list.byId) || {}
-      // `pending` means no list pull has landed yet: an empty `byId` then means
-      // "nothing arrived", not "these sessions no longer exist". Every cleanup
-      // below that deletes state for a missing id must wait for this edge, or a
-      // restart wipes snooze, kept-active, and wake markers
-      // before the sessions stream in (the stock SessionManager guards its own
-      // running-state reconcile on the same `phase === 'ready'`).
-      const catalogReady = Boolean(list) && list.phase === 'ready'
+      const [threads, dispatchThread] = useThreadLifecycle(byId, statuses, reading, now, list?.phase === 'ready')
       const archivedIds = (workspaceState && workspaceState.archivedSessionIds) || []
       const pinnedIds = (workspaceState && workspaceState.pinnedSessionIds) || []
       const archived = useMemo(() => new Set(archivedIds), [archivedIds])
@@ -1523,6 +1619,14 @@ window.__ModuleLoader__.load({
         const allowMotion = !reduced && !document.hidden
         const reveal = allowMotion && (filterChanged || lastStaggerFilter !== activeFilter)
         lastStaggerFilter = activeFilter
+        // Reopening the rail needs a baseline but no entrance animation.
+        // Let the shell commit its new width before reading every row's offsets.
+        if (!reveal && motion.previous === null) {
+          const frame = window.requestAnimationFrame(() => {
+            animateQueues(motion, main, active, working, activeFilter, false, false)
+          })
+          return () => window.cancelAnimationFrame(frame)
+        }
         animateQueues(motion, main, active, working, activeFilter, allowMotion, reveal)
       })
 
@@ -1530,7 +1634,6 @@ window.__ModuleLoader__.load({
         const working = []
         const snoozed = []
         const settledRows = []
-        const autoCutoff = AUTO_SETTLE_DAYS > 0 ? now - AUTO_SETTLE_DAYS * DAY_MS : Number.NEGATIVE_INFINITY
         for (const id of sessions) {
           const summary = byId[id]
           if (!summary || summary.origin === 'subagent') continue
@@ -1539,9 +1642,7 @@ window.__ModuleLoader__.load({
           if (activeFilter !== null && workspaceOf.get(id) !== activeFilter) continue
           const isBlank = summary.blank === true
           if (isBlank && !((summary.retainedBy && summary.retainedBy.mainView) > 0)) continue
-          const status = statuses ? statuses.get(id) : undefined
-          const attention = Boolean(status && (status.pendingInteraction || status.completionUnread))
-          const updatedAt = summary.updatedAt || 0
+          const status = statuses.get(id) ?? summary
           const workspaceId = workspaceOf.get(id)
           const entry = {
             id,
@@ -1554,49 +1655,11 @@ window.__ModuleLoader__.load({
               ? t('workspace.defaultName')
               : (workspaceTitle.get(id) || basename(summary.cwd)),
           }
-          const wake = woke[id]
-          const wokeAt = wake && typeof wake.at === 'number' ? wake.at : undefined
-          // The timer-wake marker survives until the thread is visited.
-          entry.wokeAt = wokeAt !== undefined && wake.seen !== true ? wokeAt : undefined
-          const settledAt = settled[id]
-          if (typeof settledAt === 'number') {
-            // A thread settled before its latest activity is reopened, the way a
-            // new message reactivates a settled thread in T3 Code.
-            if (updatedAt <= settledAt) {
-              entry.settledAt = settledAt
-              entry.shelf = 'settled'
-              settledRows.push(entry)
-              continue
-            }
-          }
-          const record = snooze[id]
-          const until = typeof record === 'number'
-            ? record
-            : (record !== null && typeof record === 'object' && typeof record.until === 'number' ? record.until : undefined)
-          const snoozedAt = record !== null && typeof record === 'object' && typeof record.at === 'number'
-            ? record.at
-            : undefined
-          // New activity inside the Session wakes the snooze, like a new message in T3 Code.
-          const activeSince = snoozedAt !== undefined && updatedAt > snoozedAt
-          const isSnoozed = typeof until === 'number' && (until === 0 || until > now) && !activeSince
-          if (isSnoozed && !attention) {
-            entry.wakeAt = until
-            entry.shelf = 'snoozed'
-            snoozed.push(entry)
-            continue
-          }
-          const busy = Boolean(status && (status.running || status.pendingInteraction || status.completionUnread))
-          // A timer wake restarts the inactivity clock (T3's lastSnoozeWakeAt).
-          const activityBase = wokeAt !== undefined ? Math.max(updatedAt, wokeAt) : updatedAt
-          if (keptActive[id] === undefined && !busy && autoCutoff !== Number.NEGATIVE_INFINITY && activityBase < autoCutoff) {
-            entry.settledAt = updatedAt
-            entry.autoSettled = true
-            entry.shelf = 'settled'
-            settledRows.push(entry)
-            continue
-          }
-          entry.shelf = 'working'
-          working.push(entry)
+          const state = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, entry.pinned, now)
+          Object.assign(entry, state)
+          if (state.shelf === 'settled') settledRows.push(entry)
+          else if (state.shelf === 'snoozed') snoozed.push(entry)
+          else working.push(entry)
         }
         working.sort((left, right) => {
           if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
@@ -1610,7 +1673,7 @@ window.__ModuleLoader__.load({
         })
         settledRows.sort((left, right) => (right.settledAt || 0) - (left.settledAt || 0))
         return { working, snoozed, settled: settledRows }
-      }, [sessions, byId, statuses, archived, snooze, settled, keptActive, woke, now, pinnedRank, workspaceTitle, activeFilter, workspaceOf, defaultWorkspaceId, t])
+      }, [sessions, byId, statuses, archived, threads, now, pinnedRank, workspaceTitle, activeFilter, workspaceOf, defaultWorkspaceId, t])
 
       // Hold a Session in the Working queue for a moment after it stops running,
       // so a turn that reports idle between steps cannot bounce the row.
@@ -1624,6 +1687,7 @@ window.__ModuleLoader__.load({
             next.add(entry.id)
             continue
           }
+          if (entry.status?.pendingInteraction) continue
           const last = hold.get(entry.id)
           if (last !== undefined && stamp - last < 800) next.add(entry.id)
           else hold.delete(entry.id)
@@ -1685,128 +1749,31 @@ window.__ModuleLoader__.load({
       const searchError = trimmedQuery !== '' && remote.query === trimmedQuery && remote.status === 'error'
       const searchHasMore = trimmedQuery !== '' && remote.query === trimmedQuery && remote.status === 'ready' && remote.hasMore
 
-      // Drop a snooze that expired or whose Session already got new activity.
-      // Declared here (not beside the other effects) because it reads `byId`.
-      useEffect(() => {
-        const { stale, expired } = snoozePruneIds(snooze, byId, now, catalogReady)
-        if (stale.length === 0) return
-        setSnooze((previous) => {
-          const next = { ...previous }
-          for (const id of stale) delete next[id]
-          return next
-        })
-        // A timer wake leaves a "woke" marker until the thread is visited.
-        if (expired.length > 0) {
-          setWoke((previous) => {
-            const next = { ...previous }
-            for (const id of expired) next[id] = { at: now, seen: false }
-            return next
-          })
-        }
-      }, [now, snooze, byId, catalogReady, setSnooze, setWoke])
-
-      // Persist the reopen once the ready catalog confirms newer activity.
-      useEffect(() => {
-        if (settlePruneIds(settled, byId, catalogReady).length === 0) return
-        setSettled((previous) => {
-          const stale = settlePruneIds(previous, byId, catalogReady)
-          if (stale.length === 0) return previous
-          const next = { ...previous }
-          for (const id of stale) delete next[id]
-          return next
-        })
-      }, [settled, byId, catalogReady, setSettled])
-
-      // Same cleanup for explicit keep-active overrides of vanished threads,
-      // again only after the first list pull landed.
-      useEffect(() => {
-        const stale = vanishedIds(keptActive, byId, catalogReady)
-        if (stale.length === 0) return
-        setKeptActive((previous) => {
-          const next = { ...previous }
-          for (const id of stale) delete next[id]
-          return next
-        })
-      }, [keptActive, byId, catalogReady, setKeptActive])
-
-      // Same cleanup for timer-wake markers whose Session really left the catalog.
-      useEffect(() => {
-        const stale = vanishedIds(woke, byId, catalogReady)
-        if (stale.length === 0) return
-        setWoke((previous) => {
-          const next = { ...previous }
-          for (const id of stale) delete next[id]
-          return next
-        })
-      }, [woke, byId, catalogReady, setWoke])
-
       const isCollapsed = (key) => collapsed[key] === true
       const toggle = (key) => setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }))
 
       const openRow = useCallback((row) => {
         if (!row || typeof open !== 'function') return
-        // Opening a Session never changes its shelf: a snoozed one wakes only on
-        // the Wake action or on new activity inside it; settled follows the same rule.
-        // A visit does clear the timer-wake marker, like T3's Woke label.
-        setWoke((previous) => {
-          const record = previous[row.id]
-          if (record === undefined || record.seen === true) return previous
-          return { ...previous, [row.id]: { ...record, seen: true } }
-        })
+        dispatchThread(row.id, { type: 'visit' })
         open(row.id)
-      }, [open, setWoke])
+      }, [open, dispatchThread])
 
       const settleRow = useCallback((row) => {
-        if (!row) return
-        // Never stamp before the thread's own last activity, or the reopen rule
-        // would fire on the next snapshot.
-        const stamp = Math.max(Date.now(), (row.summary && row.summary.updatedAt) || 0)
-        setSettled((previous) => ({ ...previous, [row.id]: stamp }))
-        setKeptActive((previous) => {
-          if (!(row.id in previous)) return previous
-          const next = { ...previous }
-          delete next[row.id]
-          return next
-        })
-        setSnooze((previous) => {
-          if (!(row.id in previous)) return previous
-          const next = { ...previous }
-          delete next[row.id]
-          return next
-        })
-      }, [setSettled, setKeptActive, setSnooze])
+        if (!row || row.status?.running || row.status?.pendingInteraction) return
+        const at = Math.max(Date.now(), row.summary.updatedAt || 0)
+        dispatchThread(row.id, { type: 'settle', at })
+      }, [dispatchThread])
 
       const unsettleRow = useCallback((row) => {
-        if (!row) return
-        setSettled((previous) => {
-          if (!(row.id in previous)) return previous
-          const next = { ...previous }
-          delete next[row.id]
-          return next
-        })
-        // The thread is active again, so auto-settlement must not take it back.
-        setKeptActive((previous) => ({ ...previous, [row.id]: Date.now() }))
-      }, [setSettled, setKeptActive])
+        if (row) dispatchThread(row.id, { type: 'unsettle', at: Date.now() })
+      }, [dispatchThread])
 
       const archiveRow = useCallback(async (row, stopActivity) => {
         if (!row || typeof archive !== 'function') return
         try {
           await archive(row.id, stopActivity === true)
           setArchiveAsk(null)
-          // The Host hides it from the shelves now; dropping the local settle
-          // keeps it from coming back as Settled if it is ever unarchived.
-          setSettled((previous) => {
-            if (!(row.id in previous)) return previous
-            const next = { ...previous }
-            delete next[row.id]
-            return next
-          })
-          setKeptActive((previous) => {
-            if (!(row.id in previous)) return previous
-            const next = { ...previous }
-            delete next[row.id]
-            return next
-          })
+          dispatchThread(row.id, { type: 'archive' })
         } catch (error) {
           const message = String((error && error.message) || error)
           if (stopActivity !== true && /session-active|still running|running work/i.test(message)) {
@@ -1816,7 +1783,7 @@ window.__ModuleLoader__.load({
           console.warn('thread-shelves: archive failed', error)
           setNotice(t('error.archive'))
         }
-      }, [archive, t, setSettled, setKeptActive])
+      }, [archive, t, dispatchThread])
 
       const startSessionIn = useCallback((workspaceId) => {
         setWsMenu(null)
@@ -1943,20 +1910,20 @@ window.__ModuleLoader__.load({
       }, [createWorkspace, setFilter, t])
 
       const snoozeRow = useCallback((row, until) => {
-        // Remember when the snooze started so new activity can wake it later.
-        const at = Math.max(Date.now(), (row.summary && row.summary.updatedAt) || 0)
-        setSnooze((previous) => ({ ...previous, [row.id]: { until, at } }))
-        setMenu(null)
-      }, [setSnooze])
-      const wakeRow = useCallback((row) => {
-        setSnooze((previous) => {
-          if (!(row.id in previous)) return previous
-          const next = { ...previous }
-          delete next[row.id]
-          return next
+        // The menu can outlive the turn that opened it. Capture the latest facts.
+        const summary = byId[row.id] ?? row.summary
+        const status = statuses.get(row.id) ?? summary
+        dispatchThread(row.id, {
+          type: 'snooze', until, at: Math.max(Date.now(), summary.updatedAt || 0),
+          turn: completedTurn(reading, row.id),
+          running: Boolean(status.running), unread: Boolean(status.completionUnread),
         })
         setMenu(null)
-      }, [setSnooze])
+      }, [byId, statuses, reading, dispatchThread])
+      const wakeRow = useCallback((row) => {
+        dispatchThread(row.id, { type: 'wake', at: Date.now() })
+        setMenu(null)
+      }, [dispatchThread])
 
       const togglePin = useCallback(async (row) => {
         if (!row) return
@@ -2024,7 +1991,7 @@ window.__ModuleLoader__.load({
           if (frame !== 0) return
           frame = window.requestAnimationFrame(() => { frame = 0; apply() })
         }
-        apply()
+        schedule()
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : undefined
         if (observer !== undefined) observer.observe(scrollport)
         scrollport.addEventListener('scroll', schedule, { passive: true })
@@ -2096,7 +2063,6 @@ window.__ModuleLoader__.load({
           setQuery('')
         },
       },
-        h('style', { key: 'css' }, CSS),
         h('div', { className: 'ts-toolbar', key: 'toolbar' },
           h('div', { className: 'ts-search' },
             h(SearchIcon, { key: 'icon' }),
@@ -3139,10 +3105,18 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace'],
       // Unit-test seams only; the ModuleLoader ignores unknown exports.
-      __test: { settlePruneIds, snoozePruneIds, vanishedIds, sessionMenuTarget },
+      __test: { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf, sessionMenuTarget },
       apply(ctx) {
         clientCtx = ctx
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'thread-shelves: dictionaries')
+        // A Windows rail toggle unmounts the wide tree. Keep the stylesheet
+        // stable so that measuring the queues doesn't invalidate the whole page.
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.textContent = CSS
+          document.head.appendChild(style)
+          return () => style.remove()
+        }, 'thread-shelves: styles')
 
         ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
           name: 'sidebar.workspaces',
@@ -3155,6 +3129,7 @@ window.__ModuleLoader__.load({
           // that returns null is a valid "hide the list" claim.
           children: { 'threadShelves.sidebar': { kind: 'keyed', scope: 'root' } },
           inject: () => ({
+            readingStore: ctx.get('uiSession.sessionStatus')?.reading?.state,
             open: (sessionId) => {
               const workspace = ctx.get('uiWorkspace')
               if (workspace !== undefined) workspace.openSession(sessionId)

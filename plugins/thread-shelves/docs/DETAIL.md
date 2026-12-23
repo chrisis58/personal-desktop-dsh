@@ -56,8 +56,9 @@ status dot followed by the relative time or the state label. A running Session s
 the time since its last update as seconds, minutes, or hours, for example `5s`, `3m`, or `2h`. The label
 updates when the displayed value changes. Snoozed and Settled rows stay single-line and compact — Workspace glyph,
 status dot, title, and the wake time or settle age — to keep the parking shelves space-efficient. In both
-forms the row actions replace the right-hand slot on hover or keyboard focus without changing the row height; on
-a compact row the title truncates before the two buttons instead of running underneath them.
+forms the row actions replace the right-hand slot on hover or when a row button has keyboard focus.
+Returning focus to the row after **Mark unread** leaves the completion dot and label visible.
+The row height stays fixed, and compact titles truncate before the two buttons.
 
 Right-clicking any named Session row — two-line or compact — opens the app's shared Session context menu,
 including the native Pin, Rename, Mark unread/read, Fork, Copy Session ID, and Archive actions plus actions
@@ -70,14 +71,14 @@ Blank New session drafts have no Session to target, so they keep the browser's n
 | --- | --- |
 | Working | Every listed Session that is not archived, not snoozed, and not settled. Pinned Sessions lead, then the most recently updated; sessions whose agent is working without needing a human sit below a divider at the bottom. |
 | Snoozed | A Session you snoozed whose wake time has not passed. A pending question, approval, or unread completion pulls the row back into Working early. |
-| Settled | A Session you settled, or one that auto-settled after 7 days of inactivity. Archived Sessions are hidden from every shelf. |
+| Settled | A Session you settled, or an eligible unpinned Session that auto-settled after 7 days of inactivity. Archived Sessions are hidden from every shelf. |
 
 ## Settle is not archive
 
 Settling says “this thread is done for now”. It does not touch the Session log, the Workspace membership, or
 the Host archive set: the thread stays listed, openable, and searchable. A **new activity** on the thread
-reopens it — when its updated time passes the moment it was settled, it moves back to Working and the stored
-settle is dropped, mirroring T3's “any new message reactivates it”.
+reopens it. A newer prompt, running agent, or pending interaction clears the stored settle. A pending
+interaction moves the row above the Working divider immediately, even during the running queue's grace period.
 
 Archive is a different, stronger state owned by the Host: an archived Session leaves the sidebar and no longer
 accepts work until it is unarchived. This plugin hides archived Sessions instead of folding them into Settled.
@@ -98,8 +99,8 @@ view, and restoring one is left to the Host (the same place archive state lives)
 
 ## Auto-settlement
 
-A quiet thread auto-settles once its last activity is older than 7 days, unless it is running, waiting on you,
-or has an unread completion — the same guards T3 uses to block automatic settlement. Auto-settlement is
+A quiet thread auto-settles once its last activity is older than 7 days, unless it is pinned, running, waiting on you,
+or has an unread completion. Unpinning a quiet thread makes it eligible again. Auto-settlement is
 computed from the Session summary, so it needs no stored state and does not fight the Host.
 
 Press **Unsettle** on an auto-settled thread to keep it active: the plugin records an explicit “keep active”
@@ -116,12 +117,25 @@ scroll instead of stretching the panel, each value chosen separately, with Set a
 shelf re-evaluates every 30 seconds and on window focus.
 
 Opening a snoozed Session does **not** wake it. It returns to Working when you press **Wake now**, or when the
-Session gets new activity — a new message or a completed turn — mirroring T3's message-triggered wake. A
-pending question, approval, or unread completion also pulls it into Working while it needs attention.
+Session gets a new user message or a completed turn. Both events cancel the old deadline. Reading a new
+completion leaves the thread active. A pending question or approval also brings it into view while it needs attention.
 
 When the timer fires, the row comes back to Working carrying an amber **Woke** / **已到期** label in its
 status slot — T3's own Woke state — until you open the thread; the inactivity clock restarts at the wake
-time, so a long-snoozed thread never jumps straight into Settled. Manual wake does not leave a marker.
+deadline, including when the app was closed. Manual wake restarts the clock immediately without a marker.
+
+## Lifecycle storage and recovery
+
+The sidebar saves one record per Session in `dsh.thread-shelves.lifecycle.v2`. The first load imports
+the v1 `settled`, `active`, `snooze` and `woke` maps, including numeric deadlines and zero for manual wake.
+The original maps remain unchanged. An existing v2 snapshot, even an empty one, takes precedence.
+Missing rows in a loading or partial catalog keep their records. When the row returns, the sidebar checks
+new activity before applying the deadline, even if a Workspace filter hides the row.
+
+DSH tracks user prompts in `updatedAt`. When the Host exposes its reading model, the sidebar also records
+`completedTurn` at snooze time to catch completions already acknowledged by the open view. Older clients
+use unread reminders and observed running-to-idle changes. Legacy records without a turn number use the
+first available reading snapshot as their baseline.
 
 ## Layout
 
