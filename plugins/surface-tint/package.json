@@ -1,0 +1,26 @@
+{
+  "name": "@local/surface-tint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Subtle gradients for the DSH session sidebar and main column.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

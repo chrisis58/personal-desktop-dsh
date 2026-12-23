@@ -1,0 +1,208 @@
+# Thread shelves
+
+Groups the sidebar's threads into three shelves — **Working**, **Snoozed**, and **Settled** — instead of the
+default grouping by Workspace, with a toolbar for search, Workspace filtering, and starting work. The model
+follows T3 Code: settle is its own thread lifecycle state, separate from archive.
+
+## Toolbar
+
+A 36px toolbar sits above the shelves:
+
+- **Search** filters threads as you type. Title and Workspace-name matches appear immediately; after a short
+  debounce the Host's message-content search adds threads whose conversation matches, and the list switches
+  from the shelves to one flat result list while the query is active. Escape or the clear button empties it.
+- **Workspace filter** (glyph button) opens the Workspace menu: **All workspaces**, every registered Workspace
+  with a check mark for the active filter, a per-row **+** that starts a session in that Workspace, and
+  **Add workspace…**, which opens the Host's native directory picker and registers the chosen folder. Adding
+  does not start a session by itself; the new Workspace becomes the active filter. With no filter the button
+  shows the **All** glyph; with a filter it shows that Workspace's own glyph, so the whole second row of
+  filter chrome is unnecessary.
+- **New session** (a chat bubble with a plus, at the end of the search row) starts a session in the filtered
+  Workspace. With no filter it opens a Workspace picker first — one row per Workspace (glyph and name) plus
+  **Add workspace…**, which registers the picked folder and starts the session there. When no sessions exist
+  anywhere, it skips the picker and uses the Host's default Workspace. The Workspace menu's per-row **+** does
+  the same without the extra step.
+
+## Workspace identity
+
+Workspace identities come from the app's native icon set: layers, globe, browse, deliver-doc,
+context-injection, paper-plane, folder-open, follow-system, database, goal, inspect, shield, drag-handle, and
+workspace-tree. A custom Workspace defaults to one of the nine palette colors — blue, violet, pink, red,
+orange, amber, green, teal, slate — and the editor also offers the theme foreground (a half-filled swatch) for
+Workspaces that should follow the theme.
+
+The **All workspaces** entry uses the native enhance glyph in slate; enhance is reserved for it and is not in
+the Workspace pool. The Host's default Workspace — the one `workspaces.initializeDefault` resolves — always
+keeps the queue glyph in the foreground color and cannot be edited (queue is likewise reserved): its glyph in
+the menu is not a button. The plugin labels that Workspace with the localized string **Default workspace** /
+**默认工作区** wherever it shows the name (row Workspace line, filter menu, new-session picker, tooltips); the
+Host's own title and path are unchanged. In the filter menu it sits directly under All workspaces, with a
+separator before the custom Workspaces; the new-session picker also lists it first.
+
+A Workspace without a stored identity derives a stable pseudo-random glyph and palette color from its id, and a
+Workspace created through this plugin gets a fresh random glyph and palette color. Clicking any other Workspace's
+glyph opens the editor: the name field renames the Workspace through the Host's `workspaces.rename`, the icon
+grid changes the glyph, the color row changes only the color, **Reset** returns to the derived default, and
+**Done** or Escape closes it. Workspace selection itself is single-choice.
+
+While **All workspaces** is selected, every session row carries its Workspace's glyph and name, so the
+ungrouped list stays identifiable; the same first line is kept when a Workspace is filtered.
+
+## Session rows
+
+Active work uses the two-line card above: Workspace line and title line, with a fixed 16px leading column so
+both text lines start on the same x. The Workspace line carries the identity glyph and, on the right, the
+status dot followed by the relative time or the state label. A running Session shows a breathing dot and
+the time since its last update as seconds, minutes, or hours, for example `5s`, `3m`, or `2h`. The label
+updates when the displayed value changes. Snoozed and Settled rows stay single-line and compact — Workspace glyph,
+status dot, title, and the wake time or settle age — to keep the parking shelves space-efficient. In both
+forms the row actions replace the right-hand slot on hover or keyboard focus without changing the row height; on
+a compact row the title truncates before the two buttons instead of running underneath them.
+
+Right-clicking any named Session row — two-line or compact — opens the app's shared Session context menu,
+including the native Pin, Rename, Mark unread/read, Fork, Copy Session ID, and Archive actions plus actions
+contributed by other plugins. With keyboard focus on the row's open button, Shift+F10 opens the same menu.
+Blank New session drafts have no Session to target, so they keep the browser's native context behavior.
+
+## How threads are classified
+
+| Shelf | Rule |
+| --- | --- |
+| Working | Every listed Session that is not archived, not snoozed, and not settled. Pinned Sessions lead, then the most recently updated; sessions whose agent is working without needing a human sit below a divider at the bottom. |
+| Snoozed | A Session you snoozed whose wake time has not passed. A pending question, approval, or unread completion pulls the row back into Working early. |
+| Settled | A Session you settled, or one that auto-settled after 7 days of inactivity. Archived Sessions are hidden from every shelf. |
+
+## Settle is not archive
+
+Settling says “this thread is done for now”. It does not touch the Session log, the Workspace membership, or
+the Host archive set: the thread stays listed, openable, and searchable. A **new activity** on the thread
+reopens it — when its updated time passes the moment it was settled, it moves back to Working and the stored
+settle is dropped, mirroring T3's “any new message reactivates it”.
+
+Archive is a different, stronger state owned by the Host: an archived Session leaves the sidebar and no longer
+accepts work until it is unarchived. This plugin hides archived Sessions instead of folding them into Settled.
+
+Settle is blocked while the Session is running or waiting on a human answer (T3's rule), so the Working queue
+never hides in-flight work. A Settled row offers two actions, at any time: **Unsettle** returns it to Working (and remembers that you want
+it active, so the 7-day rule does not take it back), and **Archive** hands the Session to the Host archive.
+Archiving a session that is still running asks first, then stops the run — the same behavior as the built-in
+browser. Archived Sessions leave the shelves.
+
+## Archived sessions
+
+Archiving removes a Session from the sidebar entirely: it is excluded from every shelf and from sidebar
+search. There is deliberately no archived section in the sidebar.
+
+The plugin deliberately contributes no Settings page for them: archived Sessions are simply gone from this
+view, and restoring one is left to the Host (the same place archive state lives).
+
+## Auto-settlement
+
+A quiet thread auto-settles once its last activity is older than 7 days, unless it is running, waiting on you,
+or has an unread completion — the same guards T3 uses to block automatic settlement. Auto-settlement is
+computed from the Session summary, so it needs no stored state and does not fight the Host.
+
+Press **Unsettle** on an auto-settled thread to keep it active: the plugin records an explicit “keep active”
+override so the 7-day rule never takes it back. Settling it again clears that override.
+
+Settled rows show when they settled, and their tooltip says whether the settle was manual or automatic.
+
+## Snooze
+
+Snooze hides a thread until a wake time instead of declaring it done. Presets: **In 1 hour**, **In 3 hours**,
+**Tomorrow at 9:00**, **Next Monday at 9:00**, and **Wake manually** — plus **Custom…**, which expands
+three compact dropdowns — date for today plus the next seven days, hour, minute in 5-minute steps — whose popup lists
+scroll instead of stretching the panel, each value chosen separately, with Set and Cancel buttons. A snoozed row shows its wake time; the
+shelf re-evaluates every 30 seconds and on window focus.
+
+Opening a snoozed Session does **not** wake it. It returns to Working when you press **Wake now**, or when the
+Session gets new activity — a new message or a completed turn — mirroring T3's message-triggered wake. A
+pending question, approval, or unread completion also pulls it into Working while it needs attention.
+
+When the timer fires, the row comes back to Working carrying an amber **Woke** / **已到期** label in its
+status slot — T3's own Woke state — until you open the thread; the inactivity clock restarts at the wake
+time, so a long-snoozed thread never jumps straight into Settled. Manual wake does not leave a marker.
+
+## Layout
+
+The upper sidebar contains two queues in one scroll area. **Active** starts at the top and
+contains idle sessions and sessions that need a human. **Working** sits at the bottom and
+contains sessions running without a pending question or approval. The newest working sessions
+enter at the bottom, and streaming updates preserve their queue order.
+
+- **Active** rows slide in from above their slot and exit upward.
+- **Working** rows rise into their slot from below and exit downward.
+- When a session changes queues, its old row exits while its new row enters. Both slides
+  are clipped to their own slots. The exit takes 260 ms. The entering row reaches its slot
+  in about 180 ms and settles after 325 ms. Other rows settle within 375 ms.
+  Entering rows and rows filling a gap glide slightly past their target before settling.
+- The first element in **Working** is the **Working · N** separator. It moves with the queue
+  and uses a 300 ms opacity transition. With zero working sessions its opacity is 0.
+
+The first display and workspace filter changes reveal rows with a 200 ms fade. The delay between
+rows is 32 ms, capped at 320 ms. Snoozed and Settled sit at the bottom of the sidebar, show their
+session counts, and expand and collapse in 180 ms. Large queues scroll within their available
+space. With reduced motion enabled, the sidebar skips the slides, fades, pulses, and collapse
+transitions.
+
+When the current Workspace (or the whole profile) has no sessions, the Working area shows a single hint —
+“No sessions yet.” or “No sessions in this workspace yet.” — and a **New session** button. With a Workspace
+filter the button starts there. With no filter and nothing anywhere it starts in the Host's default Workspace
+without asking; if that default cannot be resolved it falls back to the Workspace picker. The bottom shelves
+still show their labels.
+
+## Icons
+
+All icons reuse the app's own `dsw-icon-*` artwork — search, clear, new session, chevron, pin and pin-filled,
+snooze alarm clock, wake (play), settle (check), unsettle (refresh), archive, plus, check, enhance for
+All workspaces, and the fourteen Workspace identity glyphs — so their weight and shapes match the rest of the
+Web client. No hand-drawn icon remains.
+
+## Stored state
+
+Settles, keep-active overrides, snooze times, the Workspace filter, Workspace glyph/color overrides, and shelf
+collapse state live in this browser (`localStorage`, keys `dsh.thread-shelves.settled.v1`,
+`dsh.thread-shelves.active.v1`, `dsh.thread-shelves.snooze.v1`, `dsh.thread-shelves.woke.v1`,
+`dsh.thread-shelves.filter.v1`,
+`dsh.thread-shelves.workspaces.v1`, `dsh.thread-shelves.collapsed.v1`). Nothing is written to the Session log
+or the Host. Auto-settlement, archived membership, and Workspaces come from Host data, so those follow the
+profile.
+
+A manual settle stays stored while its Session is absent from the catalog. If the Session returns with
+a newer activity timestamp, it reopens. Unsettle and the shelf's Archive action also clear the stored settle.
+Cleanup for missing manual snoozes, keep-active overrides, and wake markers waits for the first successful
+Session list pull.
+
+## Page takeover: `threadShelves.sidebar`
+
+The shelves are the column's default occupant, but a main page can claim the
+whole column while it is active. Register a keyed entry whose key is that page's
+`main` key:
+
+```js
+ctx.slots.inject('threadShelves.sidebar', () => ctx.slots.register(
+  { name: 'threadShelves.sidebar', key: 'my-page' },  // key = your main key
+  ({ wide }) => <MySidebarContent wide={wide} />,
+))
+```
+
+While such a page is active the shelves stand down and the page renders in their
+place; a component that returns `null` is a valid "just hide the list" claim. A
+registration is a declaration, so the claim is read from the slot registry —
+`null` really does hide the column. Leaving the page restores the shelves; they
+unmount while taken over, so the scroll position and the search box reset (the
+snooze/settle/override state lives in `localStorage` and is unaffected). If the
+runtime does not hand the component a slot renderer, the shelves fail open
+rather than blanking the column.
+
+## Known limitations
+
+- Browser-local state is per browser and profile origin; clearing site data drops settles, overrides, snoozes,
+  and the filter. Settled state is not shared across devices.
+- Workspace management is add-and-filter only: rename, delete, and reorder still belong to Host surfaces this
+  replacement does not render.
+- The shelf's own hover-button Archive is offered from Settled rows only. The shared right-click Session menu
+  can archive a Working or Snoozed Session directly (and asks before stopping a running one).
+- Search results are thread rows; matching snippets are not displayed, and archived Sessions are not searched.
+- Setting a filter scopes search to that Workspace; there is no separate per-field search.
+- There is no drag between shelves and no Workspace folders in this version.

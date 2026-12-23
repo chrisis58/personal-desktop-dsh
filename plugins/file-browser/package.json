@@ -1,0 +1,32 @@
+{
+  "name": "@local/file-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Files page for the desktop shell: a workspace tree in the session column and a read-only file preview in the main column, backed by dsh-better-sidebar's file routes.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@local/sidebar-compact",
+        "dsh-better-sidebar"
+      ]
+    }
+  }
+}

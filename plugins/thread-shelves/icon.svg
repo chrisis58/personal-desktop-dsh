@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Thread shelves">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1f2430"/>
+  <rect x="14" y="16" width="36" height="7" rx="3.5" fill="#5aa9ff"/>
+  <circle cx="18.5" cy="19.5" r="2.2" fill="#1f2430"/>
+  <rect x="23" y="18" width="20" height="3" rx="1.5" fill="#dfe7f5"/>
+  <rect x="14" y="28.5" width="36" height="7" rx="3.5" fill="#e8b563"/>
+  <circle cx="18.5" cy="32" r="2.2" fill="#1f2430"/>
+  <rect x="23" y="30.5" width="15" height="3" rx="1.5" fill="#3a3324"/>
+  <rect x="14" y="41" width="36" height="7" rx="3.5" fill="#6b7385"/>
+  <circle cx="18.5" cy="44.5" r="2.2" fill="#1f2430"/>
+  <rect x="23" y="43" width="18" height="3" rx="1.5" fill="#e3e7ee" opacity="0.8"/>
+</svg>

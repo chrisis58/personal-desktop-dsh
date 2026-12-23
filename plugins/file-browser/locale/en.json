@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "File browser",
+    "description": "Adds a Files page to the desktop shell. While the page is open it takes over the session column with a workspace tree and previews the chosen file in the main column; switching away restores whatever the column showed before, so the native workspace list and any replacement such as thread-shelves keep working. The tree header has a workspace switcher: it defaults to the session's own folder and re-roots the page (tree, reads, saves) at any workspace the profile lists. Markdown files render as formatted text with a Source toggle, other text gets light built-in syntax highlighting, and text files can be edited in place: Edit opens a plain editor and Save (Ctrl/Cmd+S) writes the file back through dsh-better-sidebar's own write route, which refuses a save when the file changed on disk since it was read. Files are read through that plugin's routes, so it must be installed and enabled — the page reuses its path fence, ignore rules and size limits. Images preview from the media route; binary and over-limit files are reported instead of loaded."
+  }
+}

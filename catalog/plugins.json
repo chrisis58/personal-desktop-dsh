@@ -1,0 +1,82 @@
+{
+  "index": {
+    "title": { "en": "DSH plugin catalog", "zh": "自用插件索引" },
+    "description": {
+      "en": "A personal, curated list of DSH bundles kept in sync with npm by tools/plugin-index/build-index.mjs.",
+      "zh": "自用 DSH 插件清单，由 tools/plugin-index/build-index.mjs 从 npm 同步生成。"
+    }
+  },
+  "metadata": {
+    "categories": {
+      "ui": { "title": { "en": "Interface", "zh": "界面" } },
+      "context": { "title": { "en": "Context", "zh": "上下文" } },
+      "sessions": { "title": { "en": "Sessions", "zh": "会话" } },
+      "workflow": { "title": { "en": "Workflow", "zh": "工作流" } }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-better-sidebar",
+      "category": "ui",
+      "title": { "en": "Better Sidebar", "zh": "更好用的侧边栏" },
+      "description": {
+        "en": "File tree, editor, changes, tasks and side chat in one sidebar column, separate for every conversation.",
+        "zh": "把文件树、编辑器、改动、任务与侧边聊天整合进一列侧边栏，每个会话独立配置。"
+      }
+    },
+    {
+      "name": "dsh-context",
+      "category": "context",
+      "title": { "en": "Context insight", "zh": "上下文洞察" },
+      "description": {
+        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
+        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+      }
+    },
+    {
+      "name": "@nagi-ovo/dsh-visualize",
+      "category": "ui",
+      "title": { "en": "Visualize", "zh": "可视化卡片" },
+      "description": {
+        "en": "Render interactive HTML cards in the conversation with a visualize tool and bundled skill.",
+        "zh": "通过 visualize 工具和内置技能，在对话中渲染可交互的 HTML 卡片。"
+      }
+    },
+    {
+      "name": "billion-context",
+      "category": "context",
+      "title": { "en": "billion-context", "zh": "billion-context 上下文压缩" },
+      "description": {
+        "en": "Context compression for long sessions: smaller windows, fewer tokens, month-long single sessions.",
+        "zh": "面向长会话的上下文压缩：更小的窗口、更少的 token、可维持数月的单会话。"
+      }
+    },
+    {
+      "name": "@michengai/dsh-archive-manager",
+      "category": "sessions",
+      "title": { "en": "Archive Manager", "zh": "会话归档" },
+      "description": {
+        "en": "Archive, restore, favorite and permanently delete sessions; diagnose damaged session logs.",
+        "zh": "归档、恢复、收藏与永久删除会话，并可诊断损坏的会话日志。"
+      }
+    },
+    {
+      "name": "dsh-notify-me",
+      "category": "workflow",
+      "title": { "en": "Notify Me", "zh": "通知提醒" },
+      "description": {
+        "en": "System notifications, title markers and sounds when you are away; approval shortcuts and external push.",
+        "zh": "离开页面时通过系统通知、标题标记和提示音提醒，支持审批快捷裁决与外部推送。"
+      }
+    },
+    {
+      "name": "dsh-model-logos",
+      "category": "ui",
+      "title": { "en": "Model Logos", "zh": "模型图标" },
+      "description": {
+        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
+        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
+      }
+    }
+  ]
+}

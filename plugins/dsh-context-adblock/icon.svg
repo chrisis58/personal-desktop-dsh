@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="dsh-context ad blocker">
+  <defs>
+    <linearGradient id="dshContextAdblockShield" x1="18" y1="4" x2="18" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5b96ff"/>
+      <stop offset="1" stop-color="#3f62d9"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 4.5 28.5 8v8.1c0 6.5-4.1 11-10.5 14.4C11.6 27.1 7.5 22.6 7.5 16.1V8L18 4.5Z" fill="url(#dshContextAdblockShield)"/>
+  <rect x="12" y="12" width="12" height="10.6" rx="2.2" fill="#fff"/>
+  <path d="M14.7 15.1h6.6" fill="none" stroke="#3f62d9" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="15" cy="19.2" r="1" fill="#3f62d9"/>
+  <path d="M17.5 19.2h3" fill="none" stroke="#3f62d9" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="m11.7 26.3 12.6-15.4" fill="none" stroke="#ff756b" stroke-width="2.7" stroke-linecap="round"/>
+</svg>

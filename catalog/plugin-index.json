@@ -1,0 +1,364 @@
+{
+  "format": 1,
+  "title": {
+    "en": "DSH plugin catalog",
+    "zh": "自用插件索引"
+  },
+  "description": {
+    "en": "A personal, curated list of DSH bundles kept in sync with npm by tools/plugin-index/build-index.mjs.",
+    "zh": "自用 DSH 插件清单，由 tools/plugin-index/build-index.mjs 从 npm 同步生成。"
+  },
+  "metadata": {
+    "categories": {
+      "ui": {
+        "title": {
+          "en": "Interface",
+          "zh": "界面"
+        }
+      },
+      "context": {
+        "title": {
+          "en": "Context",
+          "zh": "上下文"
+        }
+      },
+      "sessions": {
+        "title": {
+          "en": "Sessions",
+          "zh": "会话"
+        }
+      },
+      "workflow": {
+        "title": {
+          "en": "Workflow",
+          "zh": "工作流"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-better-sidebar",
+      "title": {
+        "en": "Better Sidebar",
+        "zh": "更好用的侧边栏"
+      },
+      "description": {
+        "en": "File tree, editor, changes, tasks and side chat in one sidebar column, separate for every conversation.",
+        "zh": "把文件树、编辑器、改动、任务与侧边聊天整合进一列侧边栏，每个会话独立配置。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.33.0",
+          "publishTimestamp": 1795508546,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3 <0.3.0"
+          }
+        },
+        {
+          "version": "0.32.1",
+          "publishTimestamp": 1794491586,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.32.0",
+          "publishTimestamp": 1794468141,
+          "source": {
+            "type": "npm"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/omdsh-dev/DSH-better-sidebar"
+      }
+    },
+    {
+      "name": "dsh-context",
+      "title": {
+        "en": "Context insight",
+        "zh": "上下文洞察"
+      },
+      "description": {
+        "en": "Context dashboard and /context command: see what the context is made of and how it evolves.",
+        "zh": "上下文仪表盘与 /context 命令：查看上下文由什么构成、如何变化。"
+      },
+      "metadata": {
+        "category": "context",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.90.1",
+          "publishTimestamp": 1796236774,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.2.3-alpha.3"
+          }
+        },
+        {
+          "version": "0.90.0",
+          "publishTimestamp": 1796087439,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.2.3-alpha.3"
+          }
+        },
+        {
+          "version": "0.89.0",
+          "publishTimestamp": 1796024487,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.2.3-alpha.3"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/bowenliang123/dsh-context"
+      },
+      "homepage": "https://github.com/bowenliang123/dsh-context"
+    },
+    {
+      "name": "@nagi-ovo/dsh-visualize",
+      "title": {
+        "en": "Visualize",
+        "zh": "可视化卡片"
+      },
+      "description": {
+        "en": "Render interactive HTML cards in the conversation with a visualize tool and bundled skill.",
+        "zh": "通过 visualize 工具和内置技能，在对话中渲染可交互的 HTML 卡片。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.1.10",
+          "publishTimestamp": 1794784220,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.9",
+          "publishTimestamp": 1794009005,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.8",
+          "publishTimestamp": 1793930580,
+          "source": {
+            "type": "npm"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/Nagi-ovo/dsh-visualize"
+      },
+      "homepage": "https://github.com/Nagi-ovo/dsh-visualize#readme"
+    },
+    {
+      "name": "billion-context",
+      "title": {
+        "en": "billion-context",
+        "zh": "billion-context 上下文压缩"
+      },
+      "description": {
+        "en": "Context compression for long sessions: smaller windows, fewer tokens, month-long single sessions.",
+        "zh": "面向长会话的上下文压缩：更小的窗口、更少的 token、可维持数月的单会话。"
+      },
+      "metadata": {
+        "category": "context",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.1.218",
+          "publishTimestamp": 1795960362,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.217",
+          "publishTimestamp": 1795863118,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.216",
+          "publishTimestamp": 1794905865,
+          "source": {
+            "type": "npm"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/ranxianglei/billion-context"
+      },
+      "homepage": "https://github.com/ranxianglei/billion-context#readme"
+    },
+    {
+      "name": "@michengai/dsh-archive-manager",
+      "title": {
+        "en": "Archive Manager",
+        "zh": "会话归档"
+      },
+      "description": {
+        "en": "Archive, restore, favorite and permanently delete sessions; diagnose damaged session logs.",
+        "zh": "归档、恢复、收藏与永久删除会话，并可诊断损坏的会话日志。"
+      },
+      "metadata": {
+        "category": "sessions",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.5.2",
+          "publishTimestamp": 1796378475,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+          }
+        },
+        {
+          "version": "1.5.1",
+          "publishTimestamp": 1795956101,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+          }
+        },
+        {
+          "version": "1.5.0",
+          "publishTimestamp": 1795570475,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/MichengAI/dsh-archive-manager"
+      },
+      "homepage": "https://github.com/MichengAI/dsh-archive-manager#readme"
+    },
+    {
+      "name": "dsh-notify-me",
+      "title": {
+        "en": "Notify Me",
+        "zh": "通知提醒"
+      },
+      "description": {
+        "en": "System notifications, title markers and sounds when you are away; approval shortcuts and external push.",
+        "zh": "离开页面时通过系统通知、标题标记和提示音提醒，支持审批快捷裁决与外部推送。"
+      },
+      "metadata": {
+        "category": "workflow",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "1.28.8",
+          "publishTimestamp": 1796316837,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "1.28.7",
+          "publishTimestamp": 1796135039,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "1.28.6",
+          "publishTimestamp": 1796115657,
+          "source": {
+            "type": "npm"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chromoany/dsh-notify-me"
+      },
+      "homepage": "https://github.com/chromoany/dsh-notify-me#readme"
+    },
+    {
+      "name": "dsh-model-logos",
+      "title": {
+        "en": "Model Logos",
+        "zh": "模型图标"
+      },
+      "description": {
+        "en": "Show each model's brand logo in the composer model selector and across Settings → Models.",
+        "zh": "在输入框模型选择器和设置 → 模型中显示各模型的品牌图标。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "versions": [
+        {
+          "version": "0.10.0",
+          "publishTimestamp": 1796416010,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
+          }
+        },
+        {
+          "version": "0.9.0",
+          "publishTimestamp": 1796262651,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
+          }
+        },
+        {
+          "version": "0.8.0",
+          "publishTimestamp": 1795076733,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-alpha.3 <0.3.0-0"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/Altermoe/dsh-model-logos"
+      },
+      "homepage": "https://github.com/Altermoe/dsh-model-logos#readme"
+    }
+  ]
+}

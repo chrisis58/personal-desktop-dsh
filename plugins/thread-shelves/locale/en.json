@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Thread shelves",
+    "description": "Replaces the sidebar's workspace grouping with Working, Snoozed, and Settled shelves, plus search, workspace filtering, and icon/color identity for workspaces.",
+    "detail": "docs/DETAIL.md"
+  }
+}

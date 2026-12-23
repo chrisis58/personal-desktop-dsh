@@ -1,0 +1,4 @@
+- insert:
+    - id: file-browser
+      name: '@local/file-browser'
+      config: {}

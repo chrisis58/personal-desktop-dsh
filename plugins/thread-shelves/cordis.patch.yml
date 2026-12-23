@@ -1,0 +1,4 @@
+- insert:
+    - id: thread-shelves
+      name: '@local/thread-shelves'
+      config: {}

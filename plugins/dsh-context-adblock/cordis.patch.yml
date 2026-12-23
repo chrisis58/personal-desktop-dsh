@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-context-adblock
+      name: '@local/dsh-context-adblock'
+      config: {}

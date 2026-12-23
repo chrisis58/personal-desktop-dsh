@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-context ad blocker",
+    "description": "Replaces dsh-context's sponsored recommendation card in the Context dashboard with a plain frosted-glass cover in the same slot, and stops its ad endpoint from returning a promotion list. The cover has no text or icon; the plugin info card and other context features stay unchanged. Disable this plugin to restore the original card."
+  }
+}

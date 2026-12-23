@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Compact sidebar: the New session bar is struck out, and the panel rows form one row of icons">
+  <rect x="40" y="24" width="248" height="240" rx="14" fill="#1b2029" stroke="#3a465c" stroke-width="1.5"/>
+  <rect x="62" y="46" width="22" height="22" rx="6" fill="#4f8cff"/>
+  <rect x="90" y="52.5" width="56" height="9" rx="4.5" fill="#cfd8e6"/>
+  <rect x="62" y="84" width="204" height="36" rx="9" fill="none" stroke="#5b6678" stroke-width="2" stroke-dasharray="6 6"/>
+  <line x1="66" y1="88" x2="262" y2="116" stroke="#6b7385" stroke-width="2" stroke-linecap="round"/>
+  <rect x="62" y="142" width="34" height="34" rx="9" fill="#2b3444"/>
+  <rect x="104" y="142" width="34" height="34" rx="9" fill="#2b3444"/>
+  <rect x="146" y="142" width="34" height="34" rx="9" fill="#2b3444"/>
+  <circle cx="73" cy="159" r="2.4" fill="#8fb6ff"/>
+  <circle cx="79" cy="159" r="2.4" fill="#8fb6ff"/>
+  <circle cx="85" cy="159" r="2.4" fill="#8fb6ff"/>
+  <circle cx="121" cy="159" r="6.5" fill="none" stroke="#e8b563" stroke-width="2"/>
+  <path d="M121 155.5V159l3 2" fill="none" stroke="#e8b563" stroke-width="2" stroke-linecap="round"/>
+  <rect x="160" y="152" width="6" height="14" rx="2" fill="#8fb6ff"/>
+  <rect x="156" y="156" width="14" height="6" rx="2" fill="#8fb6ff"/>
+  <rect x="62" y="200" width="204" height="8" rx="4" fill="#39424f"/>
+  <rect x="62" y="216" width="172" height="8" rx="4" fill="#39424f"/>
+  <rect x="62" y="232" width="136" height="8" rx="4" fill="#39424f"/>
+  <rect x="336" y="104" width="264" height="112" rx="16" fill="#1b2029" stroke="#3a465c" stroke-width="1.5"/>
+  <rect x="352" y="128" width="64" height="64" rx="16" fill="#2b3444"/>
+  <rect x="432" y="128" width="64" height="64" rx="16" fill="#2b3444"/>
+  <rect x="512" y="128" width="64" height="64" rx="16" fill="#2b3444"/>
+  <circle cx="372" cy="160" r="4.5" fill="#8fb6ff"/>
+  <circle cx="384" cy="160" r="4.5" fill="#8fb6ff"/>
+  <circle cx="396" cy="160" r="4.5" fill="#8fb6ff"/>
+  <circle cx="464" cy="160" r="12" fill="none" stroke="#e8b563" stroke-width="3.5"/>
+  <path d="M464 153.5V160l5.5 3.5" fill="none" stroke="#e8b563" stroke-width="3.5" stroke-linecap="round"/>
+  <rect x="541" y="144" width="8" height="32" rx="4" fill="#8fb6ff"/>
+  <rect x="529" y="156" width="32" height="8" rx="4" fill="#8fb6ff"/>
+</svg>
