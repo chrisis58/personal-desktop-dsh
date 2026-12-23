@@ -66,6 +66,63 @@ test('dirty close and reload require confirmation, and saves lock both actions',
   assert.equal(tabs.snapshot()[0].status, null)
 })
 
+test('tab menu uses the clicked tab, preserves other groups and selects a surviving neighbour', () => {
+  for (const [command, remaining, active] of [
+    ['left', 'bcd', 'd'], ['right', 'ab', 'b'], ['others', 'b', 'b'], ['all', '', undefined],
+  ]) {
+    const tabs = createTabs()
+    for (const path of 'abcd') tabs.open(root, path)
+    tabs.open({ ...root, cwd: 'D:\\other' }, 'a')
+    tabs.open({ ...root, sessionId: 'other' }, 'a')
+    const anchor = tabs.snapshot()[1]
+    const actions = tabs.menu(anchor.id, key => key, assert.fail)
+    const before = tabs.snapshot()
+    let updates = 0
+    tabs.subscribe(() => updates++)
+    actions.find(action => action.id === command).run()
+    assert.equal(updates, 1)
+    const current = tabs.snapshot().filter(item => item.group === anchor.group)
+    assert.equal(current.map(item => item.path).join(''), remaining)
+    assert.equal(current.find(item => item.active)?.path, active)
+    assert.equal(tabs.snapshot().at(-2), before[4])
+    assert.equal(tabs.snapshot().at(-1), before[5])
+  }
+})
+
+test('bulk close protects new drafts, pending saves and tabs opened after the menu', () => {
+  const tabs = createTabs()
+  for (const path of 'abcd') tabs.open(root, path)
+  const [a, b, c, d] = tabs.snapshot()
+  const messages = []
+  const actions = tabs.menu(a.id, key => key, msg => messages.push(msg))
+  assert.ok(actions.find(action => action.id === 'left').disabled)
+  tabs.report(b, dirty)
+  tabs.report(c, { dirty: false, saveState: 'saving' })
+  tabs.change(d, 'close')
+  tabs.open(root, 'd')
+  tabs.open(root, 'e')
+  actions.find(action => action.id === 'all').run()
+  assert.equal(tabs.snapshot().map(item => item.path).join(''), 'bcde')
+  assert.ok(tabs.snapshot().at(-1).active)
+  assert.deepEqual(messages, ['tabs.kept'])
+})
+
+test('single menu close requests confirmation and old menus cannot target a reopened tab', () => {
+  const tabs = createTabs()
+  tabs.open(root, 'a')
+  tabs.open(root, 'b')
+  const [a] = tabs.snapshot()
+  const actions = tabs.menu(a.id, key => key, assert.fail)
+  tabs.report(a, dirty)
+  actions.find(action => action.id === 'close').run()
+  assert.equal(tabs.snapshot()[0].pending, 'close')
+  tabs.change(a, 'close', true)
+  tabs.open(root, 'a')
+  actions.find(action => action.id === 'others').run()
+  assert.equal(tabs.snapshot().length, 2)
+  assert.equal(tabs.menu(a.id, key => key, assert.fail).length, 0)
+})
+
 test('leaving the page drops temporary locks and invalidates stale viewer actions', () => {
   const tabs = createTabs()
   tabs.open(root, 'example.ts')

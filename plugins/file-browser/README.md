@@ -15,6 +15,9 @@ first. This integration targets the viewer contract shipped with 0.36.0.
 - Expand a folder and choose a file. Reopening a tab focuses it. Tabs are
   grouped by session and working directory. Leaving Files restores the regular
   session column.
+- Right-click a tab or press **Shift+F10** on a focused tab to close it, the
+  other tabs, tabs to its left or right, or all tabs in the current workspace
+  and session. Bulk actions keep unsaved tabs and ongoing saves open.
 - Text opens directly in the community CodeMirror editor with line numbers and
   syntax highlighting for supported languages. Use **Find** (Ctrl/Cmd+F) and
   **Save** (Ctrl/Cmd+S). HTML opens as source code.

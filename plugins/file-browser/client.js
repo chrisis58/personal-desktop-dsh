@@ -12,6 +12,7 @@ window.__ModuleLoader__.load({
     const NS = 'fileBrowser'
     /** Main-panel key and the id used across all three contracts. */
     const PANEL_ID = 'file-browser'
+    const TAB_MENU = 'fileBrowser.tab'
     const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'])
 
     const LOCALE = {
@@ -19,6 +20,12 @@ window.__ModuleLoader__.load({
         'meta.title': '文件浏览',
         'meta.description': '在工作区文件树旁打开多个标签页，使用 dsh-better-sidebar 高亮编辑代码、预览和即时编辑 Markdown。',
         'panel.title': '文件',
+        'tabs.close': '关闭标签页',
+        'tabs.others': '关闭其他标签页',
+        'tabs.left': '关闭左侧标签页',
+        'tabs.right': '关闭右侧标签页',
+        'tabs.all': '关闭全部标签页',
+        'tabs.kept': '已保留未保存或正在保存的标签页。',
         'rail.label': '文件',
         'tree.loading': '正在读取工作区…',
         'tree.empty': '这个目录是空的',
@@ -56,6 +63,12 @@ window.__ModuleLoader__.load({
         'meta.title': 'File browser',
         'meta.description': 'Browse workspaces and edit code or Markdown in tabs using dsh-better-sidebar.',
         'panel.title': 'Files',
+        'tabs.close': 'Close tab',
+        'tabs.others': 'Close other tabs',
+        'tabs.left': 'Close tabs to the left',
+        'tabs.right': 'Close tabs to the right',
+        'tabs.all': 'Close all tabs',
+        'tabs.kept': 'Tabs with unsaved changes or saves in progress were kept open.',
         'rail.label': 'Files',
         'tree.loading': 'Reading the workspace…',
         'tree.empty': 'This folder is empty',
@@ -122,6 +135,7 @@ window.__ModuleLoader__.load({
     const createTabs = () => {
       const listeners = new Set()
       let tabs = []
+      let nextId = 1
       const publish = next => {
         tabs = next
         for (const listener of listeners) listener()
@@ -133,16 +147,23 @@ window.__ModuleLoader__.load({
       }
       const open = (scope, path) => {
         const group = JSON.stringify(scope)
-        const id = JSON.stringify([group, path])
-        const existing = tabs.find(item => item.id === id)
+        const existing = tabs.find(item => item.group === group && item.path === path)
         if (existing) return activate(existing)
-        const tab = { id, group, scope: { ...scope }, path, revision: 0, active: true, status: null }
+        const tab = { id: nextId++, group, scope, path, revision: 0, active: true, status: null }
         publish([...tabs.map(item => item.group === group ? { ...item, active: false } : item), tab])
       }
       const replace = (tab, patch) => publish(tabs.map(item => item === tab ? { ...item, ...patch } : item))
       // Callbacks from the viewer can outlive the request that created them.
-      const current = source => tabs.find(item => item.scope === source.scope &&
-        item.id === source.id && item.revision === source.revision)
+      const current = source => tabs.find(item => item.id === source.id && item.revision === source.revision)
+      const remove = (tab, closing) => {
+        const remaining = tabs.filter(item => !closing.has(item))
+        const active = tabs.find(item => item.group === tab.group && item.active)
+        if (!closing.has(active)) return publish(remaining)
+        const canSelect = item => item.group === tab.group && !closing.has(item)
+        const next = !closing.has(tab) ? tab
+          : tabs.slice(tabs.indexOf(active) + 1).find(canSelect) ?? remaining.findLast(canSelect)
+        publish(remaining.map(item => item === next ? { ...item, active: true } : item))
+      }
       const change = (source, action, confirmed = false) => {
         const tab = current(source)
         if (!tab || tab.status?.saveState === 'saving') return
@@ -155,12 +176,38 @@ window.__ModuleLoader__.load({
         if (action === 'reload') {
           replace(tab, { revision: tab.revision + 1, status: null, pending: null })
         } else if (action === 'close') {
-          const siblings = tabs.filter(item => item.group === tab.group)
-          const index = siblings.indexOf(tab)
-          const next = siblings[index + 1] ?? siblings[index - 1]
-          publish(tabs.filter(item => item !== tab).map(item =>
-            tab.active && item === next ? { ...item, active: true } : item))
+          remove(tab, new Set([tab]))
         }
+      }
+      // Capture the right-clicked tab and its neighbours, independently of
+      // selection. Recheck each document's identity and save state on execution.
+      const menu = (id, text, notify) => {
+        const tab = tabs.find(item => item.id === id)
+        if (!tab) return []
+        const siblings = tabs.filter(item => item.group === tab.group)
+        const index = siblings.indexOf(tab)
+        const batch = (key, targets) => ({
+          id: key, label: text('tabs.' + key), disabled: !targets.length,
+          separatorBefore: key === 'others' || key === 'all',
+          run() {
+            const anchor = current(tab)
+            if (!anchor) return
+            const captured = new Set(targets.map(item => item.id))
+            const candidates = tabs.filter(item => captured.has(item.id))
+            const closing = new Set(candidates.filter(item =>
+              !item.status?.dirty && item.status?.saveState !== 'saving'))
+            if (closing.size) remove(anchor, closing)
+            if (closing.size < candidates.length) notify(text('tabs.kept'))
+          },
+        })
+        return [
+          { id: 'close', label: text('tabs.close'), disabled: tab.status?.saveState === 'saving',
+            run: () => change(tab, 'close') },
+          batch('others', siblings.filter(item => item !== tab)),
+          batch('left', siblings.slice(0, index)),
+          batch('right', siblings.slice(index + 1)),
+          batch('all', siblings),
+        ]
       }
       const report = (source, status) => {
         const tab = current(source)
@@ -180,7 +227,7 @@ window.__ModuleLoader__.load({
         publish(tabs.map(tab => ({ ...tab, revision: tab.revision + 1, status: null, pending: null })))
       }
       return {
-        open, change, activate, report, detach,
+        open, change, activate, report, detach, menu,
         subscribe(listener) {
           listeners.add(listener)
           return () => listeners.delete(listener)
@@ -459,24 +506,53 @@ window.__ModuleLoader__.load({
 [data-file-browser-main] [data-fb-tabs] {
   display: flex;
   flex: none;
+  padding: 5px 7px 0;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: thin;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-base));
 }
 [data-file-browser-main] [data-fb-tab] {
+  position: relative;
   display: flex;
   align-items: center;
   flex: none;
-  padding: 0 6px 0 10px;
-  border-right: 1px solid var(--dsw-alias-border-l1);
-  border-top: 2px solid transparent;
+  border-radius: 10px 10px 0 0;
   color: var(--dsw-alias-label-secondary);
 }
+[data-file-browser-main] [data-fb-tab]:not([data-current]):hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+[data-file-browser-main] [data-fb-tab]:not([data-current], :hover) + [data-fb-tab]:not([data-current], :hover)::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  height: 16px;
+  border-left: 1px solid var(--dsw-alias-border-l3);
+}
 [data-file-browser-main] [data-fb-tab][data-current] {
-  border-top-color: var(--dsw-alias-state-business-primary);
+  z-index: 1;
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
+}
+/* The selected tab flows into the document toolbar at both lower corners. */
+[data-file-browser-main] [data-fb-tab][data-current]::before,
+[data-file-browser-main] [data-fb-tab][data-current]::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+}
+[data-file-browser-main] [data-fb-tab][data-current]::before {
+  right: 100%;
+  background: radial-gradient(circle at top left, transparent 6px, var(--dsw-alias-bg-base) 7px);
+}
+[data-file-browser-main] [data-fb-tab][data-current]::after {
+  left: 100%;
+  background: radial-gradient(circle at top right, transparent 6px, var(--dsw-alias-bg-base) 7px);
 }
 [data-file-browser-main] [data-fb-action] {
   display: inline-flex;
@@ -494,7 +570,7 @@ window.__ModuleLoader__.load({
   font: inherit;
   font-size: 12px;
 }
-[data-file-browser-main] [data-fb-action]:hover,
+[data-file-browser-main] [data-fb-action]:not([data-fb-name]):enabled:hover,
 [data-file-browser-main] [data-fb-action][aria-pressed="true"] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
@@ -506,12 +582,26 @@ window.__ModuleLoader__.load({
   cursor: default;
   opacity: .5;
 }
+[data-file-browser-main] [data-fb-tools] {
+  display: inline-flex;
+  gap: 2px;
+}
+[data-file-browser-main] [data-fb-tools] [data-fb-action] {
+  width: 26px;
+  padding: 0;
+}
 [data-file-browser-main] [data-fb-tab] [data-fb-name] {
   height: 34px;
-  padding-left: 0;
+  padding: 0 34px 0 11px;
+  border-radius: inherit;
 }
 [data-file-browser-main] [data-fb-tab] [data-fb-close] {
-  width: 24px;
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
   gap: 0;
 }
 [data-file-browser-main] [data-fb-tab] [data-fb-name] span {
@@ -572,6 +662,10 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+[data-file-browser-main] > [data-fb-note] {
+  margin-block: auto;
+  text-align: center;
+}
 [data-file-browser-main] [data-fb-image] {
   max-width: 100%;
   min-height: 0;
@@ -582,7 +676,7 @@ window.__ModuleLoader__.load({
 
     /* ---- plugin body --------------------------------------------------- */
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'contextMenus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, LOCALE), 'file-browser: dictionary')
 
@@ -760,6 +854,10 @@ window.__ModuleLoader__.load({
         }))
 
         const tabs = createTabs()
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'fileBrowser.closeTabs', target: TAB_MENU, order: 0,
+          resolve: ({ id }) => tabs.menu(id, t0, message => ctx.contextMenus.notify(message)),
+        }), 'file-browser: tab menu')
         // Both slots observe the same session, workspace list and picker. Keep
         // the scope object stable across unrelated session updates.
         const subscribeScope = listener => {
@@ -955,6 +1053,19 @@ window.__ModuleLoader__.load({
         const action = (label, onClick, props = {}) => h('button', {
           type: 'button', 'data-fb-action': '', onClick, ...props,
         }, label)
+        const toolIcons = {
+          search: 'M12 7A5 5 0 1 1 2 7a5 5 0 1 1 10 0ZM10.6 10.6 14 14',
+          save: 'M3 2h8l3 3v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1ZM5 2v4h5V2M5 14V9h6v5',
+          reload: 'M13.5 5.5A6 6 0 1 0 13.7 10M13.5 2v3.5H10',
+        }
+        const iconAction = (name, label, onClick, shortcut, props) => action(
+          h('svg', {
+            width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          }, h('path', { d: toolIcons[name] })),
+          onClick, {
+            'aria-label': label, title: shortcut ? label + ' (' + shortcut + ')' : label, ...props,
+          })
 
         class ViewerBoundary extends React.Component {
           state = { failed: false }
@@ -1029,11 +1140,14 @@ window.__ModuleLoader__.load({
               controls && status?.modes && mode('preview', 'content.preview'),
               controls && status?.live && mode('live', 'content.live'),
               controls && status?.modes && mode('edit', 'content.source'),
-              controls?.search && action(text('content.search'), controls.search, { title: 'Ctrl/Cmd+F' }),
-              controls && status?.editable && action(text('content.save'), controls.save, {
-                'data-fb-primary': '', title: 'Ctrl/Cmd+S', disabled: saving || !status.dirty,
-              }),
-              action(text('content.reload'), reload, { disabled: saving || load.phase === 'loading' })),
+              h('div', { 'data-fb-tools': '' },
+                controls?.search && iconAction('search', text('content.search'), controls.search, 'Ctrl/Cmd+F'),
+                controls && status?.editable && iconAction('save', text('content.save'), controls.save, 'Ctrl/Cmd+S', {
+                  'data-fb-primary': '', disabled: saving || !status.dirty,
+                }),
+                iconAction('reload', text('content.reload'), reload, null, {
+                  disabled: saving || load.phase === 'loading',
+                }))),
             tab.pending && h('div', { 'data-fb-bar': '', role: 'alert' },
               h('span', { 'data-fb-warning': '' }, text('content.confirm')),
               action(text('content.keep'), () => tabs.change(tab, 'keep')),
@@ -1042,7 +1156,8 @@ window.__ModuleLoader__.load({
             body)
         }
 
-        const FileContent = ({ t }) => {
+        const FileContent = ({ t, useContextMenu }) => {
+          const { getTriggerProps } = useContextMenu()
           const text = key => textIn(t, key)
           const scope = useScope()
           const group = JSON.stringify(scope)
@@ -1061,12 +1176,13 @@ window.__ModuleLoader__.load({
                   const title = baseName(tab.path)
                   const close = text('content.close') + ' ' + title + (tab.status?.dirty ? ' · ' + text('content.dirty') : '')
                   return h('div', {
+                    ...getTriggerProps({ kind: TAB_MENU, value: { id: tab.id } }, { tabIndex: -1 }),
                     key: tab.id, 'data-fb-tab': '', 'data-current': tab.active ? '' : undefined,
                     ref: tab.active ? activeRef : null,
                   },
                   action(h(React.Fragment, null, iconFor({ path: tab.path }, false), h('span', null, title)),
                     () => tabs.activate(tab), {
-                      'data-fb-name': '', title: tab.path, 'aria-pressed': tab.active,
+                      'data-fb-name': '', title: tab.path, 'aria-current': tab.active ? 'page' : undefined,
                     }),
                   action('×', () => tabs.change(tab, 'close'), {
                     'data-fb-close': '',
