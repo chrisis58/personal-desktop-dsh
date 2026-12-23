@@ -9,6 +9,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { iconFile, imageUrl, npmIcon } from './package-icon.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const catalog = join(here, '..', '..', 'catalog')
@@ -16,7 +17,8 @@ const outputPath = join(catalog, 'plugin-index.json')
 const config = JSON.parse(await readFile(join(catalog, 'plugins.json'), 'utf8'))
 const check = process.argv.includes('--check')
 const gitOnly = process.argv.includes('--git-only')
-const reuseNpm = process.argv.includes('--reuse-npm')
+const refreshIcons = process.argv.includes('--refresh-icons')
+const reuseNpm = process.argv.includes('--reuse-npm') || refreshIcons
 const installDir = process.env.DSH_INSTALL_DIR
 const { parseMarketIndex, marketInstallTarget } = installDir
   ? await import(pathToFileURL(join(installDir, '..', 'dsh-plugin-market-index', 'lib', 'index.js')).href)
@@ -64,31 +66,6 @@ function metadata(entry) {
   }
 }
 
-// Discover reads the index before packages are installed. Inline artwork keeps
-// the cards usable offline and avoids sending requests to third-party hosts.
-function inlineIcon(svg) {
-  return 'data:image/svg+xml;base64,' + Buffer.from(svg.trim().replaceAll('\r\n', '\n')).toString('base64')
-}
-
-async function catalogIcon(name) {
-  if (!/^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/iu.test(name)) {
-    throw new Error('Invalid icon package name: ' + name)
-  }
-  try {
-    return inlineIcon(await readFile(join(here, 'icons', name + '.svg'), 'utf8'))
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-  }
-  // New entries need only name and category, even before artwork is added.
-  const words = name.split('/').pop().replace(/^dsh-/iu, '').match(/[a-z0-9]+/giu) ?? []
-  const initials = (words.length > 1 ? words[0][0] + words[1][0] : words[0]?.slice(0, 2) ?? '?').toUpperCase()
-  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)
-  return inlineIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
-  <rect x="2" y="2" width="32" height="32" rx="8" fill="hsl(${hue},55%,36%)"/>
-  <text x="18" y="23.5" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="700" fill="white">${initials}</text>
-</svg>`)
-}
-
 function git(...args) {
   return execFileSync('git', args, { cwd: join(here, '..', '..'), encoding: 'utf8', windowsHide: true }).trim()
 }
@@ -114,13 +91,17 @@ async function gitPlugin(entry, saved) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('Missing release for ' + path)
   // Use the release tree, never an uncommitted manifest, for the published version.
   const readPackageFile = async file => check
-    ? readFile(join(here, '..', '..', path, file), 'utf8')
-    : git('show', commit + ':' + path + '/' + file)
+    ? readFile(join(here, '..', '..', path, file))
+    : execFileSync('git', ['show', commit + ':' + path + '/' + file], {
+        cwd: join(here, '..', '..'), windowsHide: true,
+      })
   const manifest = JSON.parse(await readPackageFile('package.json'))
   if (manifest.name !== entry.name || manifest.private !== true) throw new Error('Unexpected manifest: ' + path)
+  const file = iconFile(manifest)
+  const icon = file ? imageUrl(file, await readPackageFile(file)) : undefined
   return {
     ...metadata(entry),
-    ...(manifest.exports?.['./icon'] === './icon.svg' ? { icon: inlineIcon(await readPackageFile('icon.svg')) } : {}),
+    ...(icon ? { icon } : {}),
     versions: [{
       version: manifest.version,
       publishTimestamp: Number(timestamp),
@@ -129,6 +110,14 @@ async function gitPlugin(entry, saved) {
     }],
     repository: { url: repositoryUrl, directory: path },
   }
+}
+
+async function updateArtwork(plugin, manifest) {
+  if (manifest?.name !== plugin.name || manifest.version !== plugin.versions[0].version) {
+    throw new Error('Missing or mismatched package manifest for ' + plugin.name)
+  }
+  const icon = await npmIcon(manifest)
+  if (icon) plugin.icon = icon
 }
 
 async function npmPlugin(entry) {
@@ -159,6 +148,7 @@ async function npmPlugin(entry) {
   const repository = normalizeRepository(latest.repository ?? packument.repository)
   if (repository !== undefined) plugin.repository = repository
   if (typeof latest.homepage === 'string' && URL.canParse(latest.homepage)) plugin.homepage = latest.homepage
+  await updateArtwork(plugin, latest)
   return plugin
 }
 
@@ -174,18 +164,22 @@ for (const entry of config.plugins) {
       throw new Error('Missing npm snapshot for ' + entry.name + '. Run a full build.')
     }
     const { versions, repository, homepage } = item
-    plugins.push({
+    const plugin = {
       ...metadata(entry), versions,
       ...(repository ? { repository } : {}),
       ...(homepage ? { homepage } : {}),
-    })
+    }
+    if (refreshIcons && !check && !gitOnly) {
+      // Refresh artwork without changing the version pins.
+      const { versions: releases } = await fetchPackument(entry.name)
+      await updateArtwork(plugin, releases[versions[0].version])
+    } else if (item.icon) {
+      plugin.icon = item.icon
+    }
+    plugins.push(plugin)
   } else {
     plugins.push(await npmPlugin(entry))
   }
-}
-
-for (const plugin of plugins) {
-  plugin.icon ??= await catalogIcon(plugin.name)
 }
 
 const document = {

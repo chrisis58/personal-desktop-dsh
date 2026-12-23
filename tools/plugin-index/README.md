@@ -16,11 +16,9 @@
 
 ## 维护「发现」页图标
 
-构建时将 SVG 内嵌到订阅索引的 `icon` 字段，刷新索引就能加载图标。每个图标上限为 32 KiB，建议按 36 × 36 像素检查浅色和深色背景下的效果。
+图标跟随插件的 `package.json`，优先使用顶层 `icon`，其次使用 `exports["./icon"]`。没有声明时省略 `icon`，由 DSH 使用默认图标。无需手填图标或修改插件清单。
 
-- 仓库内的插件通过 `package.json` 的 `exports["./icon"]` 导出 `./icon.svg` 时，使用该插件发布提交中的图标。
-- 其他插件使用 `tools/plugin-index/icons/<包名>.svg`。带作用域的包保留目录层级，例如 `tools/plugin-index/icons/@nagi-ovo/dsh-visualize.svg`。这些是目录专用图标，不改变已安装插件的资源。
-- 缺少图标时自动生成带包名缩写的色块。添加插件仍只需包名和分类。后续可单独提交 SVG 触发索引更新。
+构建器从锁定的 Git 提交或索引中最新的稳定 npm 版本读取原文件。支持 SVG、PNG、JPEG 和 WebP，内嵌上限为 32 KiB。npm 构建使用系统 `tar` 读取经过完整性校验的公开发布包，不安装或执行插件。已有 npm 图标随版本快照复用，每周或手动全量构建时重新读取。第三方图标的许可文件见 [notices](notices/)。
 
 ## 更新仓库内的插件
 
@@ -50,6 +48,7 @@ node tools/plugin-index/build-index.mjs --check
 | `--check` | 离线验证现有索引、清单和包元数据 |
 | `--git-only` | 仅更新 Git 引用，缺少 npm 快照时退出 |
 | `--reuse-npm` | 更新 Git 引用，只查询新增 npm 包的版本 |
+| `--refresh-icons` | 重新读取当前 npm 版本声明的图标，保留已有版本列表 |
 | 无参数 | 更新 Git 引用和所有已列出的 npm 包版本 |
 
 在安装 DSH 的 Windows 电脑上也可以用 PowerShell 7 运行 `./tools/plugin-index/build.ps1`，直接使用桌面版自带的解析器。`-Check` 和 `-GitOnly` 对应上表中的前两项。非默认安装位置可通过 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR` 指定桌面程序和 DSH 包路径。

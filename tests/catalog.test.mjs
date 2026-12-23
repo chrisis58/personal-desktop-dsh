@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { access, readFile, readdir } from 'node:fs/promises'
 import test from 'node:test'
+import { iconFile, imageUrl, npmIcon } from '../tools/plugin-index/package-icon.mjs'
 
 const root = new URL('../', import.meta.url)
 const json = async path => JSON.parse(await readFile(new URL(path, root), 'utf8'))
@@ -23,18 +24,33 @@ test('local bundles are private, self-contained packages', async () => {
   }
 })
 
-test('Discover icons are distinct, self-contained SVGs within the DSH size limit', async () => {
+test('icon resolution follows the manifest before the exported resource', async () => {
+  const exports = { './icon': './icon.svg' }
+  assert.equal(iconFile({ icon: 'assets/icon-180.png', exports }), 'assets/icon-180.png')
+  assert.equal(iconFile({ exports }), 'icon.svg')
+  assert.equal(iconFile({ icon: './assets/logo.webp' }), 'assets/logo.webp')
+  assert.equal(iconFile({ icon: './assets/logo.jpg' }), 'assets/logo.jpg')
+  assert.equal(iconFile({ files: ['icon.svg', 'assets/toast-icon.png'] }), null)
+  assert.equal(await npmIcon({ name: 'example' }), undefined)
+  for (const icon of ['../icon.svg', 'assets/../../icon.png', '/icon.png', 'https://example.org/i.svg', 'icon.js']) {
+    assert.equal(iconFile({ icon, exports }), null)
+  }
+})
+
+test('Discover artwork preserves the source bytes and respects the DSH size limit', async () => {
+  assert.equal(imageUrl('icon.png', Buffer.alloc(32769)), undefined)
+  assert.equal(imageUrl('icon.svg', Buffer.from('<svg><script/></svg>')), undefined)
   const { plugins } = await json('catalog/plugin-index.json')
-  const seen = new Set()
-  for (const { name, icon } of plugins) {
-    assert.match(icon, /^data:image\/svg\+xml;base64,[a-zA-Z0-9+/]+=*$/, name)
-    const bytes = Buffer.from(icon.split(',')[1], 'base64')
-    assert.ok(bytes.length <= 32 * 1024, name)
-    const svg = bytes.toString('utf8')
-    assert.match(svg, /^<svg\b[^>]*\bviewBox="[^"]+"[^>]*>[\s\S]*<\/svg>$/, name)
-    assert.doesNotMatch(svg, /<(?:script|foreignObject|image)\b|\bhref\s*=\s*["'](?!#)|url\((?!#)/i, name)
-    assert.ok(!seen.has(svg), 'Duplicate icon for ' + name)
-    seen.add(svg)
+  for (const { name, icon, versions } of plugins) {
+    if (icon !== undefined) {
+      assert.match(icon, /^data:image\/(?:svg\+xml|png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/, name)
+      assert.ok(Buffer.from(icon.split(',')[1], 'base64').length <= 32768, name)
+    }
+    const { source } = versions[0]
+    if (source.type !== 'git') continue
+    const file = iconFile(await json(source.path + '/package.json'))
+    const expected = file ? imageUrl(file, await readFile(new URL(source.path + '/' + file, root))) : undefined
+    assert.equal(icon, expected, name)
   }
 })
 
