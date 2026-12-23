@@ -106,11 +106,11 @@
       "versions": [
         {
           "version": "1.4.5",
-          "publishTimestamp": 1798016194,
+          "publishTimestamp": 1798020257,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "commit": "5a475aabda07b426967811b7fc861a5caa47d99a",
             "path": "plugins/sidebar-compact"
           }
         }
@@ -446,11 +446,11 @@
       "versions": [
         {
           "version": "1.0.0",
-          "publishTimestamp": 1798016194,
+          "publishTimestamp": 1798020257,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "8768257706f47ff9678f552f2a7c86036a3377e2",
+            "commit": "5a475aabda07b426967811b7fc861a5caa47d99a",
             "path": "plugins/thread-shelves"
           }
         }
