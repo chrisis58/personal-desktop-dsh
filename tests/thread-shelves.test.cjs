@@ -112,6 +112,7 @@ const ctx = {
   },
   locale: { register: () => () => {}, bind: () => (key) => key },
   slots: {
+    subscribe() { return () => {} },
     inject(_name, produce) { return produce() },
     register(options, component) {
       registrations.push({ options, component })
@@ -337,17 +338,23 @@ check('restart: partial snapshot preserves all absent ids by identity',
 
 // Keep state between calls, commit layout effects after each render and use
 // the same in-memory localStorage across mounts. No browser timers or DOM.
-function mountSidebar(attachQueues) {
+function mountSidebar(attachQueues, runEffects = false) {
   const slots = []
   let cursor, effects
   const hooks = {
     ...React,
+    useRef(current) {
+      const i = cursor++
+      if (i === slots.length) slots.push({ current })
+      return slots[i]
+    },
     useState(init) {
       const i = cursor++
       if (i === slots.length) slots.push(typeof init === 'function' ? init() : init)
       return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value }]
     },
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useEffect(fn) { if (runEffects) effects.push(fn) },
     useLayoutEffect: fn => effects.push(fn),
   }
   let reading
@@ -360,7 +367,8 @@ function mountSidebar(attachQueues) {
     },
   })
   const { component, options } = registrations.at(-1)
-  return function render({ phase = 'ready', present = true, updatedAt = old, status = {}, turn, pinned = false, archived = false } = {}) {
+  return function render({ phase = 'ready', workspacePhase = 'ready', present = true, updatedAt = old, status = {}, turn,
+    pinned = false, archived = false, open = () => {} } = {}) {
     cursor = 0
     effects = []
     const id = 'session-one'
@@ -368,23 +376,34 @@ function mountSidebar(attachQueues) {
     reading = turn === undefined ? undefined : { ready: true, items: { [id]: { completedTurn: turn } } }
     const output = component({
       ...options.inject(),
+      defaultWorkspace: undefined,
       useSessions: select => select(list),
       useSessionStatus: select => select(new Map([[id, status]])),
-      useWorkspaces: select => select({ ...workspaceState, pinnedSessionIds: pinned ? [id] : [], archivedSessionIds: archived ? [id] : [] }),
-      open() {}, t: key => key, wide: true,
+      useWorkspaces: select => select({ ...workspaceState, phase: workspacePhase,
+        pinnedSessionIds: pinned ? [id] : [], archivedSessionIds: archived ? [id] : [] }),
+      open, t: key => key, wide: true,
     })
     if (attachQueues) attachQueues(output)
     const cleanups = effects.map(effect => effect()).filter(fn => typeof fn === 'function')
     const row = elements(output, node => node.props?.className === 'ts-row')[0]
+    const menu = elements(output, node => node.props?.onSnooze)[0]
+    const menuStart = cursor
     return {
-      unmount() { for (const fn of cleanups) fn() },
+      unmount() {
+        for (const fn of cleanups) fn()
+        slots.length = 0
+      },
       shelf: row?.props['data-shelf'],
       busy: row?.props['data-busy'],
       action(name) {
         const button = elements(row, node => node.props?.title === 'action.' + name)[0]
         button.props.onClick({ stopPropagation() {}, currentTarget: { getBoundingClientRect: () => ({ right: 40, bottom: 40 }) } })
       },
-      choose(until) { elements(output, node => node.props?.onSnooze)[0].props.onSnooze(until) },
+      choose(until) { menu.props.onSnooze(until) },
+      renderMenu() {
+        cursor = menuStart
+        return menu.type(menu.props)
+      },
       visit() { elements(row, node => node.props?.className === 'ts-open')[0].props.onClick() },
     }
   }
@@ -392,6 +411,100 @@ function mountSidebar(attachQueues) {
 
 const id = 'session-one'
 const record = () => persisted()[id]
+
+// Exercise the actual menu, including click-time deadlines and editor storage.
+{
+  const originalNow = Date.now
+  const presetsKey = 'dsh.thread-shelves.presets.v1'
+  const at = (day, hour, minute, second = 0) => new Date(2026, 11, day, hour, minute, second).getTime()
+  let stamp = at(23, 21, 9, 35)
+  Date.now = () => stamp
+  function openMenu() {
+    store.delete(lifecycleKey)
+    const sidebar = mountSidebar()
+    sidebar({ pinned: true }).action('snooze')
+    const { renderMenu } = sidebar({ pinned: true })
+    const items = () => elements(renderMenu(), node => node.props?.role === 'menuitem')
+    const button = key => elements(renderMenu(), node => node.type === 'button' && node.children.includes('snooze.' + key))[0]
+    return {
+      items, button, renderMenu,
+      click: key => button(key).props.onClick(),
+      deadline() { sidebar({ pinned: true }); return record()?.snooze?.until },
+    }
+  }
+  try {
+    store.clear()
+    const initial = openMenu()
+    check('presets: minutes first, past evening omitted, manual and custom last',
+      initial.items().map(item => item.props.key ?? item.children[1]),
+      ['after:5', 'after:15', 'after:30', 'after:60', 'after:180', 'tomorrow:09:00', 'mon:09:00',
+        'snooze.indefinite', 'snooze.custom'])
+    const five = initial.items()[0]
+    stamp += 37000
+    five.props.onClick()
+    check('presets: delay starts on click, not menu open', initial.deadline(), stamp + 300000)
+
+    stamp = at(27, 17, 50) // Sunday
+    const sunday = openMenu()
+    check('presets: chronological, tomorrow and Monday merged',
+      sunday.items().slice(0, -2).map(item => item.props.key),
+      ['after:5', 'today:18:00', 'after:15', 'after:30', 'after:60', 'after:180', 'tomorrow:09:00'])
+    const evening = sunday.items()[1]
+    stamp = at(27, 18, 1)
+    evening.props.onClick()
+    check('presets: stale fixed time never snoozes', sunday.deadline(), undefined)
+    stamp = at(28, 23, 58)
+    const monday = openMenu()
+    monday.items().find(item => item.props.key === 'mon:09:00').props.onClick()
+    check('presets: Monday means next Monday, across year boundary', monday.deadline(), at(35, 9, 0))
+    const custom = openMenu()
+    custom.click('custom')
+    const fields = () => elements(custom.renderMenu(), node => node.props?.preset)[0].props
+    check('custom: defaults to minutes', fields().preset.unit, 'minutes')
+    for (const value of ['0', '-1', '', '1.5']) {
+      fields().onChange({ unit: 'minutes', value })
+      check('custom: rejects invalid duration ' + JSON.stringify(value), custom.button('customConfirm').props.disabled, true)
+    }
+    fields().onChange({ unit: 'minutes', value: '7' })
+    custom.click('customConfirm')
+    check('custom: exact seven minutes across midnight', custom.deadline(), at(29, 0, 5))
+    const calendar = openMenu()
+    calendar.click('custom')
+    calendar.click('datetime')
+    const minute = elements(calendar.renderMenu(), node => node.props?.label === 'snooze.unit.minutes')[0]
+    check('custom: every minute including 59', minute.props.options.map(o => o.value), Array.from({ length: 60 }, (_, n) => String(n)))
+    minute.props.onChange('17')
+    calendar.click('edit')
+    const editor = () => elements(calendar.renderMenu(), node => node.props?.onSave)[0]
+    editor().props.onCancel()
+    calendar.click('customConfirm')
+    check('custom: canceling editor keeps calendar date and minute', calendar.deadline(), at(29, 0, 17))
+    check('presets: cancel leaves storage untouched', store.has(presetsKey), false)
+    const edit = openMenu()
+    edit.click('custom')
+    edit.click('edit')
+    const editTree = () => {
+      const editor = elements(edit.renderMenu(), node => node.props?.onSave)[0]
+      return editor.type(editor.props)
+    }
+    const save = () => elements(editTree(), node => node.children?.includes('style.done'))[0]
+    const first = () => elements(editTree(), node => node.props?.preset)[0].props
+    first().onChange({ unit: 'minutes', value: '60' })
+    check('presets: equivalent hour and minute durations cannot be saved', save().props.disabled, true)
+    first().onChange({ unit: 'minutes', value: '1' })
+    save().props.onClick()
+    check('presets: edit alone does not snooze', edit.deadline(), undefined)
+    const restored = openMenu()
+    restored.items()[0].props.onClick()
+    check('presets: restored one-minute shortcut', restored.deadline(), stamp + 60000)
+    store.set(presetsKey, '[null]')
+    check('presets: corrupt settings fall back to defaults', openMenu().items()[0].props.key, 'after:5')
+  } finally {
+    Date.now = originalNow
+    store.clear()
+  }
+}
+
 store.clear()
 legacy('snooze', { [id]: { until: recent, at: old } })
 const startup = mountSidebar()
@@ -407,6 +520,118 @@ startup()
 check('restart: visit acknowledges Woke without losing clock', record().woke, { at: recent, seen: true })
 check('restart: acknowledged wake survives remount', mountSidebar()().shelf, 'working')
 check('migration: original v1 backup still present', store.has('dsh.thread-shelves.snooze.v1'), true)
+
+// Only the optional Notify adapter touches these stubs. No live POSTs or OS alerts.
+{
+  const posts = []
+  const alerts = []
+  const config = { enabled: true, currentHiddenOnly: true, sound: true, soundAttention: 'system' }
+  const state = { enabled: true, away: true, winNative: true }
+  win.fetch = (url, options) => {
+    posts.push([url, options.headers, JSON.parse(options.body), record().woke])
+    return Promise.resolve({ ok: true })
+  }
+  win.Notification = class {
+    static permission = 'granted'
+    constructor(title, options) { alerts.push({ title, options, toast: this }) }
+    close() { this.closed = true }
+  }
+  const expire = (until = recent) => {
+    store.clear()
+    legacy('snooze', { [id]: { until, at: old } })
+    return mountSidebar()
+  }
+  check('notify: no plugin still wakes normally', expire()().shelf, 'working')
+  check('notify: absent provider stays silent even with page permission', [posts.length, alerts.length], [0, 0])
+  win.__dshNotifyMe = { config, debug: () => state }
+  mountSidebar()()
+  const delayed = expire()
+  delayed({ phase: 'pending' })
+  delayed({ present: false })
+  delayed({ workspacePhase: 'pending' })
+  check('notify: waits for archive information and skips restored Woke', posts.length, 0)
+  delayed()
+  delayed()
+  mountSidebar()()
+  check('notify: one Windows toast after commit across rerender and restart', posts, [[
+    '/__dsh-notify-me/win-toast', { 'content-type': 'application/json', 'x-dsh-notify-me-win': 'toast' },
+    { title: 'snooze.reminder', body: 'First thread', sessionId: id, sound: true, persist: false },
+    { at: recent, seen: false },
+  ]])
+  posts.length = 0
+  const originalNow = Date.now
+  let stamp = now
+  const timers = new Map()
+  Date.now = () => stamp
+  win.setInterval = win.clearInterval = () => {}
+  win.setTimeout = (fn, delay) => { timers.set(delay, fn); return delay }
+  win.clearTimeout = delay => timers.delete(delay)
+  try {
+    store.clear()
+    const live = mountSidebar(undefined, true)
+    live({ pinned: true }).action('snooze')
+    live({ pinned: true }).choose(now + 7000)
+    check('notify: live snooze starts without alert', [live().shelf, posts.length], ['snoozed', 0])
+    stamp += 7000
+    timers.get(7000)?.()
+    check('notify: live deadline wakes before the next interval', [live().shelf, posts.length], ['working', 1])
+    live()
+    check('notify: a later tick cannot replay the same deadline', posts.length, 1)
+  } finally {
+    Date.now = originalNow
+    delete win.setInterval
+    delete win.clearInterval
+    delete win.setTimeout
+    delete win.clearTimeout
+  }
+  posts.length = 0
+  expire()({ archived: true })
+  expire()({ updatedAt: now })
+  expire()({ status: { completionUnread: true } })
+  const manual = expire(0)
+  manual().action('wake')
+  manual()
+  expire(future)()
+  config.enabled = false
+  expire()()
+  config.enabled = true
+  config.mutedSessions = [id]
+  expire()()
+  config.mutedSessions = []
+  Object.assign(state, { away: false, onScreenSession: id })
+  expire()()
+  state.onScreenSession = null
+  config.attentionHiddenOnly = true
+  expire()()
+  check('notify: canceled, archived, manual, future and suppressed wakes stay silent', [posts.length, alerts.length], [0, 0])
+
+  Object.assign(state, { away: true, winNative: false, macNative: true })
+  expire()()
+  check('notify: macOS uses its own route and intent', [posts[0]?.[0], posts[0]?.[1]['x-dsh-notify-me-mac']],
+    ['/__dsh-notify-me/mac-notify', 'notify'])
+  state.macNative = false
+  win.Notification.permission = 'default'
+  expire()()
+  check('notify: no permission prompt or second channel', alerts.length, 0)
+  win.Notification.permission = 'granted'
+  win.focus = () => {}
+  const page = expire()
+  const visits = []
+  page({ open: id => visits.push(id) })
+  check('notify: page alert does not acknowledge the marker', [alerts.length, record().woke.seen], [1, false])
+  alerts[0]?.toast.onclick()
+  page()
+  check('notify: page click opens and acknowledges the thread', [visits, record().woke.seen], [[id], true])
+  state.winNative = true
+  win.fetch = () => Promise.reject(new Error('unavailable'))
+  check('notify: failed native delivery keeps the timer wake', expire()().shelf, 'working')
+  win.__dshNotifyMe.debug = () => { throw new Error('incompatible') }
+  check('notify: incompatible plugin cannot prevent wake', expire()().shelf, 'working')
+  delete win.__dshNotifyMe
+  delete win.fetch
+  delete win.Notification
+  delete win.focus
+}
 
 store.clear()
 legacy('snooze', { [id]: { until: 0, at: recent } })

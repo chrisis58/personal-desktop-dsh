@@ -110,11 +110,22 @@ Settled rows show when they settled, and their tooltip says whether the settle w
 
 ## Snooze
 
-Snooze hides a thread until a wake time instead of declaring it done. Presets: **In 1 hour**, **In 3 hours**,
-**Tomorrow at 9:00**, **Next Monday at 9:00**, and **Wake manually** — plus **Custom…**, which expands
-three compact dropdowns — date for today plus the next seven days, hour, minute in 5-minute steps — whose popup lists
-scroll instead of stretching the panel, each value chosen separately, with Set and Cancel buttons. A snoozed row shows its wake time; the
-shelf re-evaluates every 30 seconds and on window focus.
+Snooze hides a thread until its wake time. Default shortcuts include **5, 15 and 30 minutes**,
+**1 and 3 hours**, **today at 18:00**, **tomorrow at 09:00** and **Monday at 09:00**.
+The menu previews local wake times, adds the date for later days and lists the soonest first.
+Past times disappear and choices in the same minute share one row. A weekday always refers
+to its next occurrence after today. **Wake manually** has no deadline.
+
+Under **Custom…**, choose **Duration** for a positive whole number of minutes, hours or days.
+The countdown starts when you confirm. **Date and time** lets you choose any minute today
+or in the next seven days. Check the preview before confirming.
+
+**Custom… → Edit presets** lets you change, add or remove up to eight shortcuts and restore
+the defaults. Choose **Done** to save them locally in `dsh.thread-shelves.presets.v1`.
+Existing snoozes keep their deadlines when you edit the menu.
+
+The shelf re-evaluates every 30 seconds and on window focus. A single timer covers the nearest deadline
+before the next check, including sessions hidden by the Workspace filter.
 
 Opening a snoozed Session does **not** wake it. It returns to Working when you press **Wake now**, or when the
 Session gets a new user message or a completed turn. Both events cancel the old deadline. Reading a new
@@ -123,6 +134,20 @@ completion leaves the thread active. A pending question or approval also brings 
 When the timer fires, the row comes back to Working carrying an amber **Woke** / **已到期** label in its
 status slot — T3's own Woke state — until you open the thread; the inactivity clock restarts at the wake
 deadline, including when the app was closed. Manual wake restarts the clock immediately without a marker.
+
+### Optional desktop reminders
+
+With **dsh-notify-me** installed and enabled, a timed wake can show a local notification with the
+Session title. It follows Notify's session mutes and its **Needs you** visibility rules. Manual wakes,
+new activity, archived Sessions and previously restored Woke markers stay silent. A deadline that
+passes while DSH is closed is checked when the sidebar next loads the Session and Workspace list.
+Background timer throttling can delay delivery.
+
+The adapter checks Notify's channel information at delivery time. It uses the Windows or macOS
+native route provided by dsh-notify-me 1.28.16. Without a native channel it can use an already
+authorized page notification. It never requests permission or forwards to external webhooks.
+These routes are internal to Notify and may change. If Notify is missing, disabled or unavailable,
+the Session still wakes normally and keeps its **Woke** marker.
 
 ## Lifecycle storage and recovery
 

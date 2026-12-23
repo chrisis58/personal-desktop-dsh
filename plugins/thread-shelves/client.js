@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
      */
     let clientCtx
     const SNOOZE_KEY = 'dsh.thread-shelves.snooze.v1'
+    const PRESETS_KEY = 'dsh.thread-shelves.presets.v1'
     const COLLAPSE_KEY = 'dsh.thread-shelves.collapsed.v1'
     const SETTLED_KEY = 'dsh.thread-shelves.settled.v1'
     const KEPT_ACTIVE_KEY = 'dsh.thread-shelves.active.v1'
@@ -118,10 +119,24 @@ window.__ModuleLoader__.load({
       'action.unsettle': 'Unsettle',
       'action.pin': 'Pin',
       'action.unpin': 'Unpin',
-      'snooze.1h': 'In 1 hour',
-      'snooze.3h': 'In 3 hours',
-      'snooze.tomorrow': 'Tomorrow at 9:00',
-      'snooze.monday': 'Next Monday at 9:00',
+      'snooze.minute': 'In 1 minute',
+      'snooze.hour': 'In 1 hour',
+      'snooze.day': 'In 1 day',
+      'snooze.minutes': 'In {count} minutes',
+      'snooze.hours': 'In {count} hours',
+      'snooze.days': 'In {count} days',
+      'snooze.unit.minutes': 'Minutes',
+      'snooze.unit.hours': 'Hours',
+      'snooze.unit.days': 'Days',
+      'snooze.unit': 'Unit or day',
+      'snooze.duration': 'Duration',
+      'snooze.datetime': 'Date and time',
+      'snooze.edit': 'Edit presets',
+      'snooze.add': 'Add',
+      'snooze.remove': 'Remove preset',
+      'snooze.invalid': 'Choose a future time.',
+      'snooze.invalidDuration': 'Enter a positive whole number.',
+      'snooze.duplicate': 'Remove duplicate presets.',
       'snooze.indefinite': 'Wake manually',
       'snooze.custom': 'Custom…',
       'snooze.customConfirm': 'Set',
@@ -130,6 +145,7 @@ window.__ModuleLoader__.load({
       'snooze.tomorrow': 'Tomorrow',
       'snooze.date': 'Date',
       'snooze.time': 'Time',
+      'snooze.reminder': 'DSH · Snooze ended',
       'status.running': 'Working',
       'status.woke': 'Woke',
       'status.waiting': 'Needs you',
@@ -186,10 +202,24 @@ window.__ModuleLoader__.load({
       'action.unsettle': '重新激活',
       'action.pin': '置顶',
       'action.unpin': '取消置顶',
-      'snooze.1h': '1 小时后',
-      'snooze.3h': '3 小时后',
-      'snooze.tomorrow': '明天 9:00',
-      'snooze.monday': '下周一 9:00',
+      'snooze.minute': '1 分钟后',
+      'snooze.hour': '1 小时后',
+      'snooze.day': '1 天后',
+      'snooze.minutes': '{count} 分钟后',
+      'snooze.hours': '{count} 小时后',
+      'snooze.days': '{count} 天后',
+      'snooze.unit.minutes': '分钟',
+      'snooze.unit.hours': '小时',
+      'snooze.unit.days': '天',
+      'snooze.unit': '单位或日期',
+      'snooze.duration': '时长',
+      'snooze.datetime': '日期和时间',
+      'snooze.edit': '编辑预设',
+      'snooze.add': '添加',
+      'snooze.remove': '移除预设',
+      'snooze.invalid': '请选择未来的时间',
+      'snooze.invalidDuration': '请输入正整数',
+      'snooze.duplicate': '请移除重复预设',
       'snooze.indefinite': '手动唤醒',
       'snooze.custom': '自定义…',
       'snooze.customConfirm': '确定',
@@ -198,6 +228,7 @@ window.__ModuleLoader__.load({
       'snooze.tomorrow': '明天',
       'snooze.date': '日期',
       'snooze.time': '时间',
+      'snooze.reminder': 'DSH · 会话提醒到期',
       'status.running': '运行中',
       'status.woke': '已到期',
       'status.waiting': '待处理',
@@ -439,7 +470,65 @@ window.__ModuleLoader__.load({
           return next
         })
       }, [])
-      return [threads, dispatch]
+      return [threads, dispatch, saved]
+    }
+
+    // dsh-notify-me 1.28 exposes channel availability through debug(), but
+    // has no generic send API. Keep its optional desktop routes isolated here.
+    async function notifySnooze(id, summary, t, onOpen) {
+      try {
+        const notify = window.__dshNotifyMe
+        const config = notify?.config
+        if (config?.enabled !== true || config.mutedSessions?.includes(id)) return
+        const state = notify.debug()
+        if (!state.enabled || (!state.away && (config.attentionHiddenOnly
+          || (config.currentHiddenOnly && state.onScreenSession === id)))) return
+
+        const title = t('snooze.reminder')
+        const body = displayTitleOf({ summary }, t)
+        const sound = config.sound && config.soundAttention === 'system'
+        const persist = config.autoDismiss === 'never'
+        if (state.winNative || state.macNative) {
+          const route = state.winNative ? 'win-toast' : 'mac-notify'
+          const intent = state.winNative ? { 'x-dsh-notify-me-win': 'toast' } : { 'x-dsh-notify-me-mac': 'notify' }
+          await window.fetch('/__dsh-notify-me/' + route, {
+            method: 'POST', cache: 'no-store', redirect: 'error',
+            headers: { 'content-type': 'application/json', ...intent },
+            body: JSON.stringify({ title, body, sessionId: id, sound, persist }),
+          })
+          return
+        }
+
+        // A page notification can only use permission already granted to DSH.
+        if (window.Notification?.permission !== 'granted') return
+        const toast = new window.Notification(title, { body, silent: !sound, requireInteraction: persist })
+        toast.onclick = () => {
+          toast.close()
+          window.focus()
+          onOpen()
+        }
+      } catch {
+        // A missing/disabled provider or a failed delivery never blocks a wake.
+      }
+    }
+
+    function useSnoozeReminders(saved, threads, byId, workspaceState, t, openRow) {
+      // Start with the pre-reconciliation snapshot so a deadline missed while
+      // closed fires once. An existing Woke marker is never a new reminder.
+      const previous = useRef(saved)
+      useLayoutEffect(() => {
+        if (previous.current === threads || workspaceState?.phase !== 'ready') return
+        const before = previous.current
+        previous.current = threads
+        for (const [id, thread] of Object.entries(before)) {
+          const until = thread?.snooze?.until
+          const wake = threads[id]?.woke
+          if (!(until > 0) || wake?.at !== until || wake.seen) continue
+          const summary = byId[id]
+          if (!summary || summary.origin === 'subagent' || workspaceState.archivedSessionIds?.includes(id)) continue
+          void notifySnooze(id, summary, t, () => openRow({ id }))
+        }
+      }, [threads, byId, workspaceState, t, openRow])
     }
 
     function relativeTime(timestamp, now, nowLabel) {
@@ -458,20 +547,11 @@ window.__ModuleLoader__.load({
       return new Date(timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
     }
 
-    function tomorrowAt(hour) {
-      const date = new Date()
-      date.setDate(date.getDate() + 1)
-      date.setHours(hour, 0, 0, 0)
-      return date.getTime()
-    }
-
-    function nextMondayAt(hour) {
-      const date = new Date()
-      const day = date.getDay()
-      const delta = ((8 - day) % 7) || 7
-      date.setDate(date.getDate() + delta)
-      date.setHours(hour, 0, 0, 0)
-      return date.getTime()
+    function wakeTimeLabel(until, now) {
+      const date = new Date(until)
+      const clock = clockTime(until)
+      if (localDayKey(date) === localDayKey(new Date(now))) return clock
+      return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + clock
     }
 
     function basename(path) {
@@ -1199,8 +1279,30 @@ window.__ModuleLoader__.load({
   cursor: pointer;
 }
 .ts-menu-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.06)); }
-.ts-snooze-custom { display: flex; flex-direction: column; gap: 6px; padding: 2px 6px 6px; }
+.ts-snooze-list { display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; }
+.ts-snooze-list > * { flex: none; }
+.ts-snooze-when {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+  white-space: nowrap;
+}
+.ts-snooze-custom { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.ts-snooze-custom .ts-button:disabled { opacity: .45; cursor: default; }
+.ts-snooze-modes { display: flex; padding: 2px; border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06)); }
+.ts-snooze-modes .ts-button { flex: 1; border-color: transparent; padding: 0; }
+.ts-snooze-modes .ts-button[aria-pressed=true] {
+  background: var(--dsw-alias-bg-elevated, #fff);
+  box-shadow: 0 1px 3px rgba(0,0,0,.12);
+}
+.ts-snooze-custom .ts-menu-title { padding: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.ts-snooze-custom .ts-menu-item { justify-content: center; font-size: 12px; }
+.ts-snooze-edit { overflow-y: auto; scrollbar-width: thin; }
+.ts-snooze-edit > * { flex: none; }
 .ts-snooze-parts { display: flex; gap: 6px; }
+.ts-snooze-parts > input, .ts-snooze-parts > select { flex: 1; min-width: 0; }
+.ts-snooze-parts > .ts-icon-button { align-self: center; flex: none; }
 .ts-pick { position: relative; flex: 1 1 0; min-width: 0; display: inline-flex; }
 .ts-pick-date { flex: 2 1 0; }
 .ts-pick-button {
@@ -1262,6 +1364,7 @@ window.__ModuleLoader__.load({
 .ts-pick-pop::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 134, 142, 0.7); }
 .ts-pick-option {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -1298,13 +1401,76 @@ window.__ModuleLoader__.load({
 
     /* ---- row menu ------------------------------------------------------ */
 
+    const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 }
+    const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+    const PRESET_LIMIT = 8
     const SNOOZE_PRESETS = [
-      { id: '1h', label: 'snooze.1h', until: () => Date.now() + 60 * 60 * 1000 },
-      { id: '3h', label: 'snooze.3h', until: () => Date.now() + 3 * 60 * 60 * 1000 },
-      { id: 'tomorrow', label: 'snooze.tomorrow', until: () => tomorrowAt(9) },
-      { id: 'monday', label: 'snooze.monday', until: () => nextMondayAt(9) },
-      { id: 'indefinite', label: 'snooze.indefinite', until: () => 0 },
+      { unit: 'minutes', value: '5' },
+      { unit: 'minutes', value: '15' },
+      { unit: 'minutes', value: '30' },
+      { unit: 'hours', value: '1' },
+      { unit: 'hours', value: '3' },
+      { unit: 'today', value: '18:00' },
+      { unit: 'tomorrow', value: '09:00' },
+      { unit: 'mon', value: '09:00' },
     ]
+
+    function isDuration(unit) {
+      return Object.hasOwn(UNIT_MINUTES, unit)
+    }
+
+    function presetKey(preset) {
+      if (typeof preset?.value !== 'string' || typeof preset.unit !== 'string') return null
+      const { unit, value } = preset
+      if (isDuration(unit)) {
+        const minutes = Number(value) * UNIT_MINUTES[unit]
+        return /^\d+$/.test(value) && minutes > 0 && Number.isFinite(new Date(Date.now() + minutes * 60000).getTime())
+          ? 'after:' + minutes : null
+      }
+      if (unit !== 'today' && unit !== 'tomorrow' && !WEEKDAYS.includes(unit)) return null
+      return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? unit + ':' + value : null
+    }
+
+    function validPresets(presets) {
+      if (!Array.isArray(presets) || presets.length > PRESET_LIMIT) return false
+      const keys = presets.map(presetKey)
+      return !keys.includes(null) && new Set(keys).size === keys.length
+    }
+
+    function presetTime({ unit, value }, now) {
+      if (isDuration(unit)) return now + Number(value) * UNIT_MINUTES[unit] * 60000
+      const date = new Date(now)
+      const delta = unit === 'today' ? 0 : unit === 'tomorrow' ? 1
+        : ((WEEKDAYS.indexOf(unit) - date.getDay() + 7) % 7 || 7)
+      const [hour, minute] = value.split(':').map(Number)
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate() + delta, hour, minute).getTime()
+    }
+
+    function snoozeChoices(presets, now) {
+      const seen = new Set()
+      return presets.map(preset => ({ preset, until: presetTime(preset, now) }))
+        .filter(choice => choice.until > now)
+        .sort((a, b) => a.until - b.until)
+        .filter(({ until }) => {
+          const minute = Math.floor(until / 60000)
+          if (seen.has(minute)) return false
+          seen.add(minute)
+          return true
+        })
+    }
+
+    function unitLabel(unit, t) {
+      if (isDuration(unit)) return t('snooze.unit.' + unit)
+      if (!WEEKDAYS.includes(unit)) return t('snooze.' + unit)
+      // 1 January 2023 was a Sunday.
+      return new Date(2023, 0, 1 + WEEKDAYS.indexOf(unit)).toLocaleDateString(undefined, { weekday: 'long' })
+    }
+
+    function presetLabel({ unit, value }, t) {
+      if (!isDuration(unit)) return unitLabel(unit, t)
+      const count = Number(value)
+      return t('snooze.' + (count === 1 ? unit.slice(0, -1) : unit), { count })
+    }
 
     /* ---- component ----------------------------------------------------- */
 
@@ -1487,7 +1653,21 @@ window.__ModuleLoader__.load({
 
       const sessions = (list && list.ids) || []
       const byId = (list && list.byId) || {}
-      const [threads, dispatchThread] = useThreadLifecycle(byId, statuses, reading, now, list?.phase === 'ready')
+      const [threads, dispatchThread, saved] = useThreadLifecycle(byId, statuses, reading, now, list?.phase === 'ready')
+      // Cover the gap before the next 30s tick with one timer, including
+      // deadlines outside the selected Workspace. Never spin on a missing row.
+      useEffect(() => {
+        const stamp = Date.now()
+        let next = Infinity
+        for (const thread of Object.values(threads)) {
+          const until = thread?.snooze?.until
+          if (until > now && until < next) next = until
+        }
+        if (next > stamp + 30000) return undefined
+        const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - stamp))
+        return () => window.clearTimeout(timer)
+      }, [threads, now])
+
       const archivedIds = (workspaceState && workspaceState.archivedSessionIds) || []
       const pinnedIds = (workspaceState && workspaceState.pinnedSessionIds) || []
       const archived = useMemo(() => new Set(archivedIds), [archivedIds])
@@ -1757,6 +1937,8 @@ window.__ModuleLoader__.load({
         dispatchThread(row.id, { type: 'visit' })
         open(row.id)
       }, [open, dispatchThread])
+
+      useSnoozeReminders(saved, threads, byId, workspaceState, t, openRow)
 
       const settleRow = useCallback((row) => {
         if (!row || row.status?.running || row.status?.pendingInteraction) return
@@ -2510,7 +2692,7 @@ window.__ModuleLoader__.load({
                 ? t('status.settledAuto', { days: AUTO_SETTLE_DAYS })
                 : t('status.settled'))
               : shelf === 'snoozed'
-                ? t('status.snoozed', { time: row.wakeAt === 0 ? t('snooze.indefinite') : clockTime(row.wakeAt) })
+                ? t('status.snoozed', { time: row.wakeAt === 0 ? t('snooze.indefinite') : wakeTimeLabel(row.wakeAt, now) })
                 : t('status.idle')
       const meta = [row.workspace, statusLabel].filter(Boolean).join(' · ')
       // T3-style card: project line, title, context line. The right slot of the
@@ -2731,7 +2913,7 @@ window.__ModuleLoader__.load({
     /** Today plus the next seven days. */
     const SNOOZE_DAYS = 8
     const SNOOZE_HOURS = Array.from({ length: 24 }, (_, index) => index)
-    const SNOOZE_MINUTES = Array.from({ length: 12 }, (_, index) => index * 5)
+    const SNOOZE_MINUTES = Array.from({ length: 60 }, (_, index) => index)
 
     /**
      * A compact dropdown whose popup list scrolls, so long option sets (dates,
@@ -2739,6 +2921,21 @@ window.__ModuleLoader__.load({
      */
     function PickerSelect({ value, options, onChange, label, className }) {
       const [open, setOpen] = useState(false)
+      const popup = useRef(null)
+      useLayoutEffect(() => {
+        const list = popup.current
+        if (!open || !list) return
+        const rect = list.parentElement.getBoundingClientRect()
+        const below = window.innerHeight - rect.bottom - 14
+        const above = rect.top - 14
+        if (below < list.offsetHeight && above > below) {
+          list.style.top = 'auto'
+          list.style.bottom = 'calc(100% + 4px)'
+        }
+        list.style.maxHeight = Math.min(220, Math.max(above, below)) + 'px'
+        const selected = list.querySelector('[aria-selected="true"]')
+        if (selected) list.scrollTop = selected.offsetTop - (list.clientHeight - selected.offsetHeight) / 2
+      }, [open])
       const current = options.find((option) => option.value === value)
       return h('span', {
         className: 'ts-pick' + (className === undefined ? '' : ' ' + className),
@@ -2757,7 +2954,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ts-pick-value' }, current === undefined ? '' : current.label),
           h(NativeIcon, { name: 'chevron-down', size: 10, className: 'ts-pick-chevron' }),
         ),
-        open && h('div', { className: 'ts-pick-pop', role: 'listbox' },
+        open && h('div', { className: 'ts-pick-pop', role: 'listbox', ref: popup },
           options.map((option) => h('button', {
             key: option.value,
             type: 'button',
@@ -2776,69 +2973,167 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PresetFields({ preset, onChange, t, calendar }) {
+      const { unit, value } = preset
+      const relative = isDuration(unit)
+      const units = Object.keys(UNIT_MINUTES)
+      if (calendar) units.push('today', 'tomorrow', ...WEEKDAYS)
+      return h(React.Fragment, null,
+        h('input', {
+          className: 'ts-pick-button', type: relative ? 'number' : 'time',
+          min: relative ? 1 : undefined, step: relative ? 1 : 60,
+          'aria-label': t(relative ? 'snooze.duration' : 'snooze.time'),
+          value, onChange: event => onChange({ unit, value: event.target.value }),
+        }),
+        h('select', {
+          className: 'ts-pick-button', value: unit, 'aria-label': t('snooze.unit'),
+          onChange: event => {
+            const next = event.target.value
+            const sameType = isDuration(next) === relative
+            onChange({ unit: next, value: sameType ? value : relative ? '09:00' : '1' })
+          },
+        }, units.map(key => h('option', { key, value: key }, unitLabel(key, t)))),
+      )
+    }
+
+    function PresetEditor({ presets, onSave, onCancel, t }) {
+      const [draft, setDraft] = useState(presets)
+      const valid = validPresets(draft)
+      const duplicate = !valid && draft.every(presetKey)
+      return h('div', { className: 'ts-snooze-custom ts-snooze-edit' },
+        h('div', { className: 'ts-menu-title' }, t('snooze.edit')),
+        draft.map((preset, i) => h('div', { className: 'ts-snooze-parts', key: i },
+          h(PresetFields, {
+            preset, calendar: true, t,
+            onChange: next => setDraft(draft.map((item, index) => index === i ? next : item)),
+          }),
+          h('button', {
+            className: 'ts-icon-button', type: 'button', 'aria-label': t('snooze.remove'),
+            onClick: () => setDraft(draft.filter((_, index) => index !== i)),
+          }, h(ClearIcon)),
+        )),
+        duplicate && h('div', { className: 'ts-menu-title', role: 'alert' }, t('snooze.duplicate')),
+        h('div', { className: 'ts-snooze-actions' },
+          h('button', {
+            type: 'button', className: 'ts-button', disabled: draft.length >= PRESET_LIMIT,
+            onClick: () => setDraft([...draft, { unit: 'minutes', value: '' }]),
+          }, t('snooze.add')),
+          h('button', {
+            type: 'button', className: 'ts-button', onClick: () => setDraft(SNOOZE_PRESETS),
+          }, t('style.reset')),
+        ),
+        h('div', { className: 'ts-snooze-actions' },
+          h('button', { type: 'button', className: 'ts-button', onClick: onCancel }, t('snooze.customCancel')),
+          h('button', {
+            type: 'button', className: 'ts-button ts-button-primary', disabled: !valid,
+            onClick: () => { if (valid) onSave(draft) },
+          }, t('style.done')),
+        ),
+      )
+    }
+
     function MenuLayer({ menu, onClose, onSnooze, t, menuRef }) {
-      const [customOpen, setCustomOpen] = useState(false)
+      const [page, setPage] = useState('list')
+      const [mode, setMode] = useState('duration')
+      const [presets, setPresets] = useState(() => {
+        const saved = readJson(PRESETS_KEY, null)
+        return validPresets(saved) ? saved : SNOOZE_PRESETS
+      })
+      const [duration, setDuration] = useState({ unit: 'minutes', value: '10' })
       const [parts, setParts] = useState(() => {
         const next = new Date(Date.now() + 60 * 60 * 1000)
-        next.setSeconds(0, 0)
-        next.setMinutes(Math.ceil(next.getMinutes() / 5) * 5)
         return { day: localDayKey(next), hour: next.getHours(), minute: next.getMinutes() }
       })
-      const width = 192
-      const height = 8 + (SNOOZE_PRESETS.length + 1) * 30 + (customOpen ? 72 : 0)
+      const [now, setNow] = useState(() => Date.now())
+      useEffect(() => {
+        const timer = window.setTimeout(() => setNow(Date.now()), 60000 - (now % 60000))
+        return () => window.clearTimeout(timer)
+      }, [now])
+      const choices = snoozeChoices(presets, now)
+      const width = page === 'edit' ? 284 : 248
+      const height = page === 'edit' ? 446 : page === 'list' ? 20 + (choices.length + 2) * 30 : 190
       const viewportWidth = window.innerWidth || 1024
       const viewportHeight = window.innerHeight || 800
       const left = Math.max(8, Math.min(menu.x - width, viewportWidth - width - 8))
-      let top = menu.y
-      if (top + height > viewportHeight - 8) top = Math.max(8, menu.y - height - 36)
-      const dayOptions = (() => {
-        const options = []
-        const start = new Date()
-        start.setHours(0, 0, 0, 0)
+      const top = menu.y + height <= viewportHeight - 8 ? menu.y : Math.max(8, menu.y - height - 36)
+      const back = () => setPage('list')
+
+      const dayOptions = []
+      if (mode === 'datetime') {
+        const start = new Date(now)
         const shortFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
         const longFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', weekday: 'long' })
         for (let index = 0; index < SNOOZE_DAYS; index++) {
-          const day = new Date(start.getTime() + index * 86400000)
-          const label = index === 0
-            ? t('snooze.today')
-            : index === 1
-              ? t('snooze.tomorrow')
-              : shortFormat.format(day)
-          const full = index === 0 || index === 1 ? label : longFormat.format(day)
-          options.push({ value: localDayKey(day), label, full })
+          const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)
+          const label = index === 0 ? t('snooze.today') : index === 1 ? t('snooze.tomorrow') : shortFormat.format(day)
+          dayOptions.push({ value: localDayKey(day), label, full: index < 2 ? label : longFormat.format(day) })
         }
-        return options
-      })()
-      const customUntil = customSnoozeStamp(parts.day, parts.hour, parts.minute)
-      const applyCustom = () => {
-        if (customUntil !== null && customUntil > Date.now()) onSnooze(customUntil)
       }
+      const customTime = stamp => mode === 'datetime'
+        ? customSnoozeStamp(parts.day, parts.hour, parts.minute)
+        : presetKey(duration) ? presetTime(duration, stamp) : null
+      const preview = customTime(now)
+      const applyCustom = () => {
+        const stamp = Date.now()
+        const until = customTime(stamp)
+        if (until > stamp) onSnooze(until)
+        else setNow(stamp)
+      }
+      const selectChoice = ({ preset, until }) => {
+        // Relative delays start at the click. Never roll a stale calendar
+        // choice forward to a different day if the menu crossed midnight.
+        const stamp = Date.now()
+        const target = isDuration(preset.unit) ? presetTime(preset, stamp) : until
+        if (target > stamp) onSnooze(target)
+        else setNow(stamp)
+      }
+
       return h(React.Fragment, null,
         h('div', { className: 'ts-backdrop', onClick: onClose }),
         h('div', {
           className: 'ts-menu',
-          style: { left: left + 'px', top: top + 'px' },
-          role: 'menu',
+          style: { left, top, width, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100vh - 16px)', boxSizing: 'border-box' },
+          role: page === 'list' ? 'menu' : 'dialog',
+          'aria-label': t(page === 'edit' ? 'snooze.edit' : 'action.snooze'),
           tabIndex: -1,
           ref: menuRef,
-          onKeyDown: (event) => { if (event.key === 'Escape') onClose() },
+          onKeyDown: event => { if (event.key === 'Escape') onClose() },
         },
-          SNOOZE_PRESETS.map((preset) => h('button', {
-            key: preset.id,
-            type: 'button',
-            className: 'ts-menu-item',
-            role: 'menuitem',
-            onClick: () => onSnooze(preset.until()),
-          }, h(ClockIcon), t(preset.label))),
-          h('button', {
-            key: 'custom',
-            type: 'button',
-            className: 'ts-menu-item',
-            role: 'menuitem',
-            'aria-expanded': customOpen,
-            onClick: () => setCustomOpen((previous) => !previous),
-          }, h(NativeIcon, { name: 'edit-outline', size: 14 }), t('snooze.custom')),
-          customOpen && h('div', { className: 'ts-snooze-custom', key: 'custom-form' },
+          page === 'list' && h('div', { className: 'ts-snooze-list' },
+            choices.map(choice => h('button', {
+              key: presetKey(choice.preset), type: 'button', className: 'ts-menu-item',
+              role: 'menuitem', onClick: () => selectChoice(choice),
+            },
+              h(ClockIcon), presetLabel(choice.preset, t),
+              h('span', { className: 'ts-snooze-when' }, wakeTimeLabel(choice.until, now)),
+            )),
+            h('button', {
+              type: 'button', className: 'ts-menu-item', role: 'menuitem', onClick: () => onSnooze(0),
+            }, h(ClockIcon), t('snooze.indefinite')),
+            h('div', { className: 'ts-menu-sep' }),
+            h('button', {
+              type: 'button', className: 'ts-menu-item', role: 'menuitem', onClick: () => setPage('custom'),
+            }, h(NativeIcon, { name: 'edit-outline', size: 14 }), t('snooze.custom')),
+          ),
+          page === 'edit' && h(PresetEditor, {
+            presets, t, onCancel: () => setPage('custom'),
+            onSave: next => {
+              writeJson(PRESETS_KEY, next)
+              setPresets(next)
+              back()
+            },
+          }),
+          page === 'custom' && h('div', { className: 'ts-snooze-custom' },
+            h('div', { className: 'ts-snooze-modes' },
+              ['duration', 'datetime'].map(key => h('button', {
+                key, type: 'button', className: 'ts-button', 'aria-pressed': mode === key,
+                onClick: () => setMode(key),
+              }, t('snooze.' + key))),
+            ),
+            mode === 'duration' ? h('div', {
+              className: 'ts-snooze-parts',
+              onKeyDown: event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') applyCustom() },
+            }, h(PresetFields, { preset: duration, onChange: setDuration, t })) :
             h('div', { className: 'ts-snooze-parts' },
               h(PickerSelect, {
                 value: parts.day,
@@ -2850,29 +3145,28 @@ window.__ModuleLoader__.load({
               h(PickerSelect, {
                 value: String(parts.hour),
                 options: SNOOZE_HOURS.map((hour) => ({ value: String(hour), label: pad2(hour) })),
-                label: t('snooze.time'),
+                label: t('snooze.unit.hours'),
                 onChange: (value) => setParts((previous) => ({ ...previous, hour: Number(value) })),
               }),
               h(PickerSelect, {
                 value: String(parts.minute),
                 options: SNOOZE_MINUTES.map((minute) => ({ value: String(minute), label: pad2(minute) })),
-                label: t('snooze.time'),
+                label: t('snooze.unit.minutes'),
                 onChange: (value) => setParts((previous) => ({ ...previous, minute: Number(value) })),
               }),
             ),
+            h('div', { className: 'ts-menu-title', 'aria-live': 'polite' },
+              preview > now ? wakeTimeLabel(preview, now) : t(mode === 'duration' ? 'snooze.invalidDuration' : 'snooze.invalid')),
             h('div', { className: 'ts-snooze-actions' },
+              h('button', { type: 'button', className: 'ts-button', onClick: back }, t('snooze.customCancel')),
               h('button', {
-                type: 'button',
-                className: 'ts-button',
-                onClick: () => setCustomOpen(false),
-              }, t('snooze.customCancel')),
-              h('button', {
-                type: 'button',
-                className: 'ts-button ts-button-primary',
-                disabled: customUntil === null || customUntil <= Date.now(),
-                onClick: applyCustom,
+                type: 'button', className: 'ts-button ts-button-primary',
+                disabled: !(preview > now), onClick: applyCustom,
               }, t('snooze.customConfirm')),
             ),
+            h('button', {
+              type: 'button', className: 'ts-menu-item', onClick: () => setPage('edit'),
+            }, t('snooze.edit')),
           ),
         ),
       )
