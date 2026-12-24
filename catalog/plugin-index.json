@@ -461,14 +461,49 @@
       }
     },
     {
+      "name": "@local/role-library",
+      "title": {
+        "en": "Role Library",
+        "zh": "角色库"
+      },
+      "description": {
+        "en": "Manage reusable roles, skill directories and session-specific skills.",
+        "zh": "管理全局角色和技能目录，为指定会话按需挂载技能。"
+      },
+      "metadata": {
+        "category": "workflow",
+        "keywords": []
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM0NzY0Y2IiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PGNpcmNsZSBjeD0iMjAiIGN5PSIxOCIgcj0iNiIvPjxwYXRoIGQ9Ik05IDM2YTExIDEwIDAgMCAxIDIyIDBtLTEtMjRhNiA2IDAgMCAxIDAgMTJtMyAzYTEwIDEwIDAgMCAxIDYgOSIvPjwvZz48L3N2Zz4K",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798101803,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "95f24b4dc7d85ce1771320429b7881d8994e4067",
+            "path": "plugins/role-library"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/role-library"
+      }
+    },
+    {
       "name": "@local/task-board",
       "title": {
         "en": "Spec Board",
         "zh": "规格看板"
       },
       "description": {
-        "en": "Track OpenSpec changes and use Spec Planner to discuss proposals, create sessions and manage contacts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "按 OpenSpec 变更跟踪进度，使用 Spec Planner 讨论提案、创建协作会话并配置通讯录。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Track OpenSpec changes and coordinate sessions with Spec Planner. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills.",
+        "zh": "跟踪 OpenSpec 变更，用 Spec Planner 组织协作会话。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
       },
       "metadata": {
         "category": "workflow",
@@ -477,12 +512,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjYwIiBoZWlnaHQ9IjYwIiByeD0iMTYiIGZpbGw9IiMxNTU5NTIiLz4KICA8cGF0aCBmaWxsPSIjZTlmZmY0IiBkPSJNMTMgMTVoMTB2MzFIMTN6TTI3IDE1aDEwdjE5SDI3ek00MSAxNWgxMHYxMUg0MXoiLz4KICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNhM2VkYmEiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJtMzQgNDQgNSA1IDEyLTEzIi8+Cjwvc3ZnPgo=",
       "versions": [
         {
-          "version": "1.3.8",
-          "publishTimestamp": 1798099216,
+          "version": "1.3.9",
+          "publishTimestamp": 1798101803,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "b0d826f97230dd4596e96ff6db02a817dd0d9b58",
+            "commit": "95f24b4dc7d85ce1771320429b7881d8994e4067",
             "path": "plugins/task-board"
           },
           "engines": {
