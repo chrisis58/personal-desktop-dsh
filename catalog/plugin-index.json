@@ -477,12 +477,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM0NzY0Y2IiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PGNpcmNsZSBjeD0iMjAiIGN5PSIxOCIgcj0iNiIvPjxwYXRoIGQ9Ik05IDM2YTExIDEwIDAgMCAxIDIyIDBtLTEtMjRhNiA2IDAgMCAxIDAgMTJtMyAzYTEwIDEwIDAgMCAxIDYgOSIvPjwvZz48L3N2Zz4K",
       "versions": [
         {
-          "version": "0.1.3",
-          "publishTimestamp": 1798102694,
+          "version": "0.1.4",
+          "publishTimestamp": 1798104043,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "7348732b55e879f1e62f1aa1725df02d32896006",
+            "commit": "bf67babbf87f3a67fa8219fdb40bccc6fc42695d",
             "path": "plugins/role-library"
           },
           "engines": {
@@ -512,12 +512,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjYwIiBoZWlnaHQ9IjYwIiByeD0iMTYiIGZpbGw9IiMxNTU5NTIiLz4KICA8cGF0aCBmaWxsPSIjZTlmZmY0IiBkPSJNMTMgMTVoMTB2MzFIMTN6TTI3IDE1aDEwdjE5SDI3ek00MSAxNWgxMHYxMUg0MXoiLz4KICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNhM2VkYmEiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJtMzQgNDQgNSA1IDEyLTEzIi8+Cjwvc3ZnPgo=",
       "versions": [
         {
-          "version": "1.3.10",
-          "publishTimestamp": 1798102694,
+          "version": "1.3.11",
+          "publishTimestamp": 1798104043,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "7348732b55e879f1e62f1aa1725df02d32896006",
+            "commit": "bf67babbf87f3a67fa8219fdb40bccc6fc42695d",
             "path": "plugins/task-board"
           },
           "engines": {
