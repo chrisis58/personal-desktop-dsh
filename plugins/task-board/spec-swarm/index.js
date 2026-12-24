@@ -89,6 +89,20 @@ function activeMembers(state) {
   return Object.values(state.members).filter((member) => member.state !== 'killed');
 }
 
+// Names are unique across a team. A Manager is at depth zero.
+function memberDepth(state, name) {
+  const seen = new Set();
+  while (name !== 'coordinator' && state.members[name] && !seen.has(name)) {
+    seen.add(name);
+    name = state.members[name].parent;
+  }
+  return seen.size;
+}
+
+function leavesFirst(state) {
+  return activeMembers(state).sort((a, b) => memberDepth(state, b.name) - memberDepth(state, a.name));
+}
+
 function extractMentions(text, explicitMentions, state) {
   const active = new Set(activeMembers(state).map((member) => member.name));
   const knownTargets = new Set(['coordinator', ...Object.keys(state.members)]);
@@ -137,7 +151,7 @@ function isQuotaOrRateLimitFailure(failure) {
 function buildWorkerPrompt({ workerName, parentName, role = 'worker', brief, workspace, cwd, swarmTitle }) {
   const titleLine = swarmTitle ? ` (${swarmTitle})` : '';
   const workspaceNote = workspace === 'inherit'
-    ? 'Workspace: shared root working directory (edits are immediately visible to all members; stay strictly inside your assigned file scope).'
+    ? 'Workspace: inherited working directory (edits are immediately visible to all members; stay strictly inside your assigned file scope).'
     : `Workspace: isolated git worktree (${workspace}) at ${cwd || 'assigned directory'}. Commit changes before reporting done so @coordinator can land them.`;
 
   const roleNote = role === 'verifier'
@@ -148,7 +162,7 @@ function buildWorkerPrompt({ workerName, parentName, role = 'worker', brief, wor
 
   const swarmCapabilitiesLine = role === 'verifier' || role === 'monitor'
     ? '- You may call `spec_swarm` with action `status`, `board`, `models`, or `model` (on yourself).'
-    : '- Use spec_swarm status or board to discover teammates. Only the coordinator can add members.';
+    : '- Use spec_swarm status or board to discover teammates. Decide whether a helper would improve your assigned slice. Keep helper briefs within scope and consolidate their evidence.';
 
   return [
     `You are Spec Swarm worker "@${workerName}" (role: ${role}) spawned by @${parentName}${titleLine}.`,
@@ -239,13 +253,14 @@ export async function apply(ctx, config = {}) {
 
   const toolDefinitions = [];
   const inFlightSpawns = new Map();
+  const stopping = new Set();
   const stallTimers = new Map();
   const stallTimeoutMs = Number.isInteger(config?.stallWatchdogMs) && config.stallWatchdogMs > 0
     ? config.stallWatchdogMs
     : 120_000;
 
   const readState = (session) => projectionHandle.stateOf(session);
-  const bridge = integration(ctx, readState);
+  const bridge = integration(ctx, readState, resolveRoot);
 
   function enable(agent, state, title) {
     const route = !state.enabled && agent.model?.current();
@@ -465,7 +480,23 @@ export async function apply(ctx, config = {}) {
     return Boolean(root && bridge.eligible(root) && bridge.participates(agent, root));
   }
 
-  async function killWorker({ caller, callerName, isRoot, root, state, workerName, reason, allowDirtyPreserve = false }) {
+  async function killWorker(options) {
+    const { root, workerName } = options;
+    if (inFlightSpawns.get(root.id)?.size) throw new Error('Workers are starting. Retry after dispatch.');
+    const state = readState(root.session);
+    const children = activeMembers(state).filter(m => m.parent === workerName);
+    if (children.length) throw new Error('Stop child workers first: ' + children.map(m => '@' + m.name).join(', '));
+    const id = state.members[workerName]?.sessionId;
+    if (stopping.has(id)) throw new Error('Worker is already stopping.');
+    stopping.add(id);
+    try {
+      return await stopMember({ ...options, state });
+    } finally {
+      stopping.delete(id);
+    }
+  }
+
+  async function stopMember({ caller, callerName, isRoot, root, state, workerName, reason, allowDirtyPreserve = false }) {
     const member = state.members[workerName];
     if (!member) {
       throw new Error(`Spec Swarm worker "${workerName}" does not exist.`);
@@ -714,7 +745,7 @@ export async function apply(ctx, config = {}) {
     text: ({ agent }) => (isSwarmActive(agent) ? policy : ''),
   });
 
-  // ── Conditional Spec Swarm Tools (Manager and direct children) ─────────────────────
+  // ── Conditional Spec Swarm Tools (Manager and team descendants) ─────────────────────
   function registerClosedTool(definition, options) {
     const tool = defineTool(definition);
     tool.parameters.additionalProperties = false;
@@ -834,6 +865,8 @@ export async function apply(ctx, config = {}) {
         const capSummary = hostMaxActiveSubagents < configuredMaxWorkers
           ? `maxWorkers=${effectiveMaxWorkers} (configured=${configuredMaxWorkers}, hostMaxActiveSubagents=${hostMaxActiveSubagents})`
           : `maxWorkers=${effectiveMaxWorkers} (hostMaxActiveSubagents=${hostMaxActiveSubagents})`;
+        const depth = memberDepth(state, callerName);
+        const maxDepth = ctx.subagents.resolveMaxDepth();
         const roles = bridge.roles().map(r => r.name);
         const roster = Object.values(state.members).map((m) => ({
           name: m.name,
@@ -848,13 +881,14 @@ export async function apply(ctx, config = {}) {
         }));
         const summary = [
           `Spec Swarm${state.title ? ` (${state.title})` : ''}: ${roster.length} member(s), ${state.totalPosts} post(s), ${capSummary}, defaultWorktree=${state.defaultWorktree}`,
+          'Delegation depth: ' + depth + ' / ' + maxDepth + ' (DSH)',
           roles.length ? `Role Library: ${roles.join(', ')}` : 'Basic modes: worker, verifier, monitor',
           'Coordinator: ' + formatRoute(current) + ' · reasoning options: ' + (efforts.join(', ') || 'fixed'),
           ...roster.map((m) => `- @${m.name} ${m.roleName || m.role} [${m.state}${m.role !== 'worker' ? `/${m.role}` : ''}] parent=@${m.parent} model=${m.model} workspace=${m.workspace}`),
         ].join('\n');
         return {
           ok: true,
-          action: 'status',
+          action: 'status', depth, maxDepth,
           title: state.title,
           defaultWorktree: state.defaultWorktree,
           maxWorkers: effectiveMaxWorkers,
@@ -916,7 +950,13 @@ export async function apply(ctx, config = {}) {
         if (!baseName || !brief) {
           throw new Error('spec_swarm(action="add") requires non-empty `name` and `brief`.');
         }
-        if (!isCoordinator) throw new Error('Only the coordinator assigns work.');
+        if (stopping.has(root.id) || stopping.has(caller.id) || bridge.pending(caller.id)) {
+          throw new Error('Team membership is changing. Wait for the current batch to finish.');
+        }
+        const maxDepth = ctx.subagents.resolveMaxDepth();
+        if (memberDepth(state, callerName) >= maxDepth) {
+          throw new Error('DSH maxDepth ' + maxDepth + ' reached. Complete this slice directly or report to your parent.');
+        }
         const { role, roleName, selection } = bridge.resolveRole(args);
 
         let targets;
@@ -974,7 +1014,7 @@ export async function apply(ctx, config = {}) {
 
         try {
           // A temporary reduction for dispatch must not lower new workers' effort.
-          const baseline = ownsSelection(caller, state.coordinator) ? state.coordinator.original : caller.model?.current?.();
+          const baseline = isCoordinator && ownsSelection(caller, state.coordinator) ? state.coordinator.original : caller.model?.current?.();
           let route = baseline ? normalizeRoute(baseline) : null;
           if (typeof args.model === 'string' && args.model.trim()) {
             route = await validateRoute(
@@ -1021,7 +1061,7 @@ export async function apply(ctx, config = {}) {
                   provider: 'spawn',
                   parent: caller,
                   childId: id,
-                  maxDepth: 1,
+                  maxDepth,
                   agentPreset: 'standard',
                   name: target.name,
                   label: clipText(target.brief, 80),
@@ -1390,6 +1430,76 @@ export async function apply(ctx, config = {}) {
     }),
   }, { when: ({ agent }) => isSwarmActive(agent) });
 
+  async function stopTeam(agent, state, disable) {
+    if (inFlightSpawns.get(agent.id)?.size) {
+      return { kind: 'error', text: 'Workers are starting. Wait for the batch to settle, then run /spec-swarm stop again.' };
+    }
+    if (!disable) {
+      const active = leavesFirst(state);
+      let killedCount = 0;
+      const failed = [];
+      for (const member of active) {
+        try {
+          await killWorker({
+            caller: agent,
+            callerName: 'coordinator',
+            isRoot: true,
+            root: agent,
+            state,
+            workerName: member.name,
+          });
+          killedCount += 1;
+        } catch (error) {
+          failed.push(`@${member.name}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (failed.length > 0) {
+        return {
+          kind: 'error',
+          text: `Killed ${killedCount} worker(s); skipped ${failed.length} dirty/locked worker(s):\n${failed.join('\n')}`,
+        };
+      }
+      return { kind: 'success', text: `Killed ${killedCount} active worker(s).` };
+    }
+    clearStallTimer(agent.id);
+    const active = leavesFirst(state);
+    const preservedDirty = [];
+    const preservedUnmerged = [];
+    for (const member of active) {
+      const killed = await killWorker({
+        caller: agent,
+        callerName: 'coordinator',
+        isRoot: true,
+        root: agent,
+        state,
+        workerName: member.name,
+        reason: 'Spec Swarm disabled via /spec-swarm stop.',
+        allowDirtyPreserve: true,
+      }).catch(() => null);
+      if (killed && !killed.worktreeResult?.removed && member.worktreePath) {
+        if (killed.worktreeResult?.unmerged) {
+          preservedUnmerged.push(`@${member.name} (${member.worktreeBranch}, ${killed.worktreeResult.aheadCommits} commit(s)): ${member.worktreePath}`);
+        } else {
+          preservedDirty.push(`@${member.name}: ${member.worktreePath}`);
+        }
+      }
+    }
+    if (activeMembers(readState(agent.session)).length) {
+      return { kind: 'error', text: 'Some workers could not be stopped. Check /spec-swarm status and retry.' };
+    }
+    const restored = restoreEffort(agent);
+    recordEvent(agent.session, SWARM_EVENTS.config, { enabled: false });
+    return {
+      kind: 'success',
+      text: [
+        `Spec Swarm disabled. Stopped ${active.length} active worker(s).`,
+        ...(restored ? [restored] : []),
+        ...(preservedDirty.length > 0 ? [`Preserved uncommitted worktree(s): ${preservedDirty.join('; ')}`] : []),
+        ...(preservedUnmerged.length > 0 ? [`Preserved unmerged worktree(s) (land before deleting): ${preservedUnmerged.join('; ')}`] : []),
+      ].join('\n'),
+    };
+  }
+
   bridge.install(toolDefinitions, registerConditionalTool, {
     name: 'spec-swarm',
     description: 'Spec Swarm · 组织协作、查看成员和消息',
@@ -1408,50 +1518,17 @@ export async function apply(ctx, config = {}) {
 
         if (sub === 'status' || sub === 'help') {
           const effort = state.enabled ? '\nCoordinator: ' + formatRoute(agent.model?.current?.()) : '';
-          return { kind: 'success', text: formatSwarmStatus(state, hostMax) + effort };
+          return { kind: 'success', text: formatSwarmStatus(state, hostMax) + '\nDSH maxDepth: ' + ctx.subagents.resolveMaxDepth() + effort };
         }
 
-        if (sub === 'stop') {
-          if (inFlightSpawns.get(agent.id)?.size) {
-            return { kind: 'error', text: 'Workers are starting. Wait for the batch to settle, then run /spec-swarm stop again.' };
+        if (sub === 'stop' || (sub === 'kill' && tokens[1]?.replace(/^@+/, '') === 'all')) {
+          if (stopping.has(agent.id)) return { kind: 'error', text: 'Team is already stopping.' };
+          stopping.add(agent.id);
+          try {
+            return await stopTeam(agent, state, sub === 'stop');
+          } finally {
+            stopping.delete(agent.id);
           }
-          clearStallTimer(agent.id);
-          const active = activeMembers(state);
-          const preservedDirty = [];
-          const preservedUnmerged = [];
-          for (const member of active) {
-            const killed = await killWorker({
-              caller: agent,
-              callerName: 'coordinator',
-              isRoot: true,
-              root: agent,
-              state,
-              workerName: member.name,
-              reason: 'Spec Swarm disabled via /spec-swarm stop.',
-              allowDirtyPreserve: true,
-            }).catch(() => null);
-            if (killed && !killed.worktreeResult?.removed && member.worktreePath) {
-              if (killed.worktreeResult?.unmerged) {
-                preservedUnmerged.push(`@${member.name} (${member.worktreeBranch}, ${killed.worktreeResult.aheadCommits} commit(s)): ${member.worktreePath}`);
-              } else {
-                preservedDirty.push(`@${member.name}: ${member.worktreePath}`);
-              }
-            }
-          }
-          if (activeMembers(readState(agent.session)).length) {
-            return { kind: 'error', text: 'Some workers could not be stopped. Check /spec-swarm status and retry.' };
-          }
-          const restored = restoreEffort(agent);
-          recordEvent(agent.session, SWARM_EVENTS.config, { enabled: false });
-          return {
-            kind: 'success',
-            text: [
-              `Spec Swarm disabled. Stopped ${active.length} active worker(s).`,
-              ...(restored ? [restored] : []),
-              ...(preservedDirty.length > 0 ? [`Preserved uncommitted worktree(s): ${preservedDirty.join('; ')}`] : []),
-              ...(preservedUnmerged.length > 0 ? [`Preserved unmerged worktree(s) (land before deleting): ${preservedUnmerged.join('; ')}`] : []),
-            ].join('\n'),
-          };
         }
 
         if (sub === 'title') {
@@ -1543,33 +1620,6 @@ export async function apply(ctx, config = {}) {
           const target = tokens[1]?.trim().replace(/^@+/, '');
           if (!target) {
             return { kind: 'error', text: 'Usage: /spec-swarm kill <worker-name|all>' };
-          }
-          if (target === 'all') {
-            const active = activeMembers(state);
-            let killedCount = 0;
-            const failed = [];
-            for (const member of active) {
-              try {
-                await killWorker({
-                  caller: agent,
-                  callerName: 'coordinator',
-                  isRoot: true,
-                  root: agent,
-                  state,
-                  workerName: member.name,
-                });
-                killedCount += 1;
-              } catch (error) {
-                failed.push(`@${member.name}: ${error instanceof Error ? error.message : String(error)}`);
-              }
-            }
-            if (failed.length > 0) {
-              return {
-                kind: 'error',
-                text: `Killed ${killedCount} worker(s); skipped ${failed.length} dirty/locked worker(s):\n${failed.join('\n')}`,
-              };
-            }
-            return { kind: 'success', text: `Killed ${killedCount} active worker(s).` };
           }
           try {
             await killWorker({

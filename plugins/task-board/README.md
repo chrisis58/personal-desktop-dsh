@@ -18,10 +18,16 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 ## 从讨论到交付
 
 1. 讨论并确认提案。Manager 在变更落盘后调用 `spec_bind` 绑定自己。接手已有变更时也可在卡片中点「新建 Spec Manager」，它会自动绑定并打开，不会自动发消息。
-2. 用 `spec_context` 读取进度、角色和模型，或在卡片中编辑共享提示词。当前 Manager 和直属 Worker 收到最新的共享提示词，私人备注留在看板。会话栏只标记当前 Manager。
-3. 用户授权协作后，Manager 使用 `spec_swarm` 的 add 操作创建直属子代理，使用 `spec_swarm_post` 通过 @名称、@coordinator 或 @all 唤醒成员。无需手动开启。每人负责明确的文件和清单项，精确替换，冲突时先重读。内置技能覆盖团队规划、分派、审核和交接。
+2. 用 `spec_context` 读取进度、角色和模型，或在卡片中编辑共享提示词。当前 Manager 和树中各层 Worker 收到最新的共享提示词，私人备注留在看板。会话栏只标记当前 Manager。
+3. 用户授权协作后，Manager 和具备写权限的 Worker 自行判断是否使用 `spec_swarm` 的 add 操作继续拆分任务，使用 `spec_swarm_post` 通过 @名称、@coordinator 或 @all 唤醒成员。无需手动开启。每人负责明确的文件和清单项，精确替换，冲突时先重读。内置技能覆盖团队规划、分派、审核和交接。
 4. 在会话面板查看消息、成员和关系图。命令 `/spec-swarm status`、`board`、`title`、`config`、`land`、`kill` 和 `stop` 仅在 Manager 中生效。默认共享工作目录，可用 `/spec-swarm config worktree on` 隔离写入。合并前检查分支并提交修改。
 5. 用 `/spec-swarm stop` 停止团队并恢复 Manager 初始推理强度。手动修改的模型或强度优先。交接时将 Manager「移入历史」，再从卡片创建新的 Manager。移入历史不会删除会话或归档 Change。
+
+### 多层委派
+
+团队共用同一份 Change 上下文、消息板、成员名和并发额度。子代理只拆分自己负责的范围，向直接上级汇报，由上级汇总。只读 verifier 和 monitor 不派生子代理。停止团队时从最深层开始清理。单独停止某个成员前，先结束其下属。
+
+Spec Swarm 不单独设深度上限。每次派发读取 DSH 子代理设置中的最大深度，可通过 `/spec-swarm status` 核对。Manager 处于第 0 层，深度 1 只允许直属成员，深度 2 可让成员再委派一层。调高上限不会强制创建更多层级。
 
 Role Library 为 Worker 提供角色提示词、技能、默认模型和推理强度。注册建议角色不会覆盖同名配置。未安装时可用 worker、verifier 和 monitor。Reviewer 默认使用只读 verifier 模式。派发时可指定模型和强度，Manager 自身只可调整推理强度，不改全局默认值。
 

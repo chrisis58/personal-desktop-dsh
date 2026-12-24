@@ -83,7 +83,11 @@ async function setup(t, optional = true) {
     },
     llm: { async resolveCallConfig() {} },
     subagents: {
-      maxActiveSubagents: 3, rootOf: a => a.parent ?? a,
+      maxActiveSubagents: 3, resolveMaxDepth: () => 1,
+      rootOf(agent) {
+        while (agent.parent) agent = agent.parent
+        return agent
+      },
       async startActivation(spec) {
         started.push(spec)
         assigned.push(resolve?.(spec.childId))
@@ -350,4 +354,52 @@ test('no dispatch without a bound Change and no stale team messages after archiv
   delete services.specBoard
   await assert.rejects(root.call({ message: '@dev hello' }, 'spec_swarm_post'), /Change/)
   assert.equal((await root.run('stop')).kind, 'success')
+})
+
+test('workers choose their own delegation within live DSH depth and the shared team budget', async t => {
+  const { root, ctx, services, child, started, sent, change, resolve, contexts, stopped } = await setup(t)
+  const add = name => ({ action: 'add', name, brief: 'Work on ' + name })
+  ctx.subagents.resolveMaxDepth = () => 0
+  await assert.rejects(root.call(add('dev')), /maxDepth 0/)
+  assert.equal(started.length, 0)
+  ctx.subagents.resolveMaxDepth = () => 1
+  await root.call(add('dev'))
+  const dev = child(0)
+  await assert.rejects(dev.call(add('helper')), /maxDepth 1/)
+  ctx.subagents.resolveMaxDepth = () => 3
+  assert.match((await root.run('status')).text, /maxDepth: 3/)
+  await dev.call(add('helper'))
+  const helper = child(1)
+  assert.equal(started[1].parent, dev)
+  assert.equal(started[1].maxDepth, 3)
+  assert.equal(services.specSwarm.parent(helper.id), root.id)
+  assert.equal((await helper.call({ action: 'status' })).depth, 2)
+  await helper.call({ ...add('review'), role: 'Reviewer' })
+  const review = child(2)
+  assert.equal(started[2].parent, helper)
+  assert.equal(services.specSwarm.summary(root.id).members.find(m => m.name === 'review').parent, 'helper')
+  assert.deepEqual(resolve(review.id), [{ role: 'Reviewer', context: 'demo' }])
+  change.shared_prompt = 'Updated shared instructions'
+  assert.match(contexts.change(review), /Updated shared instructions/)
+  await review.call({ message: '@helper verified' }, 'spec_swarm_post')
+  assert.equal(sent[0][1], helper.id)
+  await assert.rejects(review.call(add('extra')), /Read-only/)
+  await assert.rejects(dev.call(add('extra')), /exceeds cap/)
+  await assert.rejects(root.call({ action: 'kill', name: 'dev' }), /child workers/)
+  assert.equal((await root.run('stop')).kind, 'success')
+  assert.deepEqual(stopped, [review.id, helper.id, dev.id])
+  assert.deepEqual(resolve(review.id), [])
+  assert.equal(services.specSwarm.summary(root.id), undefined)
+})
+
+test('nested activation keeps the root context before DSH assigns a runtime owner', async t => {
+  const { ctx, root, child, services, stopped } = await setup(t)
+  ctx.subagents.resolveMaxDepth = () => 4
+  await root.call({ action: 'add', name: 'dev', brief: 'Work' })
+  await child(0).call({ action: 'add', name: 'helper', brief: 'Check tests' })
+  ctx.subagents.rootOf = () => { throw new Error('activation not materialized') }
+  assert.equal(services.specSwarm.parent(child(1).id), root.id)
+  assert.equal((await child(1).call({ action: 'status' })).depth, 2)
+  assert.equal((await root.run('kill all')).kind, 'success')
+  assert.deepEqual(stopped, [child(1).id, child(0).id])
 })
