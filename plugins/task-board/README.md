@@ -27,10 +27,10 @@ Spec Planner 通过 DSH 的 `skill` 工具按需加载 OpenSpec 官方技能。�
 
 从 1.3.9 起，隐式 Worker 由独立插件 **[Role Library（角色库）](../role-library/)** 管理。更新看板后，在「发现」安装并启用 `@local/role-library`，打开看板并点击 **注册角色**。只补充缺少的角色，保留同名角色的现有配置。原有会话、角色名、通讯录和共享提示词继续保存在看板，无需重新关联。
 
-- **初始角色**。Developer 默认勾选 Explore、Apply 和 Verify。Reviewer、Tester、Designer、Architect 和 Planner 默认勾选 Explore 和 Verify。可在角色库更改关注目标、取消任何技能或勾选其他技能集的技能。
+- **初始角色**。从 1.3.10 起，注册角色请使用角色库 0.1.3 或更新版本。Developer 默认勾选 Explore、Apply 和 Verify。Reviewer、Tester、Designer、Architect 和 Planner 默认勾选 Explore 和 Verify。可在角色库更改角色提示词、取消任何技能或勾选其他技能集的技能。
 - **分配角色**。手动设置成员、`spec_assign` 和 `spec_spawn` 均通过角色库解析，角色名忽略大小写。`spec_context` 返回 `available_roles`。未安装角色库、未设置角色或没有同名角色时，仍可使用看板和协作工具，成员标签本身不会挂载技能。
 - **作用范围**。普通会话使用原预设，建议使用自带 `skill` 工具的 Standard。真正的 Spec Planner 预设独立提供官方工作流和团队工具。给普通会话分配 Planner 角色不会获得这些工具。
-- **恢复和清理**。会话参加多个 Change 时，额外技能取并集，关注目标按 Change 分开。看板刷新或会话收到新消息时检测外部归档。解除关联或归档后撤销相应分配，角色库中的手动分配独立保留。已写入历史消息的内容保留。
+- **恢复和清理**。会话参加多个 Change 时，额外技能取并集，角色提示词按 Change 分开。看板刷新或会话收到新消息时检测外部归档。解除关联或归档后撤销相应分配，角色库中的手动分配独立保留。已写入历史消息的内容保留。
 
 ### Planner 协作技能
 

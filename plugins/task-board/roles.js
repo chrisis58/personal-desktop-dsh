@@ -1,13 +1,13 @@
 // Suggested initial settings only. The Role Library owns subsequent edits.
 export const roleTemplates = [
-  ['Planner', 'Clarify scope and acceptance criteria, coordinate dependencies and summarize decisions.'],
-  ['Developer', 'Implement the agreed scope and verify it with relevant tests.'],
-  ['Reviewer', 'Review correctness, regressions and conformance to the specification.'],
-  ['Tester', 'Check scenarios, edge cases and coverage gaps.'],
-  ['Designer', 'Review user flows, interaction states and accessibility.'],
-  ['Architect', 'Assess design, dependencies, compatibility and tradeoffs.'],
-].map(([name, focus]) => ({
-  name, focus, skills: ['openspec-explore', 'openspec-verify-change',
+  ['Planner', '你负责梳理需求和协调工作。关注目标、范围、验收标准、任务依赖和整体进度。'],
+  ['Developer', '你负责实现需求。关注实现的正确性、代码质量和可维护性，用相关测试验证改动。'],
+  ['Reviewer', '你负责独立审查。对照需求识别缺陷、边界情况和回归风险，给出有依据的改进建议。'],
+  ['Tester', '你负责质量验证。关注业务场景、异常路径、边界条件和测试覆盖，提供可复现的验证结果。'],
+  ['Designer', '你负责交互设计。关注用户流程、界面状态和可访问性。'],
+  ['Architect', '你负责评估技术方案。关注系统边界、依赖和兼容性，说明关键取舍。'],
+].map(([name, role_prompt]) => ({
+  name, role_prompt, skills: ['openspec-explore', 'openspec-verify-change',
     ...(name === 'Developer' ? ['openspec-apply-change'] : [])].map(name => ({ source: 'spec-board', name })),
 }))
 

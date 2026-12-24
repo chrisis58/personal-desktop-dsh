@@ -14,7 +14,9 @@
 
 ## Spec Board
 
-启用 Spec Board 1.3.9 或更高版本后，在规格看板顶部点击 **注册角色**。看板提供一组初始角色和由本机 OpenSpec CLI 生成的官方技能。角色库保留已有同名角色，后续编辑在这里完成。停用看板会撤销看板分配和 OpenSpec 技能来源，保留角色定义、手动绑定和其他目录。
+使用 Role Library 0.1.3 和 Spec Board 1.3.10 或更新版本。首次启用后，在规格看板顶部点击 **注册角色**。看板提供一组初始角色和由本机 OpenSpec CLI 生成的官方技能。角色库保留已有同名角色，后续编辑在这里完成。停用看板会撤销看板分配和 OpenSpec 技能来源，保留角色定义、手动绑定和其他目录。
+
+升级时请同时更新两个插件。角色库首次打开旧存储时会将 `focus` 转为 `role_prompt` 并写回。已有角色无需重新注册，提示词、技能引用和会话分配保持原样。旧版角色库无法读取升级后的存储。
 
 Spec Planner 预设使用自己的提示词、工具和技能。看板将它登记为 Planner 成员时，不会自动叠加角色库配置。给普通会话分配 Planner 角色时，仍会加载角色库中的提示词和技能。通过会话右键菜单手动分配的角色独立生效。
 
@@ -24,7 +26,7 @@ Spec Planner 预设使用自己的提示词、工具和技能。看板将它登�
 
 | 接口 | 用途 |
 | --- | --- |
-| `listRoles()` | 获取角色定义副本。每项包含 `name`、`focus`、`skills: [{ source, name }]`。角色提示词在存储和 Host 接口中沿用 `focus`，注入模型上下文时使用 `role_prompt`。 |
+| `listRoles()` | 获取角色定义副本。每项包含 `name`、`role_prompt`、`skills: [{ source, name }]`。存储、接口和模型上下文统一使用 `role_prompt`。 |
 | `registerRoles(source, roles)` | 由用户触发，异步补充缺失角色，按名称忽略大小写匹配。 |
 | `hasRegistration(source)` | 判断是否完成过注册。 |
 | `registerSkillSet(id, label, factory)` | 提供 DSH 技能来源。factory 接收 signal 和 invalidate，返回带 list 和 get 的 provider。注册返回释放函数。 |

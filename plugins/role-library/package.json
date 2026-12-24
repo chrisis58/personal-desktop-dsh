@@ -1,6 +1,6 @@
 {
   "name": "@local/role-library",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Manage reusable roles, skill directories and session-scoped Worker skills.",

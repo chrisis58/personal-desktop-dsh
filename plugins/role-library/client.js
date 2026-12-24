@@ -114,9 +114,9 @@ window.__ModuleLoader__.load({
             removing ? h('p', null, t(action === 'removeRole' ? 'removeRole' : 'keepFiles')) :
               role ? h('div', null,
                 field('name', { maxLength: 48, value: role.name, disabled: draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
-                h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.focus, maxLength: 1000,
+                h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.role_prompt, maxLength: 1000,
                   'aria-describedby': 'rl-prompt-hint',
-                  onChange: e => updateRole({ focus: e.target.value }) })),
+                  onChange: e => updateRole({ role_prompt: e.target.value }) })),
                 h('small', { id: 'rl-prompt-hint' }, t('promptHint')),
                 h('header', null, h('h3', null, t('skills') + ' · ' + role.skills.length),
                   h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: query, onChange: e => setQuery(e.target.value) })),
@@ -129,7 +129,7 @@ window.__ModuleLoader__.load({
             h('article', { key: role.name }, h('header', null, h('h3', null, role.name),
               button('edit', () => open({ action: 'saveRole', role, edit: true })),
               button('remove', () => open({ action: 'removeRole', id: role.name }))),
-            h('p', null, role.focus),
+            h('p', null, role.role_prompt),
             role.skills.map(s => h('span', { key: s.name, className: 'rl-tag' }, s.name,
               data.collections.some(c => c.id === s.source && c.skills.some(item => item.name === s.name))
                 ? '' : ' · ' + t('missing'))))) : h('p', null, t('empty'))
@@ -151,7 +151,7 @@ window.__ModuleLoader__.load({
           h('header', null, h('h2', null, t('title')),
             !draft && button('refresh', () => send({ action: 'refresh' })),
             data && !draft && (tab === 'roles'
-              ? button('add', () => open({ action: 'saveRole', role: { name: '', focus: '', skills: [] } }), { className: 'rl-primary' })
+              ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }), { className: 'rl-primary' })
               : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }), { className: 'rl-primary' }))),
           busy && h('p', { role: 'status' }, t('loading')),
           error && h('p', { role: 'alert' }, t(error)),

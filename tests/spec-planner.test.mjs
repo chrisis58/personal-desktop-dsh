@@ -100,7 +100,7 @@ async function fixture(t, description = 'private note', register = true) {
   }
   start('planner', 'spec-planner')
   start('existing', 'standard', 'running')
-  let provider, handler, focus
+  let provider, handler, roleContext
   const ctx = {
     on(event, fn) { events[event] = fn },
     agentPresets: { composedPreset: scope => scope.preset },
@@ -120,7 +120,7 @@ async function fixture(t, description = 'private note', register = true) {
     skills: { registerProvider(factory) { assert.equal(typeof factory, 'function') } },
     tools: { register(tool) { tools.set(tool.name, tool) } },
     systemPrompt: { context(source) {
-      if (source.name.includes('role-library')) focus = source
+      if (source.name.includes('role-library')) roleContext = source
       else provider = source
     } },
     workspaceRegistry: { list: () => [workspace], get: id => id === 'w' ? workspace : undefined,
@@ -149,7 +149,7 @@ async function fixture(t, description = 'private note', register = true) {
     title: 'Import', changeId: change.change_id, workspaceId: 'w', goal: 'CSV', description,
   } })
   return { ctx, created, renamed, api, table, original, start, events, dir, headers, library, settings,
-    focus: id => focus.text({ session: { id } }),
+    roleContext: id => roleContext.text({ session: { id } }),
     context: id => provider.text({ session: { id } }),
     call: (name, args = {}, id = 'planner', signal = new AbortController().signal) =>
       tools.get('spec_' + name).execute({ ...change, ...args }, { agent: { id }, signal }) }
@@ -167,7 +167,7 @@ test('a fresh change stays read-only until its Planner binds and becomes visible
 })
 
 test('registering suggested roles activates existing links and subsequent skill edits belong to Role Library', async t => {
-  const { call, ctx, api, library, focus, table } = await fixture(t, '', false)
+  const { call, ctx, api, library, roleContext, table } = await fixture(t, '', false)
   const agent = ctx.agents.get('existing')
   await call('assign', { session_id: agent.id, role: 'developer' })
   const before = structuredClone([...table])
@@ -179,30 +179,30 @@ test('registering suggested roles activates existing links and subsequent skill 
   assert.ok(agent.provider)
   const settings = await library.request({})
   await library.request({ action: 'saveRole', edit: true, revision: settings.revision,
-    role: { name: 'Developer', focus: 'Only API changes', skills: [] } })
+    role: { name: 'Developer', role_prompt: 'Only API changes', skills: [] } })
   assert.equal(agent.provider, undefined)
-  assert.match(focus(agent.id), /Only API changes/)
+  assert.match(roleContext(agent.id), /Only API changes/)
   await api({ action: 'registerRoles' })
   assert.equal(agent.provider, undefined)
   assert.deepEqual([...table], before)
 })
 
 test('Spec Planner keeps its preset while ordinary Planner members receive role prompts and skills', async t => {
-  const { ctx, call, focus, context } = await fixture(t)
-  assert.equal(focus('planner'), '')
+  const { ctx, call, roleContext, context } = await fixture(t)
+  assert.equal(roleContext('planner'), '')
   await call('assign', { role: 'Planner' })
   assert.match(context('planner'), /"role":"Planner"/)
-  assert.equal(focus('planner'), '')
+  assert.equal(roleContext('planner'), '')
   assert.equal(ctx.agents.get('planner').provider, undefined)
   await call('assign', { role: 'Planner', session_id: 'existing' })
   assert.ok(ctx.agents.get('existing').provider)
-  const [entry] = JSON.parse(focus('existing').split('\n').at(-1))
-  assert.equal(entry.role_prompt, roleTemplates.find(role => role.name === 'Planner').focus)
+  const [entry] = JSON.parse(roleContext('existing').split('\n').at(-1))
+  assert.equal(entry.role_prompt, roleTemplates.find(role => role.name === 'Planner').role_prompt)
   assert.equal(Object.hasOwn(entry, 'focus'), false)
 })
 
 test('Workers follow spawn, existing assignments, role changes, UI unlink and external archiving', async t => {
-  const { ctx, api, start, call, events, context, dir, headers, focus } = await fixture(t)
+  const { ctx, api, start, call, events, context, dir, headers, roleContext } = await fixture(t)
   const existing = ctx.agents.get('existing')
   assert.equal(existing.provider, undefined)
   await call('assign', { role: 'Planner' })
@@ -210,26 +210,26 @@ test('Workers follow spawn, existing assignments, role changes, UI unlink and ex
   const { session_id } = await call('spawn', { role: 'Developer' })
   const developer = ctx.agents.get(session_id)
   assert.ok(developer.provider)
-  assert.match(focus(session_id), /Implement the agreed scope/)
+  assert.match(roleContext(session_id), /实现需求/)
   await call('assign', { role: 'Reviewer', session_id: existing.id, instructions: 'Check CSV' })
   assert.ok(existing.provider)
-  assert.match(focus(existing.id), /Review correctness/)
+  assert.match(roleContext(existing.id), /独立审查/)
   assert.match(context(existing.id), /Check CSV/)
   const second = await api({ action: 'scaffold', task: {
     title: 'Export', changeId: 'add-export', workspaceId: 'w', goal: 'CSV', sessionIds: [existing.id],
     members: [{ sessionId: existing.id, role: 'Developer' }],
   } })
   assert.ok(existing.changed)
-  const entries = JSON.parse(focus(existing.id).split('\n').at(-1))
+  const entries = JSON.parse(roleContext(existing.id).split('\n').at(-1))
   assert.equal(entries.length, 2)
-  assert.match(entries.find(e => e.context === 'add-import').role_prompt, /Review correctness/)
-  assert.match(entries.find(e => e.context === 'add-export').role_prompt, /Implement the agreed scope/)
+  assert.match(entries.find(e => e.context === 'add-import').role_prompt, /独立审查/)
+  assert.match(entries.find(e => e.context === 'add-export').role_prompt, /实现需求/)
   const task = second.tasks.find(item => item.changeId === 'add-export')
   await api({ action: 'save', task: { ...task, members: [], sessionIds: [] } })
   assert.ok(existing.provider)
-  assert.doesNotMatch(focus(existing.id), /Implement the agreed scope/)
+  assert.doesNotMatch(roleContext(existing.id), /实现需求/)
   await call('assign', { role: 'Tester', session_id: existing.id })
-  assert.match(focus(existing.id), /coverage gaps/)
+  assert.match(roleContext(existing.id), /测试覆盖/)
   ctx.workspaceRegistry.archivedSessionIds.push(existing.id)
   await api()
   assert.equal(existing.provider, undefined)

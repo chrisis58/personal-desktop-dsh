@@ -13,7 +13,7 @@ function storage() {
   return table
 }
 
-const role = { name: 'Developer', focus: 'Test imports', skills: [{ source: 'sample', name: 'csv' }] }
+const role = { name: 'Developer', role_prompt: 'Test imports', skills: [{ source: 'sample', name: 'csv' }] }
 
 test('role registration preserves local edits, rejects stale saves and never publishes failed writes', async t => {
   const table = storage()
@@ -23,7 +23,7 @@ test('role registration preserves local edits, rejects stale saves and never pub
   const { api, request } = library.createLibrary(ctx, table, {})
   await api.registerRoles('custom', [role])
   const first = await request({})
-  await api.registerRoles('board', [{ ...role, name: 'developer', focus: 'override' }])
+  await api.registerRoles('board', [{ ...role, name: 'developer', role_prompt: 'override' }])
   assert.equal(api.hasRegistration('board'), true)
   assert.deepEqual(api.listRoles(), [role])
   await assert.rejects(request({ action: 'removeRole', id: role.name, revision: first.revision }), /conflict/)
@@ -153,13 +153,13 @@ test('role navigation, native session action, keyboard form submit and reload sh
   find('form').props.onSubmit({ preventDefault() {} })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls[0].role.name, 'QA')
-  assert.equal(calls[0].role.focus, '检查边界条件。\n给出复现步骤。')
+  assert.equal(calls[0].role.role_prompt, '检查边界条件。\n给出复现步骤。')
   assert.deepEqual(calls[0].role.skills, [{ source: 'spec-board', name: 'openspec-explore' }])
   await mount()
   assert.ok(find('h3', 'QA'))
   find('button', 'edit').props.onClick()
   render()
-  assert.equal(find('textarea').props.value, calls[0].role.focus)
+  assert.equal(find('textarea').props.value, calls[0].role.role_prompt)
   find('button', 'cancel').props.onClick()
   render()
   assert.deepEqual(menu.resolve({ sessionId: 'old' }), [])
@@ -172,6 +172,64 @@ test('role navigation, native session action, keyboard form submit and reload sh
 
 const installed = { skip: !process.env.DSH_INSTALL_DIR }
 const dsh = name => createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))('@deepseek-ai/' + name)
+
+function legacySettings() {
+  return {
+    revision: 'original', registrations: ['spec-board'],
+    directories: [{ id: 'dir-abc', path: tmpdir(), label: 'Local', enabled: false }],
+    manual: [{ id: 'dev', role: 'Developer' }],
+    roles: [
+      { name: role.name, focus: role.role_prompt, skills: role.skills },
+      { name: 'Planner', focus: '我的提示词\n{{unchanged}}', skills: [] },
+      { name: 'Reviewer', focus: 'old', role_prompt: '', skills: [] },
+      { name: 'QA', role_prompt: 'QA custom', skills: [] },
+    ],
+  }
+}
+
+test('failed prompt upgrade leaves the old settings intact and closes the domain', async () => {
+  const table = storage()
+  table.set('global', legacySettings())
+  table.put = () => { throw new Error('disk full') }
+  let closed = false
+  await assert.rejects(library.openSettings({ async open() {
+    return { table: () => table, close() { closed = true } }
+  } }), /disk full/)
+  assert.equal(closed, true)
+  assert.deepEqual(table.get('global'), legacySettings())
+})
+
+test('DSH rewrites v1 role prompts once and can reopen them without legacy fields', installed, async t => {
+  const { DomainFacility, defineDomain } = dsh('dsh-storage-domain')
+  const { JsonStorageBackend } = dsh('dsh-storage-json')
+  const dir = await mkdtemp(join(tmpdir(), 'role-migration-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  function storageDomain() {
+    const backend = new JsonStorageBackend(dir)
+    const facility = new DomainFacility({ storage: { backend: { get: () => backend } },
+      emit() {}, logger: console }, { backend: 'json' })
+    return { open: spec => facility.open(defineDomain(spec)) }
+  }
+  const raw = version => storageDomain().open({ name: 'local_role_library', version,
+    tables: { settings: { valueSchema: { parse: value => value } } } })
+  const old = await raw(1)
+  await old.table('settings').put('global', legacySettings())
+  await old.close()
+  const migrated = await library.openSettings(storageDomain())
+  const saved = migrated.table('settings').get('global')
+  await migrated.close()
+  assert.notEqual(saved.revision, 'original')
+  assert.deepEqual(saved, { ...legacySettings(), revision: saved.revision, roles: [
+    role, { name: 'Planner', role_prompt: '我的提示词\n{{unchanged}}', skills: [] },
+    { name: 'Reviewer', role_prompt: '', skills: [] }, { name: 'QA', role_prompt: 'QA custom', skills: [] },
+  ] })
+  const disk = await raw(2)
+  assert.deepEqual(disk.table('settings').get('global'), saved)
+  await disk.close()
+  const reopened = await library.openSettings(storageDomain())
+  assert.deepEqual(reopened.table('settings').get('global'), saved)
+  await reopened.close()
+})
 
 test('DSH directory skills are opt-in, preserve project and parent priority, and support refresh and detach',
   installed, async t => {

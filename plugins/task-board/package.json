@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.3.9",
+  "version": "1.3.10",
   "private": true,
   "type": "module",
   "description": "Spec Board and Spec Planner for OpenSpec changes, session roles, contacts and shared prompts.",

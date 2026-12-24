@@ -28,8 +28,8 @@ function text(value, max = 256) {
   return value.trim()
 }
 
-function parseRole({ name, focus, skills }) {
-  if (typeof focus !== 'string' || focus.length > 1000 || !Array.isArray(skills)) throw new TypeError('Invalid role')
+function parseRole({ name, role_prompt, skills }) {
+  if (typeof role_prompt !== 'string' || role_prompt.length > 1000 || !Array.isArray(skills)) throw new TypeError('Invalid role')
   const seen = new Set()
   const refs = skills.map(ref => {
     const source = text(ref.source), name = text(ref.name)
@@ -37,7 +37,7 @@ function parseRole({ name, focus, skills }) {
     seen.add(name)
     return { source, name }
   })
-  return { name: text(name, 48), focus: focus.trim(), skills: refs }
+  return { name: text(name, 48), role_prompt: role_prompt.trim(), skills: refs }
 }
 
 function parseState({ roles, directories, manual, registrations, revision }) {
@@ -52,9 +52,35 @@ function parseState({ roles, directories, manual, registrations, revision }) {
   }
 }
 
-const spec = {
-  name: 'local_role_library', version: 1,
-  tables: { settings: { valueSchema: { parse: parseState } } },
+// Keep the old field confined to the one-time storage upgrade. In a mixed
+// record an explicitly cleared role_prompt must win over the previous text.
+function upgrade(value) {
+  if (!value?.roles.some(role => Object.hasOwn(role, 'focus'))) return value
+  const roles = value.roles.map(({ focus, ...role }) => ({ role_prompt: focus, ...role }))
+  return { ...value, roles }
+}
+
+export async function openSettings(storageDomain) {
+  // DSH caches the schema output on open. Validate legacy rows without
+  // hiding their original shape until the durable replacement succeeds.
+  function parse(value) {
+    parseState(upgrade(value))
+    return value
+  }
+  const domain = await storageDomain.open({
+    name: 'local_role_library', version: 2, compatibleVersions: [1],
+    tables: { settings: { valueSchema: { parse } } },
+  })
+  try {
+    const table = domain.table('settings')
+    const saved = table.get('global')
+    const next = upgrade(saved)
+    if (next !== saved) await table.put('global', parseState({ ...next, revision: randomUUID() }))
+    return domain
+  } catch (error) {
+    await domain.close()
+    throw error
+  }
 }
 
 export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvider }) {
@@ -84,12 +110,11 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   let tail = Promise.resolve(), closed = false
   const sync = installWorkers(ctx, assignments, sets, scopeParentOf)
   ctx.systemPrompt.context({
-    name: 'local-role-library:focus', order: 490, interpolate: false,
+    name: 'local-role-library:role-prompt', order: 490, interpolate: false,
     text({ session }) {
       if (!session || closed) return ''
-      // Keep the stored field and Host API compatible with existing roles and integrations.
       const entries = assignments(session.id).map(({ source, context, role }) =>
-        ({ source, context, role: role.name, role_prompt: role.focus }))
+        ({ source, context, role: role.name, role_prompt: role.role_prompt }))
       return entries.length ? 'Role prompts by assignment. Apply only the prompts relevant to the current task.\n' + JSON.stringify(entries) : ''
     },
   })
@@ -238,7 +263,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
 }
 
 export async function apply(ctx) {
-  const domain = await ctx.storageDomain.open(spec)
+  const domain = await openSettings(ctx.storageDomain)
   ctx.effect(() => () => domain.close())
   const { api, request } = createLibrary(ctx, domain.table('settings'), hostModules())
   ctx.provide('roleLibrary', api)
