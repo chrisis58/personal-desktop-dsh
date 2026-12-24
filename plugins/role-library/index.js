@@ -1,0 +1,257 @@
+import { randomUUID } from 'node:crypto'
+import { stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { isAbsolute, join, resolve } from 'node:path'
+import { installWorkers } from './workers.js'
+
+export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'skills']
+
+// Resolve the Host's own modules, including the shared scope-parent map. The
+// desktop profile may contain only the user's plugins, without the core ones.
+export function hostModules() {
+  const roots = [process.resourcesPath && join(process.resourcesPath, 'app.asar', 'dsh', 'package.json'),
+    process.argv[1], import.meta.url]
+  for (const root of roots.filter(Boolean)) {
+    try {
+      const load = createRequire(root)
+      return { ...load('@deepseek-ai/dsh-scope'), ...load('@deepseek-ai/dsh-skill-filesystem') }
+    } catch { /* try the next Host layout */ }
+  }
+  throw new Error('Role Library requires DSH scope and filesystem skill modules')
+}
+
+const key = value => value.trim().toLowerCase()
+function text(value, max = 256) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\x00-\x1f]/.test(value)) {
+    throw new TypeError('Invalid name')
+  }
+  return value.trim()
+}
+
+function parseRole({ name, focus, skills }) {
+  if (typeof focus !== 'string' || focus.length > 1000 || !Array.isArray(skills)) throw new TypeError('Invalid role')
+  const seen = new Set()
+  const refs = skills.map(ref => {
+    const source = text(ref.source), name = text(ref.name)
+    if (seen.has(name)) throw new TypeError('Duplicate skill')
+    seen.add(name)
+    return { source, name }
+  })
+  return { name: text(name, 48), focus: focus.trim(), skills: refs }
+}
+
+function parseState({ roles, directories, manual, registrations, revision }) {
+  return {
+    roles: roles.map(parseRole),
+    directories: directories.map(dir => {
+      if (!isAbsolute(dir.path)) throw new TypeError('Absolute path required')
+      return { id: text(dir.id), label: text(dir.label), path: dir.path, enabled: dir.enabled === true }
+    }),
+    manual: manual.map(entry => ({ id: text(entry.id), role: text(entry.role, 48) })),
+    registrations: registrations.map(id => text(id)), revision: text(revision),
+  }
+}
+
+const spec = {
+  name: 'local_role_library', version: 1,
+  tables: { settings: { valueSchema: { parse: parseState } } },
+}
+
+export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvider }) {
+  let state = parseState(table.get('global') ?? {
+    roles: [], directories: [], manual: [], registrations: [], revision: 'initial',
+  })
+  const sets = new Map(), sources = new Map()
+  const roleFor = name => state.roles.find(role => key(role.name) === key(name))
+  function assignments(id) {
+    const result = []
+    if (ctx.workspaceRegistry.archivedSessionIds.includes(id)) return result
+    for (const [source, resolveRoles] of sources) {
+      try {
+        for (const entry of resolveRoles(id)) {
+          const role = roleFor(entry.role)
+          if (role) result.push({ source, context: entry.context, role })
+        }
+      } catch (error) { console.warn('Role Library: unavailable assignments', source, error.message) }
+    }
+    const direct = state.manual.find(item => item.id === id)
+    const role = direct && roleFor(direct.role)
+    if (role && ctx.workspaceRegistry.list().some(ws => ws.getSessionHeaders()
+      .some(header => header.id === id && header.origin !== 'subagent'))) result.push({ source: 'manual', role })
+    return result
+  }
+
+  let tail = Promise.resolve(), closed = false
+  const sync = installWorkers(ctx, assignments, sets, scopeParentOf)
+  ctx.systemPrompt.context({
+    name: 'local-role-library:focus', order: 490, interpolate: false,
+    text({ session }) {
+      if (!session || closed) return ''
+      const entries = assignments(session.id).map(({ source, context, role }) =>
+        ({ source, context, role: role.name, focus: role.focus }))
+      return entries.length ? 'Current role focus by assignment. Use only the relevant context.\n' + JSON.stringify(entries) : ''
+    },
+  })
+
+  function mount(id, label, factory) {
+    if (sets.has(id)) throw new Error('Duplicate skill set')
+    const controller = new AbortController()
+    const provider = factory({ signal: controller.signal, invalidate: () => sync(true) })
+    const set = { id, label, provider, close() {
+      controller.abort()
+      return provider.dispose?.()
+    } }
+    sets.set(id, set)
+    return set
+  }
+  function directories() {
+    const enabled = state.directories.filter(dir => dir.enabled)
+    for (const [id, set] of sets) {
+      if (id.startsWith('dir-') && !enabled.some(dir => dir.id === id)) {
+        sets.delete(id)
+        set.close()
+      }
+    }
+    for (const dir of enabled) {
+      if (sets.has(dir.id)) continue
+      mount(dir.id, dir.label, control => new FileSystemSkillProvider(ctx, control, {
+        providerName: dir.id, includeDefaultRoots: false, customSkillDirs: [dir.path], watch: false,
+      }))
+    }
+  }
+  directories()
+
+  function mutate(change, revision) {
+    const pending = tail.then(async () => {
+      if (closed) throw new Error('Closed')
+      if (revision !== undefined && revision !== state.revision) throw new Error('conflict')
+      const draft = structuredClone(state)
+      await change(draft)
+      const next = parseState({ ...draft, revision: randomUUID() })
+      await table.put('global', next)
+      state = next
+      directories()
+      sync(true)
+    })
+    tail = pending.catch(() => {})
+    return pending
+  }
+
+  const api = {
+    listRoles: () => structuredClone(state.roles),
+    hasRegistration: source => state.registrations.includes(source),
+    registerRoles(source, roles) {
+      return mutate(draft => {
+        for (const role of roles.map(parseRole)) {
+          if (!draft.roles.some(existing => key(existing.name) === key(role.name))) draft.roles.push(role)
+        }
+        if (!draft.registrations.includes(source)) draft.registrations.push(source)
+      })
+    },
+    registerSkillSet(id, label, factory) {
+      if (id.startsWith('dir-')) throw new Error('Reserved source ID')
+      const set = mount(id, label, factory)
+      sync(true)
+      return () => {
+        if (sets.get(id) !== set) return
+        sets.delete(id)
+        sync(true)
+        return set.close()
+      }
+    },
+    // One resolver per integration. Never persist a second copy of its links.
+    assign(source, resolveRoles) {
+      if (sources.has(source)) throw new Error('Duplicate assignment source')
+      sources.set(source, resolveRoles)
+      sync()
+      return {
+        refresh: () => sync(),
+        dispose() {
+          if (sources.get(source) === resolveRoles) sources.delete(source)
+          sync()
+        },
+      }
+    },
+  }
+
+  async function view() {
+    const snapshot = state
+    const all = [...snapshot.directories, ...[...sets.values()].filter(set => !set.id.startsWith('dir-'))
+      .map(({ id, label }) => ({ id, label, enabled: true }))]
+    const collections = await Promise.all(all.map(async dir => {
+      const set = sets.get(dir.id)
+      if (!set) return { ...dir, skills: [] }
+      try {
+        if (dir.path) await stat(dir.path)
+        const result = await set.provider.list({})
+        const skills = (result.candidates ?? result).map(({ name, description }) => ({ name, description }))
+        return { ...dir, skills, unavailable: result.complete === false }
+      } catch { return { ...dir, skills: [], unavailable: true } }
+    }))
+    return { ...snapshot, collections }
+  }
+
+  async function request(input) {
+    if (input.action === 'refresh') sync(true)
+    else if (input.action) {
+      if (!input.revision) throw new Error('conflict')
+      await mutate(async draft => {
+        const { action, id } = input
+        if (action === 'saveRole') {
+          const role = parseRole(input.role)
+          const index = draft.roles.findIndex(r => key(r.name) === key(role.name))
+          if (index >= 0 && !input.edit) throw new Error('duplicate')
+          if (index < 0) draft.roles.push(role)
+          else draft.roles[index] = role
+        } else if (action === 'removeRole') {
+          draft.roles = draft.roles.filter(r => r.name !== id)
+          draft.manual = draft.manual.filter(entry => entry.role !== id)
+        } else if (action === 'addDirectory') {
+          if (!isAbsolute(input.path)) throw new Error('directory')
+          const path = resolve(input.path)
+          if (!(await stat(path).catch(() => null))?.isDirectory()) throw new Error('directory')
+          if (draft.directories.some(dir => dir.path === path)) throw new Error('duplicate')
+          draft.directories.push({ id: 'dir-' + randomUUID(), label: input.label, path, enabled: true })
+        } else if (action === 'toggleDirectory') {
+          const dir = draft.directories.find(item => item.id === id)
+          dir.enabled = !dir.enabled
+        } else if (action === 'removeDirectory') {
+          draft.directories = draft.directories.filter(item => item.id !== id)
+        } else if (action === 'assign') {
+          draft.manual = draft.manual.filter(entry => entry.id !== id)
+          if (input.role) draft.manual.push({ id, role: roleFor(input.role).name })
+        } else throw new Error('Unknown action')
+      }, input.revision)
+    }
+    return view()
+  }
+  ctx.effect(() => async () => {
+    closed = true
+    await tail
+    sources.clear()
+    sync()
+    await Promise.all([...sets.values()].map(set => set.close()))
+    sets.clear()
+  })
+  return { api, request }
+}
+
+export async function apply(ctx) {
+  const domain = await ctx.storageDomain.open(spec)
+  ctx.effect(() => () => domain.close())
+  const { api, request } = createLibrary(ctx, domain.table('settings'), hostModules())
+  ctx.provide('roleLibrary', api)
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/local-role-library/settings', methods: ['GET', 'POST'], requestBody: 'buffered',
+    async fetch(req) {
+      if (req.headers.get('x-role-library') !== '1') return new Response(null, { status: 403 })
+      try {
+        const input = req.method === 'GET' ? {} : await req.json()
+        return Response.json(await request(input), { headers: { 'Cache-Control': 'no-store' } })
+      } catch (error) {
+        const known = ['conflict', 'directory', 'duplicate'].includes(error.message)
+        return Response.json({ error: known ? error.message : 'error' }, { status: error.message === 'conflict' ? 409 : 400 })
+      }
+    },
+  }), 'role-library: settings')
+}

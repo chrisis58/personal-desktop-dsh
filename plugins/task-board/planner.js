@@ -4,7 +4,7 @@ export const inject = ['tools', 'skills', 'specBoard', 'sessionController', 'wor
 const string = description => ({ type: 'string', description })
 const change = string('Active OpenSpec directory name in this workspace, e.g. add-import.')
 const session = string('Ordinary session ID. Omit for this Planner.')
-const role = string('Role in this change, such as Planner, Developer or Reviewer. Up to 48 characters.')
+const role = string('Use an available_roles name from spec_context for Worker skills. Other role labels are informational. Up to 48 characters.')
 const instructions = string('Member-specific instructions visible to the Planner, up to 2000 characters. Omit to preserve.')
 const definitions = [
   ['spec_assign', 'Link yourself or an existing session to a change and set its role. Keeps existing contacts.',
@@ -42,6 +42,7 @@ function team(ctx, task, caller, available) {
   const members = new Map(task.members.map(member => [member.sessionId, member]))
   return {
     change_id: task.changeId, caller_session_id: caller, shared_prompt: task.sharedPrompt,
+    available_roles: ctx.specBoard.listRoles(),
     members: task.sessionIds.map(id => {
       const member = members.get(id)
       const status = !available.has(id) ? 'unavailable' : ctx.agents.get(id)?.status ?? 'offline'

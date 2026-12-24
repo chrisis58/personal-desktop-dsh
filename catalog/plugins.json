@@ -106,12 +106,21 @@
       }
     },
     {
+      "name": "@local/role-library",
+      "category": "workflow",
+      "title": { "en": "Role Library", "zh": "角色库" },
+      "description": {
+        "en": "Manage reusable roles, skill directories and session-specific skills.",
+        "zh": "管理全局角色和技能目录，为指定会话按需挂载技能。"
+      }
+    },
+    {
       "name": "@local/task-board",
       "category": "workflow",
       "title": { "en": "Spec Board", "zh": "规格看板" },
       "description": {
-        "en": "Track OpenSpec changes and use Spec Planner to discuss proposals, create sessions and manage contacts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "按 OpenSpec 变更跟踪进度，使用 Spec Planner 讨论提案、创建协作会话并配置通讯录。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Track OpenSpec changes and coordinate sessions with Spec Planner. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills.",
+        "zh": "跟踪 OpenSpec 变更，用 Spec Planner 组织协作会话。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
       }
     },
     {

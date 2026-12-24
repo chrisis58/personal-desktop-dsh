@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "规格看板",
-    "description": "按 OpenSpec 变更跟踪进度，使用 Spec Planner 讨论提案、创建协作会话并配置通讯录。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+    "description": "跟踪 OpenSpec 变更，用 Spec Planner 组织协作会话。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
   }
 }

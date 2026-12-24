@@ -14,7 +14,8 @@
 | 上下文 | [dsh-context-adblock](dsh-context-adblock/) | 隐藏 `dsh-context` 的推广卡片，依赖其界面结构和接口路径。 |
 | 会话 | [@michengai/dsh-archive-manager](https://www.npmjs.com/package/@michengai/dsh-archive-manager) | 归档、恢复、收藏和永久删除会话，诊断损坏的会话日志。 |
 | 会话 | [thread-shelves](thread-shelves/docs/DETAIL.md) | 按会话状态组织侧栏，支持搜索和工作区筛选，替换默认的工作区分组。 |
-| 工作流 | [Spec Board（规格看板）](task-board/) | 每个 OpenSpec Change 对应一张卡片。使用 Spec Planner 讨论提案、创建协作会话和配置通讯录。依赖 sidebar-compact 和 thread-shelves 1.1.1 以上版本。 |
+| 工作流 | [Role Library（角色库）](role-library/) | 管理全局角色和技能目录，为指定会话按需挂载技能。可独立使用。 |
+| 工作流 | [Spec Board（规格看板）](task-board/) | 每个 OpenSpec Change 对应一张卡片。使用 Spec Planner 讨论提案、创建协作会话和配置通讯录。依赖 sidebar-compact 和 thread-shelves 1.1.1 以上版本。按角色挂载技能需启用 Role Library。 |
 | 工作流 | [catalog-entry-copy](catalog-entry-copy/) | 在已安装插件的详情页点击「复制清单条目」，选择分类后复制 JSON。 |
 | 工作流 | [dsh-notify-me](https://www.npmjs.com/package/dsh-notify-me) | 提供系统通知、标题标记、声音提醒和外部推送。 |
 

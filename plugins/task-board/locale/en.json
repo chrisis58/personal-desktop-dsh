@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spec Board",
-    "description": "Track OpenSpec changes and use Spec Planner to discuss proposals, create sessions and manage contacts. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
+    "description": "Track OpenSpec changes and coordinate sessions with Spec Planner. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills."
   }
 }

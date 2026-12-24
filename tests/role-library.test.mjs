@@ -1,0 +1,262 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import * as library from '../plugins/role-library/index.js'
+import * as board from '../plugins/task-board/index.js'
+
+function storage() {
+  const table = new Map()
+  table.put = (id, value) => table.set(id, value)
+  return table
+}
+
+const role = { name: 'Developer', focus: 'Test imports', skills: [{ source: 'sample', name: 'csv' }] }
+
+test('role registration preserves local edits, rejects stale saves and never publishes failed writes', async t => {
+  const table = storage()
+  const ctx = {
+    agents: { list: () => [] }, systemPrompt: { context() {} }, on() {}, effect(fn) { t.after(fn()) },
+  }
+  const { api, request } = library.createLibrary(ctx, table, {})
+  await api.registerRoles('custom', [role])
+  const first = await request({})
+  await api.registerRoles('board', [{ ...role, name: 'developer', focus: 'override' }])
+  assert.equal(api.hasRegistration('board'), true)
+  assert.deepEqual(api.listRoles(), [role])
+  await assert.rejects(request({ action: 'removeRole', id: role.name, revision: first.revision }), /conflict/)
+  const revision = (await request({})).revision
+  await assert.rejects(request({ action: 'saveRole', role, revision }), /duplicate/)
+  table.put = () => { throw new Error('disk full') }
+  await assert.rejects(request({ action: 'removeRole', id: role.name, revision }), /disk full/)
+  assert.deepEqual(api.listRoles(), [role])
+})
+
+test('standalone roles and integrations release only their own assignments and restore after restart', async () => {
+  const agent = { id: 'a', ctx: { skills: { registerProvider(factory) {
+    agent.provider = factory({ invalidate() {}, signal: new AbortController().signal })
+    return () => { delete agent.provider }
+  } } } }
+  const table = storage()
+  for (const restarting of [false, true]) {
+    const cleanup = []
+    let prompt
+    const ctx = {
+      agents: { list: () => [agent] }, workspaceRegistry: { archivedSessionIds: [],
+        list: () => [{ getSessionHeaders: () => [{ id: agent.id }] }] },
+      systemPrompt: { context(value) { prompt = value } }, on() {}, effect(fn) { cleanup.push(fn()) },
+    }
+    const { api, request } = library.createLibrary(ctx, table, {})
+    const remove = api.registerSkillSet('sample', 'CSV', () => ({ list: () => [] }))
+    if (!restarting) {
+      await api.registerRoles('sample', [role])
+      await request({ action: 'assign', id: 'a', role: 'Developer', revision: (await request({})).revision })
+    }
+    assert.ok(agent.provider)
+    const other = api.assign('example', () => [{ context: 'change', role: 'developer' }])
+    assert.match(prompt.text({ session: agent }), /change/)
+    other.dispose()
+    assert.ok(agent.provider)
+    assert.doesNotMatch(prompt.text({ session: agent }), /change/)
+    assert.match(prompt.text({ session: agent }), /Test imports/)
+    remove()
+    assert.equal(agent.provider, undefined)
+    for (const fn of cleanup.reverse()) await fn()
+  }
+})
+
+test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
+  const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
+  let factory, menu, selected, cursor, tree
+  let data = { revision: '1', roles: [], collections: [], manual: [] }
+  const calls = []
+  async function fetch(url, options) {
+    assert.equal(url, '/api/local-role-library/settings')
+    assert.equal(options.headers['x-role-library'], '1')
+    if (options.body) {
+      const body = JSON.parse(options.body)
+      calls.push(body)
+      assert.equal(data.revision, body.revision)
+      if (body.action === 'saveRole') data.roles.push(body.role)
+      if (body.action === 'assign') data.manual.push({ id: body.id, role: body.role })
+      data.revision += '1'
+    }
+    return Response.json(data)
+  }
+  new Function('window', 'document', 'fetch', client)({
+    __ModuleLoader__: { load(entry) { factory = entry.factory } },
+  }, { createElement: () => ({}), head: { appendChild() {} } }, fetch)
+  const states = [], slots = new Map()
+  const plugin = factory(() => ({
+    createElement(type, props, ...children) { return { type, props, children: children.flat(Infinity) } },
+    useState(initial) {
+      const index = cursor++
+      if (!(index in states)) states[index] = initial
+      return [states[index], value => { states[index] = value }]
+    },
+    useEffect(fn) { const index = cursor++; if (!states[index]) { states[index] = true; fn() } },
+    useSyncExternalStore(_subscribe, read) { return read() },
+  }))
+  plugin.apply({
+    locale: { register() {}, bind: () => key => key }, layout: { selectPanel(id) { selected = id } },
+    slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) } },
+    workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: ['old'] }) } },
+    contextMenus: { register(input) { menu = input } }, effect(fn) { fn() },
+  })
+  function render() { cursor = 0; tree = slots.get('main').component() }
+  function find(type, label, node = tree) {
+    if (node?.type === type && (!label || node.children.includes(label))) return node
+    for (const child of node?.children ?? []) {
+      const match = find(type, label, child)
+      if (match) return match
+    }
+  }
+  async function mount() {
+    states.length = 0
+    render()
+    await new Promise(resolve => setImmediate(resolve))
+    render()
+  }
+  await mount()
+  find('button', 'sets').props.onClick()
+  render()
+  assert.ok(find('button', 'newSet'))
+  find('button', 'roles').props.onClick()
+  render()
+  find('button', 'add').props.onClick()
+  render()
+  find('input').props.onChange({ target: { value: 'QA' } })
+  render()
+  assert.equal(find('button', 'save').props.type, 'submit')
+  find('form').props.onSubmit({ preventDefault() {} })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls[0].role.name, 'QA')
+  await mount()
+  assert.ok(find('h3', 'QA'))
+  assert.deepEqual(menu.resolve({ sessionId: 'old' }), [])
+  menu.resolve({ sessionId: 's' })[0].run()
+  assert.equal(selected, slots.get('sidebar.panellist').options.id)
+  render()
+  await find('button', 'QA').props.onClick()
+  assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
+})
+
+const installed = { skip: !process.env.DSH_INSTALL_DIR }
+const dsh = name => createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))('@deepseek-ai/' + name)
+
+test('DSH directory skills are opt-in, preserve project and parent priority, and support refresh and detach',
+  installed, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'role-library-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const dir = join(root, 'extra'), cwd = join(root, 'project')
+    async function write(path, name, content) {
+      await writeFile(path, '---\nname: ' + name + '\ndescription: fixture\n---\n' + content)
+    }
+    await mkdir(join(dir, 'csv'), { recursive: true })
+    await mkdir(join(cwd, '.dsh', 'skills'), { recursive: true })
+    await write(join(dir, 'csv', 'SKILL.md'), 'csv', 'from collection')
+    await write(join(dir, 'sql.md'), 'sql', 'scoped only')
+    await write(join(dir, 'more.md'), 'more', 'not selected')
+    await write(join(cwd, '.dsh', 'skills', 'csv.md'), 'csv', 'from project')
+    const ctx = new (dsh('cordis').Context)()
+    new (dsh('dsh-skill').SkillRegistry)(ctx)
+    const { createScope, FileSystemSkillProvider } = library.hostModules()
+    const parent = {}, agent = { id: 'dev' }
+    const inherited = createScope(ctx, parent)
+    const scope = createScope(ctx, agent, { parent })
+    agent.ctx = scope.ctx
+    ctx.provide('agents', { list: () => [agent] })
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [] })
+    ctx.provide('systemPrompt', { context() {} })
+    const host = ctx.plugin(() => {})
+    await host.await()
+    t.after(async () => {
+      await host.dispose()
+      await scope.dispose()
+      await inherited.dispose()
+    })
+    inherited.ctx.skills.registerProvider(control => new FileSystemSkillProvider(ctx, control, {
+      dshHome: join(root, 'user'), agentsHome: join(root, 'agents'), bundledSkillDir: join(root, 'bundled'), watch: false,
+    }))
+    const { request, api } = library.createLibrary(host.ctx, storage(), library.hostModules())
+    const send = async body => request({ ...body, revision: (await request({})).revision })
+    const { collections: [set] } = await send({ action: 'addDirectory', label: 'Data', path: dir })
+    assert.deepEqual(set.skills.map(s => s.name).sort(), ['csv', 'more', 'sql'])
+    const get = async (name, path = cwd, scope = agent) => (await ctx.skills.get(name, { scope, cwd: path }))?.content
+    assert.equal(await get('sql'), undefined)
+    const skills = ['sql', 'csv'].map(name => ({ source: set.id, name }))
+    await send({ action: 'saveRole', role: { ...role, skills } })
+    const linked = api.assign('example', () => [{ role: 'Developer' }])
+    assert.equal(await get('csv'), 'from project')
+    assert.equal(await get('csv', root), 'from collection')
+    assert.equal(await get('sql'), 'scoped only')
+    assert.equal(await get('sql', cwd, parent), undefined)
+    assert.equal(await get('more'), undefined)
+    await send({ action: 'toggleDirectory', id: set.id })
+    assert.equal(await get('sql'), undefined)
+    await send({ action: 'toggleDirectory', id: set.id })
+    assert.equal(await get('sql'), 'scoped only')
+    await write(join(dir, 'fourth.md'), 'fourth', 'new skill')
+    const refreshed = await send({ action: 'refresh' })
+    assert.equal(refreshed.collections[0].skills.length, 4)
+    assert.equal(await get('fourth'), undefined)
+    await send({ action: 'removeDirectory', id: set.id })
+    assert.equal(await get('sql'), undefined)
+    assert.match(await readFile(join(dir, 'sql.md'), 'utf8'), /scoped only/)
+    linked.dispose()
+  })
+
+test('installed Cordis connects both load orders and disconnects on Role Library unload', installed, async () => {
+  for (const order of [[board, library], [library, board]]) {
+    const ctx = new (dsh('cordis').Context)()
+    new (dsh('dsh-skill').SkillRegistry)(ctx)
+    const routes = new Map()
+    const tables = new Map()
+    ctx.provide('agents', { list: () => [] })
+    ctx.provide('agentPresets', { composedPreset: () => 'standard' })
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] })
+    ctx.provide('storageDomain', { async open(spec) {
+      if (!tables.has(spec.name)) tables.set(spec.name, storage())
+      return { table: () => tables.get(spec.name), close() {} }
+    } })
+    ctx.provide('systemPrompt', { context() {} })
+    ctx.provide('connection', { fetch: { register(route) {
+      routes.set(route.path, route.fetch)
+      return () => routes.delete(route.path)
+    } } })
+    const call = async action => {
+      const path = '/api/local-task-board/tasks'
+      const res = await routes.get(path)(new Request('http://localhost' + path, {
+        headers: { 'x-task-board': '1' }, method: action ? 'POST' : 'GET', body: action && JSON.stringify({ action }),
+      }))
+      assert.equal(res.status, 200)
+      return (await res.json()).roleLibrary
+    }
+    const fibers = new Map()
+    const start = async mod => {
+      const fiber = ctx.plugin(mod)
+      fibers.set(mod, fiber)
+      await fiber.await()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    try {
+      await start(order[0])
+      if (order[0] === board) assert.equal((await call()).available, false)
+      await start(order[1])
+      assert.equal((await call()).available, true)
+      assert.equal((await call()).registered, false)
+      assert.ok((await call('registerRoles')).names.includes('Developer'))
+      await fibers.get(library).dispose()
+      assert.equal((await call()).available, false)
+      await start(library)
+      assert.equal((await call()).registered, true)
+      await fibers.get(board).dispose()
+      assert.ok(ctx.roleLibrary.listRoles().length)
+      assert.deepEqual([...routes.keys()], ['/api/local-role-library/settings'])
+    } finally {
+      for (const fiber of fibers.values()) await fiber.dispose()
+    }
+  }
+})

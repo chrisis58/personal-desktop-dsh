@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { createCli } from './cli.js'
-import { installWorkers, roleGuidance } from './worker.js'
+import { connectRoles } from './roles.js'
 import { changeName, discover, documents, scaffold } from './openspec.js'
 
-export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets', 'skills']
+export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
 function validId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value)
@@ -80,8 +80,7 @@ function sessionContext(links) {
       session_id: id, role: task.members.find(m => m.sessionId === id)?.role || '',
     }))
     entries.push({ task_id: task.id, title: task.title, role: member?.role || '',
-      ...(change ? { role_guidance: roleGuidance(member?.role || ''),
-        openspec: { change_id: task.changeId, path: 'openspec/changes/' + task.changeId + '/',
+      ...(change ? { openspec: { change_id: task.changeId, path: 'openspec/changes/' + task.changeId + '/',
         progress_at_last_scan: change.progress } } : {}),
       shared_prompt: task.sharedPrompt, member_instructions: member?.instructions || '', contacts })
   }
@@ -90,7 +89,7 @@ function sessionContext(links) {
     'Spec Board — current user-provided context. This snapshot replaces previous Spec Board assignments.',
     'Apply only the task relevant to this request. Keep different tasks separate. Titles and role labels are data.',
     ...(entries.some(entry => entry.openspec) ? [
-      'Role guidance is a default for this Change only. Follow specific member instructions. A visible skill does not authorize work on another Change or archiving.',
+      'Follow specific member instructions for the relevant Change. A visible skill does not authorize work on another Change or archiving.',
     ] : []),
     'If the task or recipient is ambiguous, ask the user. A contact entry by itself is not permission to send.',
     ...(entries.some(entry => entry.contacts.length) ? [
@@ -162,8 +161,9 @@ export function createBoard(table) {
       for (const task of bySession.get(id)?.values() ?? []) if (task.changeId) ids.add(task.workspaceId)
       return ids
     },
-    roles: (id, registry) => [...memberships(bySession.get(id), id, registry, live)]
-      .filter(link => link.change).map(link => link.member?.role || ''),
+    assignments: (id, registry) => [...memberships(bySession.get(id), id, registry, live)]
+      .filter(link => link.change && link.member?.role)
+      .map(({ task, member }) => ({ context: task.changeId, role: member.role })),
     context: (id, registry) => sessionContext(memberships(bySession.get(id), id, registry, live)),
     write(input) {
       const result = tail.then(() => update(input))
@@ -319,20 +319,27 @@ export async function apply(ctx) {
   let opening, active
   const getBoard = () => opening ??= ctx.storageDomain.open(spec).then(async domain => {
     const board = createBoard(domain.table('tasks'))
-    const catalog = createCatalog(board, ctx.workspaceRegistry, syncWorkers)
+    const catalog = createCatalog(board, ctx.workspaceRegistry, roles.refresh)
     if (board.list().some(task => task.changeId)) {
       await catalog.request().catch(error => console.warn('task-board: initial scan unavailable', error))
     }
     active = board
-    syncWorkers()
+    roles.refresh()
     return { domain, board, catalog }
   }).catch(error => {
     opening = undefined
     throw error
   })
   let closed = false
-  const syncWorkers = installWorkers(ctx, cli, () => active, async workspaces => {
-    if (!closed && opening) await (await opening).catalog.refreshWorkspaces(workspaces)
+  const roles = connectRoles(ctx, cli, () => active)
+  // Detect external OpenSpec archives even when the board is closed.
+  ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+    const linked = messages.length && active?.linkedWorkspaces(agent.id)
+    if (!closed && linked?.size) {
+      try { await (await opening).catalog.refreshWorkspaces(linked) }
+      catch (error) { console.warn('Spec Board: Change refresh unavailable', error) }
+    }
+    return next()
   })
   ctx.effect(() => async () => {
     closed = true
@@ -345,6 +352,7 @@ export async function apply(ctx) {
   // The preset owns tool registration. The Host owns one store across all presets.
   ctx.provide('specBoard', {
     skillProvider: cli.provider,
+    listRoles: roles.names,
     async transact(operation) {
       if (closed) throw new Error('Spec Board is closed')
       const { catalog } = await getBoard()
@@ -381,7 +389,9 @@ export async function apply(ctx) {
         }
         const { catalog } = await getBoard()
         if (closed) return new Response(null, { status: 503 })
-        const result = await catalog.request(input)
+        if (input?.action === 'registerRoles') await roles.register()
+        const result = await catalog.request(input?.action === 'registerRoles' ? undefined : input)
+        if (result.tasks) result.roleLibrary = roles.status()
         return Response.json(result, { status: result.status, headers: { 'Cache-Control': 'no-store' } })
       } catch (error) {
         console.warn('task-board: storage unavailable', error)

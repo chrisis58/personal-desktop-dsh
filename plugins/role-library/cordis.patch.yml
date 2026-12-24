@@ -1,0 +1,4 @@
+- insert:
+    - id: role-library
+      name: '@local/role-library'
+      config: {}

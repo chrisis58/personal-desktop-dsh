@@ -33,10 +33,10 @@ test('a Worker inbox refresh retires missing changes without clearing other work
   const { catalog, board, create, dir, registry } = await fixture(t)
   await create(settings)
   await create({ ...settings, workspaceId: 'b', members: [{ sessionId: 'dev', role: 'Tester' }] })
-  assert.deepEqual(board.roles('dev', registry).sort(), ['Developer', 'Tester'])
+  assert.deepEqual(board.assignments('dev', registry).map(item => item.role).sort(), ['Developer', 'Tester'])
   await rm(dir, { recursive: true })
   await catalog.refreshWorkspaces(new Set(['a']))
-  assert.deepEqual(board.roles('dev', registry), ['Tester'])
+  assert.deepEqual(board.assignments('dev', registry).map(item => item.role), ['Tester'])
 })
 
 test('external changes refresh independently by workspace, including checklists and plain text specs', async t => {

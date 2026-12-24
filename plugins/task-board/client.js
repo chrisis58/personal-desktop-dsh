@@ -7,6 +7,10 @@ window.__ModuleLoader__.load({
     const lanes = ['planning', 'ready', 'implementing', 'toArchive']
     const labels = {
       title: ['规格看板', 'Spec Board'], all: ['全部工作区', 'All workspaces'],
+      roleMissing: ['在「发现」中安装并启用角色库（Role Library），即可按角色为会话挂载技能。', 'Install and enable Role Library in Discover to mount skills by role.'],
+      roleOffer: ['将以下角色注册到角色库，保留已有同名角色的配置。注册后可在角色库调整技能。', 'Register these roles in Role Library. Existing definitions are preserved. Edit skills there.'],
+      roleRegister: ['注册角色', 'Register roles'], roleLater: ['稍后', 'Later'],
+      roleLabel: ['此名称仅作为成员标签，未关联角色库技能。', 'This label has no matching Role Library skills.'],
       cliMissing: ['未检测到 OpenSpec CLI。可继续浏览看板，安装后 Planner 可加载官方技能。', 'OpenSpec CLI not found. You can still browse the board. Install it to enable CLI skills.'],
       cliBroken: ['无法运行 openspec --version，请检查已有安装。', 'Could not run openspec --version. Check your installation.'],
       cliFailed: ['安装未完成，请检查网络、文件占用和用户目录写入权限。', 'Installation incomplete. Check your connection, running CLI processes and folder permissions.'],
@@ -294,8 +298,8 @@ window.__ModuleLoader__.load({
         scanning = true
         const n = ++generation
         try {
-          const { tasks, projects = [] } = await send()
-          if (generation === n) view.set({ tasks, projects, loaded: true, error: '' })
+          const { tasks, projects = [], roleLibrary } = await send()
+          if (generation === n) view.set({ tasks, projects, roleLibrary, loaded: true, error: '' })
         } catch {
           if (generation === n) view.set({ error: 'error' })
         } finally {
@@ -315,7 +319,7 @@ window.__ModuleLoader__.load({
             if (planner) task = withMember(task, { ...memberOf(task, id), role: 'Planner' })
           }
           const result = await send({ action, task })
-          view.set({ tasks: result.tasks, projects: result.projects || [], loaded: true, busy: false })
+          view.set({ tasks: result.tasks, projects: result.projects || [], roleLibrary: result.roleLibrary, loaded: true, busy: false })
           after(result.id)
         } catch (error) {
           view.set({ busy: false, error: createSession ? (id ? 'linkError' : 'createError') :
@@ -568,6 +572,7 @@ window.__ModuleLoader__.load({
       }
 
       function MemberEditor({ draft, sessionId, model, submit, back }) {
+        const roles = useView().roleLibrary
         const [member, setMember] = useState(() => memberOf(draft, sessionId))
         const patch = delta => setMember(current => ({ ...current, ...delta }))
         const contacts = draft.sessionIds.filter(id => id !== sessionId)
@@ -579,9 +584,11 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tb-identity' }, h('strong', null, name(sessionId)), h('small', null, sessionId)),
           h('label', null, t('role'), h('input', { value: member.role, maxLength: 48, placeholder: t('custom'),
             onChange: e => patch({ role: e.target.value }) })),
-          h('div', { className: 'tb-roles' }, ['Planner', 'Developer', 'Reviewer', 'Tester'].map(role =>
+          h('div', { className: 'tb-roles' }, (roles?.names.length ? roles.names : roles?.suggested || []).map(role =>
             h('button', { type: 'button', key: role, 'aria-pressed': member.role === role,
               onClick: () => patch({ role: member.role === role ? '' : role }) }, role))),
+          member.role.trim() && !roles?.names.some(name => name.toLowerCase() === member.role.trim().toLowerCase())
+            && h('small', null, t('roleLabel')),
           h('fieldset', { className: 'tb-directory' },
             h('legend', null, t('contacts')),
             h('small', null, t(contacts.length ? 'contactHint' : 'noContacts')),
@@ -694,7 +701,8 @@ window.__ModuleLoader__.load({
 
       function Board() {
         const model = ctx.threadShelves.useCatalog()
-        const { loaded, tasks, projects, tab, target, workspace, busy, error } = useView()
+        const { loaded, tasks, projects, tab, target, workspace, busy, error, roleLibrary } = useView()
+        const [later, setLater] = useState(null)
         const [page, setPage] = useState(null)
         const [query, setQuery] = useState('')
         const spaces = useWorkspaceNavigation(model.workspaces)
@@ -818,6 +826,11 @@ window.__ModuleLoader__.load({
                 t(key) + ' · ' + count) : null
             }),
             h(CliNotice), button(t('refresh'), refresh, 'tb-refresh', busy)),
+          roleLibrary && !roleLibrary.registered && later !== roleLibrary.available &&
+            h('div', { className: 'tb-alert', role: 'status' },
+              h('span', null, roleLibrary.available ? t('roleOffer') + ' ' + roleLibrary.suggested.join(' · ') : t('roleMissing')),
+              roleLibrary.available && button(t('roleRegister'), () => save('registerRoles', undefined, () => {}), 'tb-primary', busy),
+              button(t('roleLater'), () => setLater(roleLibrary.available))),
           problems.length > 0 && h('div', { className: 'tb-alert', role: 'status' }, t('scanError'),
             problems.map(item => names.get(item.workspaceId)).join('、')),
           !page && alert,
