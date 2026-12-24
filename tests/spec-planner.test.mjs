@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply as board } from '../plugins/task-board/index.js'
 import { apply as planner } from '../plugins/task-board/planner.js'
+import { installWorkers } from '../plugins/task-board/worker.js'
 
 const change = { change_id: 'add-import' }
 const toolNames = ['spec_assign', 'spec_contact', 'spec_context', 'spec_spawn']
@@ -73,8 +74,27 @@ async function fixture(t, description = 'private note') {
   const headers = [{ id: 'planner' }, { id: 'existing' }, { id: 'child', origin: 'subagent' }, { id: 'archived' }]
   const workspace = { id: 'w', path: dir, getSessionHeaders: () => headers }
   const created = [], renamed = [], dispose = [], tools = new Map()
+  const events = {}, agents = new Map()
+  agents.list = () => [...agents.values()]
+  function start(id, preset = 'standard', status = 'offline') {
+    const agent = { id, status, ctx: { preset, skills: {
+      registerProvider(factory) {
+        assert.equal(agent.provider, undefined)
+        const control = new AbortController()
+        agent.provider = factory({ signal: control.signal, invalidate() { agent.changed = true } })
+        return () => { control.abort(); delete agent.provider }
+      },
+    } } }
+    agents.set(id, agent)
+    events['agent/created']?.({ agent })
+    return agent
+  }
+  start('planner', 'spec-planner')
+  start('existing', 'standard', 'running')
   let provider, handler
   const ctx = {
+    on(event, fn) { events[event] = fn },
+    agentPresets: { composedPreset: scope => scope.preset },
     provide(name, service) { this[name] = service },
     effect(fn) { dispose.push(fn()) },
     sessionController: {
@@ -82,11 +102,12 @@ async function fixture(t, description = 'private note') {
         created.push(options)
         const id = 'session-' + created.length
         headers.push({ id })
+        start(id, options.agentPreset)
         return { sessionId: id }
       },
       async rename(options) { renamed.push(options) },
     },
-    agents: new Map([['existing', { status: 'running' }]]),
+    agents,
     skills: { registerProvider(factory) { assert.equal(typeof factory, 'function') } },
     tools: { register(tool) { tools.set(tool.name, tool) } },
     systemPrompt: { context(source) { provider = source } },
@@ -112,7 +133,8 @@ async function fixture(t, description = 'private note') {
   const { tasks: [original] } = await api({ action: 'scaffold', task: {
     title: 'Import', changeId: change.change_id, workspaceId: 'w', goal: 'CSV', description,
   } })
-  return { ctx, created, renamed, api, table, original, context: id => provider.text({ session: { id } }),
+  return { ctx, created, renamed, api, table, original, start, events, dir, headers,
+    context: id => provider.text({ session: { id } }),
     call: (name, args = {}, id = 'planner', signal = new AbortController().signal) =>
       tools.get('spec_' + name).execute({ ...change, ...args }, { agent: { id }, signal }) }
 }
@@ -127,6 +149,134 @@ test('a fresh change stays read-only until its Planner binds and becomes visible
   assert.deepEqual((await api()).tasks[0].sessionIds, ['planner'])
   assert.match(context('planner'), /openspec\/changes\/add-import/)
 })
+
+test('Workers follow spawn, existing assignments, role changes, UI unlink and external archiving', async t => {
+  const { ctx, api, start, call, events, context, dir, headers } = await fixture(t)
+  const existing = ctx.agents.get('existing')
+  assert.equal(existing.provider, undefined)
+  await call('assign', { role: 'Planner' })
+  assert.equal(ctx.agents.get('planner').provider, undefined)
+  const { session_id } = await call('spawn', { role: 'Developer' })
+  const developer = ctx.agents.get(session_id)
+  assert.ok(developer.provider)
+  assert.match(context(session_id), /openspec-apply-change/)
+  await call('assign', { role: 'Reviewer', session_id: existing.id, instructions: 'Check CSV' })
+  assert.ok(existing.provider)
+  assert.match(context(existing.id), /openspec-verify-change/)
+  assert.match(context(existing.id), /Check CSV/)
+  const second = await api({ action: 'scaffold', task: {
+    title: 'Export', changeId: 'add-export', workspaceId: 'w', goal: 'CSV', sessionIds: [existing.id],
+    members: [{ sessionId: existing.id, role: 'Developer' }],
+  } })
+  assert.ok(existing.changed)
+  const entries = JSON.parse(context(existing.id).split('\n').at(-1))
+  assert.equal(entries.length, 2)
+  assert.match(entries.find(e => e.openspec.change_id === 'add-import').role_guidance, /verify-change/)
+  assert.match(entries.find(e => e.openspec.change_id === 'add-export').role_guidance, /apply-change/)
+  const task = second.tasks.find(item => item.changeId === 'add-export')
+  await api({ action: 'save', task: { ...task, members: [], sessionIds: [] } })
+  assert.ok(existing.provider)
+  assert.doesNotMatch(context(existing.id), /apply-change/)
+  await call('assign', { role: 'Tester', session_id: existing.id })
+  assert.match(context(existing.id), /coverage gaps/)
+  ctx.workspaceRegistry.archivedSessionIds.push(existing.id)
+  await api()
+  assert.equal(existing.provider, undefined)
+  ctx.workspaceRegistry.archivedSessionIds.pop()
+  const replacement = start(existing.id)
+  events['agent/disposed']({ agent: existing })
+  assert.ok(replacement.provider)
+  headers.find(h => h.id === replacement.id).origin = 'subagent'
+  await api()
+  assert.equal(replacement.provider, undefined)
+  const folder = join(dir, 'openspec', 'changes')
+  await mkdir(join(folder, 'archive'), { recursive: true })
+  await rename(join(folder, 'add-import'), join(folder, 'archive', '2026-12-01-add-import'))
+  const result = await events['agent/pre-step']({ agent: developer, messages: [{}] }, () => 'continued')
+  assert.equal(result, 'continued')
+  assert.equal(developer.provider, undefined)
+  assert.equal(context(developer.id), '')
+})
+
+test('a Host restart restores linked Workers and drops scopes on agent disposal and plugin unload', async t => {
+  const { ctx, call } = await fixture(t)
+  await call('assign', { role: 'Developer', session_id: 'existing' })
+  const live = ctx.agents.get('existing')
+  const attached = new Set()
+  const agent = { id: live.id, ctx: { preset: 'standard', skills: {
+    registerProvider(fn) {
+      attached.add(fn)
+      return () => attached.delete(fn)
+    },
+  } } }
+  const events = {}, disposers = []
+  await board({ ...ctx, agents: { list: () => [agent] },
+    effect(fn) { disposers.push(fn()) }, on(name, fn) { events[name] = fn } })
+  assert.equal(attached.size, 1)
+  events['agent/disposed']({ agent })
+  assert.equal(attached.size, 0)
+  events['agent/created']({ agent })
+  assert.equal(attached.size, 1)
+  for (const dispose of disposers.reverse()) await dispose()
+  assert.equal(attached.size, 0)
+})
+
+test('installed DSH isolates Worker skills, prioritizes local skills and refreshes role changes',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+    const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+    const { Context } = require('@deepseek-ai/cordis')
+    const { SkillRegistry } = require('@deepseek-ai/dsh-skill')
+    const { createScope, bindScopeParent } = require('@deepseek-ai/dsh-scope')
+    const ctx = new Context()
+    new SkillRegistry(ctx)
+    const parent = {}, scopes = []
+    const agents = ['dev', 'review', 'other'].map(id => {
+      const agent = { id }
+      bindScopeParent(agent, parent)
+      const scope = createScope(ctx, agent)
+      scopes.push(scope)
+      agent.ctx = scope.ctx
+      return agent
+    })
+    const [dev, review, other] = agents
+    const roles = { dev: ['Developer'], review: ['Reviewer'] }
+    const explore = 'openspec-explore', verify = 'openspec-verify-change', apply = 'openspec-apply-change'
+    const entries = [explore, verify, apply, 'openspec', 'openspec-archive-change', 'openspec-sync-specs']
+      .map(name => ({ name, description: name, source: 'bundled', provider: 'spec-board-openspec', rank: 600,
+        locator: name, invocation: { modelInvocable: true, userInvocable: true } }))
+    let dispose
+    const sync = installWorkers({
+      agents: { list: () => agents }, agentPresets: { composedPreset: () => 'standard' },
+      on() {}, effect(fn) { dispose = fn() },
+    }, { provider: () => ({ name: 'spec-board-openspec', list: async () => entries,
+      get: async entry => ({ ...entry, content: 'CLI' }) }) }, () => ({ roles: id => roles[id] }))
+    const list = async scope => (await ctx.skills.list({ scope })).map(item => item.name).sort()
+    try {
+      sync()
+      assert.deepEqual(await list(dev), [apply, explore, verify])
+      assert.deepEqual(await list(review), [explore, verify])
+      assert.equal(await ctx.skills.get(apply, { scope: review }), undefined)
+      for (const scope of [other, parent, undefined]) assert.deepEqual(await list(scope), [])
+      const project = { ...entries[0], provider: 'project', rank: 100, source: 'project-dsh' }
+      review.ctx.skills.registerProvider(() => ({ name: 'project', list: async () => [project],
+        get: async entry => ({ ...entry, content: 'Project' }) }))
+      assert.equal((await ctx.skills.get(explore, { scope: review })).content, 'Project')
+      roles.dev = ['Reviewer', 'developer']
+      sync()
+      assert.deepEqual(await list(dev), [apply, explore, verify])
+      roles.dev = ['Tester']
+      sync()
+      assert.deepEqual(await list(dev), [explore, verify])
+      roles.review = []
+      sync()
+      assert.deepEqual(await list(review), [explore])
+      dispose()
+      assert.deepEqual(await list(dev), [])
+    } finally {
+      dispose()
+      for (const scope of scopes) await scope.dispose()
+    }
+  })
 
 test('Planner and the UI share one change, directional contacts and live context without sending messages', async t => {
   const { call, api, context, created, renamed, original } = await fixture(t)

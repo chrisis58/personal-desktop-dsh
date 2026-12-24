@@ -31,11 +31,13 @@ async function machine(t, { external, broken, fail, transient } = {}) {
       if (transient && inits.length === 1) {
         throw Object.assign(new Error('init failed'), { stderr: 'Insufficient permissions to write' })
       }
-      const folder = join(options.cwd, '.agents', 'skills', 'openspec-explore')
-      await mkdir(folder, { recursive: true })
-      await writeFile(join(folder, 'SKILL.md'), [
-        '---', 'name: openspec-explore', 'description: Explore', '---', 'CLI instructions',
-      ].join('\r\n'))
+      for (const name of ['openspec-explore', 'openspec-verify-change']) {
+        const folder = join(options.cwd, '.agents', 'skills', name)
+        await mkdir(folder, { recursive: true })
+        await writeFile(join(folder, 'SKILL.md'), [
+          '---', 'name: ' + name, 'description: Example', '---', 'CLI instructions',
+        ].join('\r\n'))
+      }
     },
   })
   t.after(cli.dispose)
@@ -62,7 +64,11 @@ test('local detection is offline, explicit installs coalesce and skills load fro
   const [entries] = await Promise.all([provider.list({}), provider.list({})])
   assert.equal(inits.length, 1)
   const [{ args, options }] = inits
-  assert.deepEqual(args, ['init', '--tools', 'agents', '--profile', 'core', '--scope', 'project'])
+  assert.deepEqual(args, ['init', '--tools', 'agents', '--profile', 'custom', '--scope', 'project'])
+  assert.deepEqual(entries.map(entry => entry.name), ['openspec-explore', 'openspec-verify-change'])
+  const profile = JSON.parse(await readFile(join(options.cwd, 'home', 'openspec', 'config.json')))
+  assert.equal(profile.profile, 'custom')
+  assert.ok(profile.workflows.includes('verify'))
   assert.notEqual(options.cwd, process.cwd())
   assert.equal(options.env.XDG_CONFIG_HOME, join(options.cwd, 'home'))
   assert.equal(entries[0].name, 'openspec-explore')

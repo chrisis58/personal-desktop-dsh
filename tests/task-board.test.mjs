@@ -699,7 +699,7 @@ test('old links stay quiet, member edits survive reopening, unlink and delete wi
 function route(storageDomain, systemPrompt, workspaceRegistry) {
   let handler, provider
   const dispose = []
-  const ready = apply({ storageDomain, workspaceRegistry, provide() {},
+  const ready = apply({ storageDomain, workspaceRegistry, provide() {}, on() {}, agents: { list: () => [] },
     systemPrompt: systemPrompt ?? { context(source) { provider = source } },
     connection: { fetch: { register: route => { handler = route.fetch; return () => {} } } },
     effect(fn) { dispose.push(fn()) },

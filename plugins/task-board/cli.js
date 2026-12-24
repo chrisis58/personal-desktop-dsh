@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,8 +8,11 @@ import { binaryPath, installBinary, latestRelease, newer } from './binary.js'
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
 const system = windows ? process.env.SystemRoot : '/'
-const workflows = ['openspec', 'openspec-explore', 'openspec-propose', 'openspec-apply-change',
-  'openspec-update-change', 'openspec-sync-specs', 'openspec-archive-change']
+const workflows = {
+  explore: 'openspec-explore', propose: 'openspec-propose', apply: 'openspec-apply-change',
+  update: 'openspec-update-change', sync: 'openspec-sync-specs', archive: 'openspec-archive-change',
+  verify: 'openspec-verify-change',
+}
 
 // PATH installs may be .cmd shims. Run standalone binaries directly, including
 // when DSH started before the Windows user PATH was updated.
@@ -46,12 +49,22 @@ async function probe(execute, path) {
 // relative resources next to SKILL.md and isolate init from real projects.
 async function generate(execute, command, version, root) {
   const home = join(root, 'home')
-  const args = ['init', '--tools', 'agents', '--profile', 'core']
+  // Verify is optional in the CLI. Select it without changing the user's profile.
+  const config = join(home, 'openspec')
+  await mkdir(config, { recursive: true })
+  await writeFile(join(config, 'config.json'), JSON.stringify({ profile: 'custom', workflows: Object.keys(workflows) }))
+  const args = ['init', '--tools', 'agents', '--profile', 'custom']
   if (Number(version.split('.')[0]) >= 2) args.push('--scope', 'project')
-  await execute(command, args, { cwd: root, timeout: 15000,
-    env: { HOME: home, USERPROFILE: home, APPDATA: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home } })
+  const options = { cwd: root, timeout: 15000, env: { HOME: home, USERPROFILE: home, APPDATA: home,
+    LOCALAPPDATA: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home } }
+  try {
+    await execute(command, args, options)
+  } catch (error) {
+    if (!/profile|workflows?/i.test(error.stderr ?? '')) throw error
+    await execute(command, args.map(arg => arg === 'custom' ? 'core' : arg), options)
+  }
   const entries = []
-  for (const name of workflows) {
+  for (const name of ['openspec', ...Object.values(workflows)]) {
     const dir = join(root, '.agents', 'skills', name)
     const path = join(dir, 'SKILL.md')
     const text = await readFile(path, 'utf8').catch(() => '')

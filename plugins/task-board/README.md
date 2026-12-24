@@ -21,7 +21,25 @@
 
 Spec Planner 通过 DSH 的 `skill` 工具按需加载 OpenSpec 官方技能。讨论需求用 `openspec-explore`，确认提案后用 `openspec-propose` 创建变更。实施和归档分别对应 `openspec-apply-change`、`openspec-archive-change`。
 
-项目的 `.dsh/skills/`、`.agents/skills/` 和用户技能优先。首次列出本地 Planner 技能时，如果 CLI 可用，插件会在隔离的临时目录运行 `openspec init --tools agents --profile core`，用本机 CLI 生成的官方技能补充缺项。不会初始化当前项目或改写已有技能。临时文件在插件卸载时清理。未检测到 CLI 或生成失败时，已有技能仍可用，Planner 会参考项目文件并说明验证限制。
+项目的 `.dsh/skills/`、`.agents/skills/` 和用户技能优先。首次列出本地 Planner 或 Worker 技能时，插件在临时目录用 CLI 生成核心工作流和可选的 Verify 工作流，按需读取正文。所有会话共用同一份临时文件，插件卸载时清理。不会初始化当前项目或改写用户的 OpenSpec 配置。CLI 缺失或不支持 Verify 时，可以直接对照变更文档检查实现，说明未验证的部分。
+
+### 隐式 Worker
+
+把普通会话关联到活跃 Change 即可。手动关联、`spec_assign` 和 `spec_spawn` 均生效，不需要切换预设。建议使用自带 `skill` 工具的 Standard。看板按成员角色向该会话补充以下官方技能，并在每个 Change 的上下文中提供默认行为指引。填写成员指令可以细化或调整默认行为。
+
+| 角色 | 看板补充的工作流 | 默认行为 |
+| --- | --- | --- |
+| Developer | Explore、Apply、Verify | 只实施分配项，测试后勾选对应条目，报告证据与阻塞 |
+| Reviewer | Explore、Verify | 对照代码、测试和规范独立审查，默认不改实现或勾选清单 |
+| Tester | Explore、Verify | 从规范场景设计测试，报告预期、实际结果和覆盖缺口 |
+| Architect、Designer | Explore、Verify | 分别评估架构取舍和交互体验，先给出建议 |
+| 其他角色或未指定 | Explore、Verify | 按成员指令行动，职责不清时先确认 |
+
+同一会话参与多个 Change 时，技能目录取并集，角色指引按 Change 分开。角色名按英文匹配，忽略大小写。真正的 Spec Planner 预设保留完整核心工作流、Verify 和团队管理工具。仅填写 Planner 角色不会获得这些额外能力。
+
+这是对看板补充技能的筛选，不限制项目、用户已有的技能或 Shell 权限。角色变化后技能目录随之更新。解除最后一个关联、会话归档或变更归档后，看板撤销补充技能。外部归档在看板刷新或关联会话收到新消息时识别。DSH 重启后根据关联记录恢复，已写入历史消息的内容保留。
+
+### Planner 协作技能
 
 下面四个协作技能随插件安装，仅由 Spec Planner 预设额外加载。可直接用自然语言描述需求，或在会话中用 `/技能名` 指定。
 

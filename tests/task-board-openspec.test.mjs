@@ -21,12 +21,23 @@ async function fixture(t) {
   const table = new Map()
   table.put = (id, value) => table.set(id, value)
   const board = createBoard(table)
-  const { request } = createCatalog(board, registry)
+  const catalog = createCatalog(board, registry)
+  const { request } = catalog
   const changes = join(root, 'a', 'openspec', 'changes')
-  return { root, table, board, registry, changes, dir: join(changes, draft.changeId), request,
+  return { root, table, board, registry, changes, dir: join(changes, draft.changeId), request, catalog,
     context: () => board.context('dev', registry),
     create: extra => request({ action: 'scaffold', task: { ...draft, ...extra } }) }
 }
+
+test('a Worker inbox refresh retires missing changes without clearing other workspaces', async t => {
+  const { catalog, board, create, dir, registry } = await fixture(t)
+  await create(settings)
+  await create({ ...settings, workspaceId: 'b', members: [{ sessionId: 'dev', role: 'Tester' }] })
+  assert.deepEqual(board.roles('dev', registry).sort(), ['Developer', 'Tester'])
+  await rm(dir, { recursive: true })
+  await catalog.refreshWorkspaces(new Set(['a']))
+  assert.deepEqual(board.roles('dev', registry), ['Tester'])
+})
 
 test('external changes refresh independently by workspace, including checklists and plain text specs', async t => {
   const { root, dir, table, request, create } = await fixture(t)
