@@ -713,6 +713,77 @@ function route(storageDomain, systemPrompt, workspaceRegistry) {
   }
 }
 
+test('session metadata shares one read, follows assignments, and never opens the board or scans per row', async t => {
+  const workspace = await project(t)
+  const table = makeTable()
+  const api = route({ async open() { return { table: () => table, close() {} } } }, undefined, workspace)
+  await api.ready
+  t.after(api.close)
+  const { tasks: [change] } = await (await api.call(createChange(collaboration))).json()
+  const original = workspace.list
+  let scans = 0
+  workspace.list = function () { scans++; return original.call(this) }
+  const load = async () => (await api.call({ action: 'sessionMeta' })).json()
+  const first = await load()
+  assert.deepEqual(first.links[0], { sessionId: 'dev', workspaceId: 'w', changeId: 'add-import', title: 'Import', role: 'Developer' })
+  assert.equal(first.links[2].role, '')
+  assert.equal(scans, 0)
+  assert.doesNotMatch(JSON.stringify(first), /contacts|instructions|sharedPrompt|description/)
+
+  const registry = slots(), events = new Map(), calls = []
+  const browser = {
+    setInterval(fn) { events.set('timer', fn); return 1 },
+    clearInterval(id) { assert.equal(id, 1); events.delete('timer') },
+    addEventListener(key, fn) { events.set(key, fn) },
+    removeEventListener(key, fn) { assert.equal(events.get(key), fn); events.delete(key) },
+  }
+  browser.document = browser
+  let subscribe, factory, response = first
+  browser.__ModuleLoader__ = { load(entry) { factory = entry.factory } }
+  const code = await readFile(new URL('../plugins/task-board/client.js', import.meta.url), 'utf8')
+  new Function('window', 'fetch', code)(browser, async (_, init) => {
+    calls.push(JSON.parse(init.body))
+    return Response.json(response)
+  })
+  factory(() => ({
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useSyncExternalStore(fn, read) { subscribe = fn; return read() },
+  })).apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} } })
+  const entry = registry.entries.get('threadShelves.sessionMeta')
+  assert.equal(entry.options.id, 'spec-board')
+  const row = (sessionId, workspaceId = 'w') => entry.fn({ sessionId, workspaceId })
+  assert.equal(row('dev'), null)
+  const dispose = subscribe(() => {})
+  const other = subscribe(() => {})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [{ action: 'sessionMeta' }])
+  assert.equal(row('dev').props.title, 'add-import · Import · Developer')
+  assert.equal(row('test').props.title, 'add-import · Import')
+  assert.equal(row('dev', 'moved'), null)
+  assert.equal(row('unlinked'), null)
+  response = { links: [...first.links, { ...first.links[0], changeId: 'second', title: 'Second', role: 'Tester' }] }
+  await events.get('focus')()
+  assert.equal(row('dev').props.title, 'add-import · Import · Developer\nsecond · Second · Tester')
+  assert.deepEqual(row('dev').children[2].children, ['+1'])
+  assert.equal(scans, 0)
+
+  const revised = plugin.__test.unlink(change, 'dev')
+  revised.members = [{ sessionId: 'review', role: 'Architect' }]
+  assert.equal((await api.call({ action: 'save', task: revised })).status, 200)
+  response = await load()
+  browser.hidden = true
+  await events.get('timer')()
+  assert.equal(calls.length, 2)
+  browser.hidden = false
+  await events.get('visibilitychange')()
+  assert.equal(row('dev'), null)
+  assert.equal(row('review').props.title, 'add-import · Import · Architect')
+  dispose()
+  assert.ok(events.has('timer'))
+  other()
+  assert.equal(events.size, 0)
+})
+
 test('host and context share one open domain, no automatic task creation, disposal closes storage', async t => {
   let opens = 0, closes = 0
   const table = makeTable()

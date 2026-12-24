@@ -37,6 +37,7 @@ test('a Worker inbox refresh retires missing changes without clearing other work
   await rm(dir, { recursive: true })
   await catalog.refreshWorkspaces(new Set(['a']))
   assert.deepEqual(board.assignments('dev', registry).map(item => item.role), ['Tester'])
+  assert.deepEqual(board.sessionMeta().filter(link => link.sessionId === 'dev').map(link => link.workspaceId), ['b'])
 })
 
 test('external changes refresh independently by workspace, including checklists and plain text specs', async t => {

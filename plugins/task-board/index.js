@@ -156,6 +156,20 @@ export function createBoard(table) {
       for (const record of rescanned) live.delete(record.id)
       for (const [id, data] of changes) live.set(id, data)
     },
+    // Read the last completed discovery without walking projects or refreshing
+    // agent skills. The sidebar matches both ids against its live workspace list.
+    sessionMeta() {
+      const links = []
+      const tasks = Array.from(live.keys(), id => table.get(id)).filter(Boolean)
+      tasks.sort((a, b) => b.updatedAt - a.updatedAt || a.changeId.localeCompare(b.changeId))
+      for (const { id, workspaceId, changeId, members, sessionIds } of tasks) {
+        const roles = new Map(members.map(m => [m.sessionId, m.role]))
+        for (const sessionId of sessionIds) {
+          links.push({ sessionId, workspaceId, changeId, title: live.get(id).title, role: roles.get(sessionId) || '' })
+        }
+      }
+      return links
+    },
     linkedWorkspaces(id) {
       const ids = new Set()
       for (const task of bySession.get(id)?.values() ?? []) if (task.changeId) ids.add(task.workspaceId)
@@ -388,8 +402,11 @@ export async function apply(ctx) {
           const status = await cli.request(input.action, input.version)
           return Response.json(status, { headers: { 'Cache-Control': 'no-store' } })
         }
-        const { catalog } = await getBoard()
+        const { board, catalog } = await getBoard()
         if (closed) return new Response(null, { status: 503 })
+        if (input?.action === 'sessionMeta') {
+          return Response.json({ links: board.sessionMeta() }, { headers: { 'Cache-Control': 'no-store' } })
+        }
         if (input?.action === 'registerRoles') await roles.register()
         const result = await catalog.request(input?.action === 'registerRoles' ? undefined : input)
         if (result.tasks) result.roleLibrary = roles.status()

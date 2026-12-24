@@ -290,6 +290,55 @@ window.__ModuleLoader__.load({
       return response.json()
     }
 
+    // One lightweight read per visible sidebar, including changes made by
+    // Planner tools in other sessions. Never mount the board or scan per row.
+    function sessionMetaStore() {
+      const listeners = new Set()
+      let index = new Map(), pending, timer
+      async function refresh() {
+        if (pending || !listeners.size || window.document.hidden) return
+        const token = pending = {}
+        try {
+          const { links } = await request({ action: 'sessionMeta' })
+          if (pending !== token) return
+          const next = new Map()
+          for (const link of links) {
+            if (!next.has(link.sessionId)) next.set(link.sessionId, [])
+            next.get(link.sessionId).push(link)
+          }
+          for (const [id, rows] of next) {
+            const previous = index.get(id)
+            if (previous && JSON.stringify(previous) === JSON.stringify(rows)) next.set(id, previous)
+          }
+          index = next
+          for (const notify of listeners) notify()
+        } catch {
+          // An older or restarting Host may not expose this optional read yet.
+        } finally {
+          if (pending === token) pending = undefined
+        }
+      }
+      function subscribe(notify) {
+        listeners.add(notify)
+        if (listeners.size === 1) {
+          refresh()
+          timer = window.setInterval(refresh, 10000)
+          window.addEventListener('focus', refresh)
+          window.document.addEventListener('visibilitychange', refresh)
+        }
+        return () => {
+          listeners.delete(notify)
+          if (listeners.size) return
+          pending = undefined
+          index = new Map()
+          window.clearInterval(timer)
+          window.removeEventListener('focus', refresh)
+          window.document.removeEventListener('visibilitychange', refresh)
+        }
+      }
+      return { subscribe, get: id => index.get(id) }
+    }
+
     function controller(ctx, send = request) {
       const view = createView()
       let generation = 0, scanning = false
@@ -366,6 +415,21 @@ window.__ModuleLoader__.load({
           strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
           h('path', { d: 'M8 8v8m4-8v5m4-5v3' }))
+      }
+
+      const metadata = sessionMetaStore()
+      function SessionMeta({ sessionId, workspaceId }) {
+        const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
+        const matches = links?.filter(link => link.workspaceId === workspaceId)
+        if (!matches?.length) return null
+        const { changeId, role } = matches[0]
+        const title = matches.map(link => [link.changeId, link.title !== link.changeId && link.title, link.role]
+          .filter(Boolean).join(' · ')).join('\n')
+        return h('span', { className: 'tb-session-meta', title },
+          h(BoardIcon, { size: 12 }),
+          h('span', { className: 'tb-session-change', dir: 'ltr' }, changeId),
+          matches.length > 1 && h('span', { className: 'tb-session-more' }, '+' + (matches.length - 1)),
+          role && h('span', { className: 'tb-session-role' }, role))
       }
 
       // Let the shared menu render and dismiss the row, including keyboard
@@ -861,6 +925,7 @@ window.__ModuleLoader__.load({
       if (ready) {
         slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
         slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
+        slot({ name: 'threadShelves.sessionMeta', id: 'spec-board', order: 10 }, SessionMeta)
         registerSessionMenu()
       }
       // Both sidebar-compact and the standard shell render this entry.
@@ -874,6 +939,31 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
+.tb-session-meta {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+.tb-session-meta > svg, .tb-session-more { flex: none; }
+.tb-session-change, .tb-session-role {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tb-session-role {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  max-width: 45%;
+  margin-inline-start: auto;
+  padding-inline: 5px;
+  line-height: 16px;
+  border-radius: 4px;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
 .tb-root {
   --tb-text: var(--dsw-alias-label-primary);
   --tb-sub: var(--dsw-alias-label-secondary);

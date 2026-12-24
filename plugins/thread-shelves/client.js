@@ -1196,6 +1196,7 @@ window.__ModuleLoader__.load({
 .ts-row {
   position: relative;
   flex: none;
+  min-width: 0;
   border-inline: var(--dsh-sidebar-paint-inset, 3px) solid transparent;
   border-radius: var(--dsw-radius-md, 8px);
   background-clip: padding-box;
@@ -1257,7 +1258,22 @@ window.__ModuleLoader__.load({
 .ts-lead-line { width: 16px; display: flex; align-items: center; justify-content: center; }
 .ts-lead-line-top { height: 24px; }
 .ts-lead-line-bottom { height: 20px; }
-.ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+/* DSH keeps display:contents anchors even when all providers return null.
+   Put the gap on the title so an empty metadata line takes zero space. */
+.ts-body > .ts-title-row { margin-top: 2px; }
+.ts-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-height: 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  font-size: 11px;
+  line-height: 18px;
+}
 .ts-line-top { display: flex; align-items: center; gap: 6px; min-height: 24px; min-width: 0; }
 .ts-ws-name {
   flex: 1 1 auto;
@@ -2296,7 +2312,7 @@ window.__ModuleLoader__.load({
 
       const rowCtx = {
         t, now, currentId, openRow, settleRow, unsettleRow, wakeRow, togglePin, archiveRow, setMenu,
-        getTriggerProps,
+        getTriggerProps, renderSlot,
         styleForWorkspace: styleOf,
         busySet,
       }
@@ -2899,7 +2915,7 @@ window.__ModuleLoader__.load({
         }, h(ArchiveIcon)))
       }
 
-      // Only active work uses the two-line card; the parking shelves stay compact.
+      // Only active work can show additional metadata. Parking shelves stay compact.
       const compact = shelf !== 'working'
       // The row's open button is already its keyboard focus stop. The trigger
       // stays programmatically focusable for the shared menu's focus contract
@@ -2984,6 +3000,10 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'ts-title' }, title),
                 row.pinned && h('span', { className: 'ts-pin', 'aria-hidden': true }, h(PinIcon, { filled: true })),
               ),
+              !row.blank && ctx.renderSlot && h('span', { className: 'ts-session-meta' },
+                ctx.renderSlot('threadShelves.sessionMeta', {
+                  sessionId: row.id, workspaceId: row.workspaceId, shelf, selected: row.id === currentId, compact,
+                })),
             ),
           ),
         h('span', { className: 'ts-actions' }, actions),
@@ -3520,7 +3540,10 @@ window.__ModuleLoader__.load({
           // The key is the page's `main` key. While such a page is active the
           // shelves stand down and the page renders in their place; a component
           // that returns null is a valid "hide the list" claim.
-          children: { 'threadShelves.sidebar': { kind: 'keyed', scope: 'root' } },
+          children: {
+            'threadShelves.sidebar': { kind: 'keyed', scope: 'root' },
+            'threadShelves.sessionMeta': { kind: 'list', scope: 'root', inline: true },
+          },
           inject: () => ({
             readingStore: ctx.get('uiSession.sessionStatus')?.reading?.state,
             open: (sessionId) => {

@@ -130,6 +130,8 @@ check('one slot registration', registrations.length, 1)
 check('slot name', registrations[0].options.name, 'sidebar.workspaces')
 check('slot priority', registrations[0].options.priority, -1000)
 check('slot locale', registrations[0].options.locale, 'threadShelves')
+check('inline metadata is a shared ordered list', registrations[0].options.children['threadShelves.sessionMeta'],
+  { kind: 'list', scope: 'root', inline: true })
 check('component type', typeof registrations[0].component, 'function')
 check('no storage write after apply', [...store.keys()], [])
 check('styles: installed once for the plugin lifetime', styles.size, 1)
@@ -194,7 +196,12 @@ const workspaceState = {
   pinnedSessionIds: [],
 }
 const opened = []
+const metadata = []
 const tree = registrations[0].component({
+  renderSlot(name, props) {
+    metadata.push([name, props])
+    return props.sessionId === 'session-one' ? React.createElement('span', { title: 'Change' }) : null
+  },
   useSessions: (selector) => selector(sessionList),
   useSessionStatus: (selector) => selector(new Map()),
   useWorkspaces: (selector) => selector(workspaceState),
@@ -215,6 +222,11 @@ function elements(node, predicate, found = []) {
 const rows = elements(tree, (node) => node.props && node.props.className === 'ts-row')
 check('styles: reopening the rail does not mount an inline stylesheet', elements(tree, node => node.type === 'style').length, 0)
 const rowOf = (id) => rows.find((node) => node.props['data-id'] === id)
+check('metadata: only real sessions, minimal public props', metadata.sort((a, b) => a[1].sessionId.localeCompare(b[1].sessionId)),
+  ['session-one', 'session-two'].map(sessionId =>
+  ['threadShelves.sessionMeta', { sessionId, workspaceId: 'workspace-one', shelf: 'working', selected: false, compact: false }]))
+const openButton = elements(rowOf('session-one'), node => node.props?.className === 'ts-open')[0]
+check('metadata: inside the existing button with the title', elements(openButton, node => node.props?.title === 'Change').length, 1)
 check('menu: all shelf rows render', rows.map((node) => node.props['data-id']).sort(),
   ['session-draft', 'session-one', 'session-two'])
 check('menu: only named Sessions bind a target',
@@ -369,7 +381,7 @@ function mountSidebar(attachQueues, runEffects = false) {
   })
   const { component, options } = registrations.at(-1)
   return function render({ phase = 'ready', workspacePhase = 'ready', present = true, updatedAt = old, status = {}, turn,
-    pinned = false, archived = false, open = () => {} } = {}) {
+    pinned = false, archived = false, open = () => {}, renderSlot } = {}) {
     cursor = 0
     effects = []
     const id = 'session-one'
@@ -382,7 +394,7 @@ function mountSidebar(attachQueues, runEffects = false) {
       useSessionStatus: select => select(new Map([[id, status]])),
       useWorkspaces: select => select({ ...workspaceState, phase: workspacePhase,
         pinnedSessionIds: pinned ? [id] : [], archivedSessionIds: archived ? [id] : [] }),
-      open, t: key => key, wide: true,
+      open, t: key => key, wide: true, renderSlot,
     })
     if (attachQueues) attachQueues(output)
     const cleanups = effects.map(effect => effect()).filter(fn => typeof fn === 'function')
@@ -412,6 +424,22 @@ function mountSidebar(attachQueues, runEffects = false) {
 
 const id = 'session-one'
 const record = () => persisted()[id]
+
+{
+  store.clear()
+  const sidebar = mountSidebar()
+  const calls = []
+  const renderSlot = (_, props) => calls.push(props.shelf)
+  sidebar({ updatedAt: recent, renderSlot }).action('settle')
+  const settled = sidebar({ updatedAt: recent, renderSlot })
+  check('metadata: compact settled', settled.shelf, 'settled')
+  settled.action('unsettle')
+  sidebar({ updatedAt: recent, renderSlot }).action('snooze')
+  sidebar({ updatedAt: recent }).choose(future)
+  check('metadata: compact snooze', sidebar({ updatedAt: recent, renderSlot }).shelf, 'snoozed')
+  check('metadata: only working cards invoke providers', calls, ['working', 'working'])
+  store.clear()
+}
 
 // Exercise the actual menu, including click-time deadlines and editor storage.
 {

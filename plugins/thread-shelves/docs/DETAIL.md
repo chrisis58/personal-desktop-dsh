@@ -63,9 +63,9 @@ updates when the displayed value changes. Snoozed and Settled rows stay single-l
 status dot, title, and the wake time or settle age — to keep the parking shelves space-efficient. In both
 forms the row actions replace the right-hand slot on hover or when a row button has keyboard focus.
 Returning focus to the row after **Mark unread** leaves the completion dot and label visible.
-The row height stays fixed, and compact titles truncate before the two buttons.
+Active cards can show one extra line of metadata. Compact titles truncate before the two buttons.
 
-Right-clicking any named Session row — two-line or compact — opens the app's shared Session context menu,
+Right-clicking any named Session row opens the app's shared Session context menu,
 including the native Pin, Rename, Mark unread/read, Fork, Copy Session ID, and Archive actions plus actions
 contributed by other plugins. With keyboard focus on the row's open button, Shift+F10 opens the same menu.
 Blank New session drafts have no Session to target, so they keep the browser's native context behavior.
@@ -224,6 +224,29 @@ Since 1.1.1, `ctx.threadShelves.useWorkspaceList()` returns the Host workspace s
 A Client plugin that injects `threadShelves` can call `ctx.threadShelves.useCatalog()` from a React component. The hook returns `ready`, `workspaces`, a `rows` Map keyed by Session id, `open(id)`, and `change(id, action, until?)`. Supported actions are `settle`, `unsettle`, `snooze` (absolute milliseconds or zero for manual wake), and `wake`. Archived sessions cannot be changed here.
 
 The hook covers all workspaces and ignores sidebar search and animation delays. It shares the sidebar lifecycle store, including deadline processing when the task board replaces the entire sidebar. Consumers should keep links to temporarily missing rows. The board owns its task records and never imports the session list as tasks.
+
+## Session metadata
+
+Starting with 1.2.1, client plugins can register inline content in the ordered
+`threadShelves.sessionMeta` list. Its root-scoped entries receive `sessionId`,
+`workspaceId` (possibly undefined while loading), `shelf`, `selected` and `compact`.
+The slot appears below the title in both active queues and matching search
+results (`shelf === 'working'`, `compact === false`). Drafts and parked rows skip it.
+
+```js
+ctx.slots.inject('threadShelves.sessionMeta', () => ctx.slots.register(
+  { name: 'threadShelves.sessionMeta', id: 'my-plugin', order: 20 },
+  ({ sessionId, workspaceId }) => {
+    const label = useLabel(sessionId, workspaceId)
+    return label ? <span title={label}>{label}</span> : null
+  },
+))
+```
+
+The line lives inside the row's open button. Return read-only inline content
+that fits in 18px and can shrink horizontally. Return `null` to contribute
+nothing. When all entries are empty, the card keeps its original height.
+Share data across rows to avoid a request per session.
 
 ## Page takeover: `threadShelves.sidebar`
 
