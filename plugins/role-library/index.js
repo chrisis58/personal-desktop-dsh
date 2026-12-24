@@ -87,9 +87,10 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
     name: 'local-role-library:focus', order: 490, interpolate: false,
     text({ session }) {
       if (!session || closed) return ''
+      // Keep the stored field and Host API compatible with existing roles and integrations.
       const entries = assignments(session.id).map(({ source, context, role }) =>
-        ({ source, context, role: role.name, focus: role.focus }))
-      return entries.length ? 'Current role focus by assignment. Use only the relevant context.\n' + JSON.stringify(entries) : ''
+        ({ source, context, role: role.name, role_prompt: role.focus }))
+      return entries.length ? 'Role prompts by assignment. Apply only the prompts relevant to the current task.\n' + JSON.stringify(entries) : ''
     },
   })
 

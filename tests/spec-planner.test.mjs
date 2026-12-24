@@ -187,6 +187,20 @@ test('registering suggested roles activates existing links and subsequent skill 
   assert.deepEqual([...table], before)
 })
 
+test('Spec Planner keeps its preset while ordinary Planner members receive role prompts and skills', async t => {
+  const { ctx, call, focus, context } = await fixture(t)
+  assert.equal(focus('planner'), '')
+  await call('assign', { role: 'Planner' })
+  assert.match(context('planner'), /"role":"Planner"/)
+  assert.equal(focus('planner'), '')
+  assert.equal(ctx.agents.get('planner').provider, undefined)
+  await call('assign', { role: 'Planner', session_id: 'existing' })
+  assert.ok(ctx.agents.get('existing').provider)
+  const [entry] = JSON.parse(focus('existing').split('\n').at(-1))
+  assert.equal(entry.role_prompt, roleTemplates.find(role => role.name === 'Planner').focus)
+  assert.equal(Object.hasOwn(entry, 'focus'), false)
+})
+
 test('Workers follow spawn, existing assignments, role changes, UI unlink and external archiving', async t => {
   const { ctx, api, start, call, events, context, dir, headers, focus } = await fixture(t)
   const existing = ctx.agents.get('existing')
@@ -208,8 +222,8 @@ test('Workers follow spawn, existing assignments, role changes, UI unlink and ex
   assert.ok(existing.changed)
   const entries = JSON.parse(focus(existing.id).split('\n').at(-1))
   assert.equal(entries.length, 2)
-  assert.match(entries.find(e => e.context === 'add-import').focus, /Review correctness/)
-  assert.match(entries.find(e => e.context === 'add-export').focus, /Implement the agreed scope/)
+  assert.match(entries.find(e => e.context === 'add-import').role_prompt, /Review correctness/)
+  assert.match(entries.find(e => e.context === 'add-export').role_prompt, /Implement the agreed scope/)
   const task = second.tasks.find(item => item.changeId === 'add-export')
   await api({ action: 'save', task: { ...task, members: [], sessionIds: [] } })
   assert.ok(existing.provider)

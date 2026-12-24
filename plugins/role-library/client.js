@@ -9,7 +9,10 @@ window.__ModuleLoader__.load({
       save: ['保存', 'Save'], cancel: ['取消', 'Cancel'], edit: ['编辑角色', 'Edit role'],
       name: ['名称', 'Name'], path: ['技能目录的绝对路径', 'Absolute path to skill directory'],
       hint: ['扫描目录下的 技能名/SKILL.md 和 .md 文件。仅勾选的技能会挂载到会话。', 'Scans skill-name/SKILL.md and flat .md files. Only selected skills are added to a session.'],
-      focus: ['主要关注目标', 'Focus'], skills: ['挂载技能', 'Skills'], remove: ['移除', 'Remove'],
+      rolePrompt: ['角色提示词', 'Role Prompt'],
+      promptHint: ['分配角色后，提示词会自动加入会话上下文。可描述角色定位、关注重点、工作方式和协作偏好。',
+        'Added to the session context when this role is assigned. Describe responsibilities, priorities, working style and collaboration preferences.'],
+      skills: ['挂载技能', 'Skills'], remove: ['移除', 'Remove'],
       empty: ['新建角色，或在规格看板中注册推荐角色。', 'Create a role or register suggested roles from Spec Board.'],
       noSets: ['在「技能集」添加目录，或启用提供技能的插件。', 'Add a skill directory under Skill sets or enable a skill provider.'],
       missing: ['当前不可用', 'Unavailable'], none: ['未发现技能', 'No skills found'],
@@ -111,8 +114,10 @@ window.__ModuleLoader__.load({
             removing ? h('p', null, t(action === 'removeRole' ? 'removeRole' : 'keepFiles')) :
               role ? h('div', null,
                 field('name', { maxLength: 48, value: role.name, disabled: draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
-                h('label', null, t('focus'), h('textarea', { rows: 2, value: role.focus, maxLength: 1000,
+                h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.focus, maxLength: 1000,
+                  'aria-describedby': 'rl-prompt-hint',
                   onChange: e => updateRole({ focus: e.target.value }) })),
+                h('small', { id: 'rl-prompt-hint' }, t('promptHint')),
                 h('header', null, h('h3', null, t('skills') + ' · ' + role.skills.length),
                   h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: query, onChange: e => setQuery(e.target.value) })),
                 skillList()) :
