@@ -180,8 +180,9 @@ enter at the bottom, and streaming updates preserve their queue order.
   are clipped to their own slots. The exit takes 260 ms. The entering row reaches its slot
   in about 180 ms and settles after 325 ms. Other rows settle within 375 ms.
   Entering rows and rows filling a gap glide slightly past their target before settling.
-- The first element in **Working** is the **Working · N** separator. It moves with the queue
-  and uses a 300 ms opacity transition. With zero working sessions its opacity is 0.
+- **Working · N** stays at the top of the Working group while its session rows scroll
+  underneath. The separator moves with the group when it changes size and fades out
+  over 300 ms when the last running session leaves.
 
 The first display and workspace filter changes reveal rows with a 200 ms fade. The delay between
 rows is 32 ms, capped at 320 ms. Snoozed and Settled sit at the bottom of the sidebar, show their

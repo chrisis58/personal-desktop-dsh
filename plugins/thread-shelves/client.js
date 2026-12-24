@@ -890,7 +890,8 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 4px;
 }
-.ts-active-queue:empty { display: none; }
+.ts-active-queue:empty,
+.ts-working-rows:empty { display: none; }
 .ts-queue-exit {
   position: absolute;
   overflow: hidden;
@@ -907,21 +908,26 @@ window.__ModuleLoader__.load({
   /* The Working queue is inverted: it hangs from the divider and its front is
      the bottom edge, so the group is pinned just above the parked shelves. */
   margin-top: auto;
-  padding-bottom: 8px;
   /* Capped share of the sidebar height; longer queues scroll inside. */
   max-height: 45cqh;
+}
+/* Keep the divider outside the scrollport so even translucent sidebars
+   clip the rows below the caption. */
+.ts-working-rows {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding-bottom: 8px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   /* Scrolls without a visible bar. */
   scrollbar-width: none;
 }
-.ts-working-group::-webkit-scrollbar { display: none; }
-.ts-working-group[data-empty='true'] {
-  padding-bottom: 0;
-  /* The divider can glide back into the empty queue while fading out. */
-  overflow: visible;
-}
+.ts-working-rows::-webkit-scrollbar { display: none; }
 .ts-working-group[data-empty='true'] .ts-divider { margin: 0; opacity: 0; }
 /* The working group's separator: a 1px rule with a centered caption, using the
    same 4px rhythm as the Snoozed/Settled section border. */
@@ -2465,12 +2471,7 @@ window.__ModuleLoader__.load({
               h('div', {
                 className: 'ts-working-group',
                 key: 'working',
-                ref: workingQueueRef,
                 'data-empty': workingRows.length === 0,
-                onScroll: (event) => {
-                  const snapshot = queueMotion.current.previous
-                  if (snapshot !== null) snapshot.workingScroll = event.currentTarget.scrollTop
-                },
               },
                 h('div', {
                   className: 'ts-divider',
@@ -2482,7 +2483,14 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'ts-divider-label' },
                     workingRows.length > 0 ? t('shelf.working') + ' · ' + workingRows.length : t('shelf.working')),
                 ),
-                workingRows.map((entry) => renderRow(entry, 'working', rowCtx)),
+                h('div', {
+                  className: 'ts-working-rows',
+                  ref: workingQueueRef,
+                  onScroll: (event) => {
+                    const snapshot = queueMotion.current.previous
+                    if (snapshot !== null) snapshot.workingScroll = event.currentTarget.scrollTop
+                  },
+                }, workingRows.map((entry) => renderRow(entry, 'working', rowCtx))),
               ),
             ),
         ),
@@ -2620,18 +2628,26 @@ window.__ModuleLoader__.load({
       const previous = motion.previous
       const sameFilter = previous !== null && previous.filter === filter
       const items = new Map()
-      const workingTop = working.offsetTop
+      // The divider moves with the group, while only the rows follow scrollTop.
+      // Keep all motion and exit masks in the main area's coordinates.
+      const group = working.parentElement
+      const divider = working.previousElementSibling
+      const groupTop = group.offsetTop
+      const workingTop = groupTop + working.offsetTop
+      items.set(WORKING_DIVIDER, {
+        node: divider, direction: 0, index: 0, top: groupTop + divider.offsetTop,
+      })
       for (const queue of [active, working]) {
         const direction = queue === working ? 1 : -1
         const queueTop = queue === working ? workingTop : queue.offsetTop
-        const queueLeft = queue.offsetLeft
+        const queueLeft = queue.offsetLeft + (queue === working ? group.offsetLeft : 0)
         for (const [index, node] of Array.from(queue.children).entries()) {
-          const id = node === working.firstElementChild ? WORKING_DIVIDER : node.dataset.id
+          const id = node.dataset.id
           // Offset coordinates exclude the current WAAPI transform. A streaming
           // update midway through a slide must keep the same layout baseline.
           items.set(id, {
             node, direction, index,
-            exitKey: id === WORKING_DIVIDER ? null : direction + ':' + id,
+            exitKey: direction + ':' + id,
             top: queueTop + node.offsetTop,
             left: queueLeft + node.offsetLeft,
             height: node.offsetHeight,
@@ -2641,7 +2657,7 @@ window.__ModuleLoader__.load({
       }
 
       const isEntering = (id, item) => previous.items.get(id)?.direction !== item.direction
-      if (sameFilter && [...items].some(([id, item]) => id !== WORKING_DIVIDER && item.direction === 1 && isEntering(id, item))) {
+      if (sameFilter && [...items].some(([id, item]) => item.direction === 1 && isEntering(id, item))) {
         working.scrollTop = working.scrollHeight
       }
       const workingScroll = working.scrollTop

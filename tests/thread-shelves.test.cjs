@@ -728,9 +728,10 @@ check('approval: remains active after response', mountSidebar()().shelf, 'workin
   win.cancelAnimationFrame = fn => frames.delete(fn)
   let reads = 0
   const reopen = mountSidebar(output => {
-    for (const name of ['ts-main', 'ts-active-queue', 'ts-working-group']) {
+    for (const name of ['ts-main', 'ts-active-queue', 'ts-working-rows']) {
       const [queue] = elements(output, node => node.props?.className === name)
       queue.props.ref.current = {
+        parentElement: { offsetTop: 0, offsetLeft: 0 }, previousElementSibling: { offsetTop: 0 },
         children: [], animate() {}, get offsetTop() { reads++; return 0 },
       }
     }
@@ -747,6 +748,45 @@ check('approval: remains active after response', mountSidebar()().shelf, 'workin
   check('rail: next frame refreshes the motion baseline', reads > 0, true)
   visible.unmount()
   Object.assign(win, { requestAnimationFrame, cancelAnimationFrame })
+}
+
+// The caption is outside the row scrollport. Simulate an incoming row forcing
+// a scroll to the end without changing the capped group's position.
+{
+  store.clear()
+  const animations = []
+  const divider = { offsetTop: 8, animate(frames) { animations.push(frames); return {} } }
+  const viewport = {
+    parentElement: { offsetTop: 120, offsetLeft: 0 }, previousElementSibling: divider,
+    offsetTop: 21, offsetLeft: 0, clientHeight: 100, scrollHeight: 100, scrollTop: 0,
+    children: [], animate() {},
+  }
+  let group
+  const show = mountSidebar(output => {
+    const find = name => elements(output, el => el.props?.className === name)[0]
+    group = find('ts-working-group')
+    find('ts-main').props.ref.current = {}
+    find('ts-active-queue').props.ref.current = { offsetTop: 0, offsetLeft: 0, children: [] }
+    find('ts-working-rows').props.ref.current = viewport
+  })
+  show({ present: false })
+  check('working: empty divider is hidden', group.children[0].props['aria-hidden'], true)
+  const slides = []
+  viewport.scrollHeight = 180
+  viewport.children = [{
+    dataset: { id }, offsetTop: 100, offsetLeft: 0, offsetHeight: 80, offsetWidth: 250,
+    animate(frames) { slides.push(frames[0].transform); return {} },
+  }]
+  show(running)
+  const [caption, rows] = group.children
+  check('working: heading and scrollport are siblings', [caption.props.className, rows.props.className],
+    ['ts-divider', 'ts-working-rows'])
+  check('working: caption counts the scrolling rows', caption.children[0].children[0], 'shelf.working · 1')
+  check('working: scroll handler belongs only to rows', [typeof group.props.onScroll, typeof rows.props.onScroll],
+    ['undefined', 'function'])
+  check('working: new tasks still scroll to the end and rise into place',
+    [viewport.scrollTop, slides], [viewport.scrollHeight, ['translateY(100%)']])
+  check('working: scrolling never translates the divider', animations.length, 0)
 }
 
 for (const dispose of disposers.reverse()) dispose()
