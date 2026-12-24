@@ -344,8 +344,8 @@ export async function apply(ctx) {
       if (input === null) return new Response(null, { status: 400 })
       try {
         if (closed) return new Response(null, { status: 503 })
-        if (input?.action === 'checkCli' || input?.action === 'installCli') {
-          const status = await (input.action === 'checkCli' ? cli.check() : cli.install())
+        if (['checkCli', 'installCli', 'checkCliUpdate', 'updateCli'].includes(input?.action)) {
+          const status = await cli.request(input.action, input.version)
           return Response.json(status, { headers: { 'Cache-Control': 'no-store' } })
         }
         const { catalog } = await getBoard()

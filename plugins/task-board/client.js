@@ -8,14 +8,19 @@ window.__ModuleLoader__.load({
     const labels = {
       title: ['规格看板', 'Spec Board'], all: ['全部工作区', 'All workspaces'],
       cliMissing: ['未检测到 OpenSpec CLI。可继续浏览看板，安装后 Planner 可加载官方技能。', 'OpenSpec CLI not found. You can still browse the board. Install it to enable CLI skills.'],
-      cliNode: ['缺少兼容的 Node.js。请安装或切换至 Node.js 20.19+ 和 npm，再重新检测。', 'Install or switch to Node.js 20.19+ with npm, then check again.'],
-      cliNpm: ['未找到可用的 npm，请先安装 npm 并检查 PATH。', 'npm is unavailable. Install npm and check PATH.'],
-      cliBroken: ['无法运行 openspec --version，请检查 Node.js 和 OpenSpec 安装。', 'Could not run openspec --version. Check Node.js and OpenSpec.'],
-      cliFailed: ['安装失败，请检查网络和 npm 全局目录写入权限，或在终端执行', 'Install failed. Check the network and npm global permissions, or run'],
-      cliPath: ['安装结束，但 DSH 仍找不到 openspec。请检查 npm 全局路径并重启 DSH。', 'Installation finished, but openspec is not on PATH. Check the npm global path and restart DSH.'],
-      cliInstall: ['用 npm 全局安装', 'Install globally via npm'],
-      cliInstalling: ['正在用 npm 全局安装 OpenSpec…', 'Installing OpenSpec globally via npm…'],
-      cliReady: ['OpenSpec CLI 已就绪', 'OpenSpec CLI ready'],
+      cliBroken: ['无法运行 openspec --version，请检查已有安装。', 'Could not run openspec --version. Check your installation.'],
+      cliFailed: ['安装未完成，请检查网络、文件占用和用户目录写入权限。', 'Installation incomplete. Check your connection, running CLI processes and folder permissions.'],
+      cliCheckFailed: ['无法获取 GitHub 发布信息，请稍后重试。', 'Could not retrieve GitHub releases. Try again later.'],
+      cliChecksum: ['SHA-256 校验失败，已停止安装。', 'SHA-256 verification failed. Installation stopped.'],
+      cliUnsupported: ['此平台暂无可用的官方二进制包。', 'No official binary available for this platform.'],
+      cliInstall: ['安装官方独立版', 'Install standalone CLI'],
+      cliInstalling: ['正在下载并校验 OpenSpec…', 'Downloading and verifying OpenSpec…'],
+      cliInstalled: ['安装完成，已打开的终端可能需要重启。', 'Installed. Restart open terminals if needed.'],
+      cliCheck: ['检查更新', 'Check for updates'],
+      cliChecking: ['检查更新中…', 'Checking for updates…'],
+      cliLatest: ['已是最新版本', 'Up to date'],
+      cliUpdate: ['升级至', 'Upgrade to'],
+      cliExternal: ['已有新版，请使用原安装方式升级至', 'Update with your original package manager to'],
       cliSkills: ['CLI 未生成官方技能。Planner 仍可使用项目技能和 CLI，下次会话将重试。', 'Could not generate CLI skills. Planner can still use project skills and the CLI, and will retry next session.'],
       cliRetry: ['重新检测', 'Check again'],
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
@@ -659,29 +664,32 @@ window.__ModuleLoader__.load({
       function CliNotice() {
         const [status, setStatus] = useState(null)
         const pending = useRef(false)
-        async function check(install = false) {
+        async function check(action = 'checkCli') {
           if (pending.current) return
           pending.current = true
-          if (install) setStatus({ state: 'installing' })
+          const installing = action === 'installCli' || action === 'updateCli'
+          if (action !== 'checkCli') setStatus({ busy: installing ? 'cliInstalling' : 'cliChecking' })
           try {
-            const result = await request({ action: install ? 'installCli' : 'checkCli' })
-            setStatus({ ...result, showReady: install })
+            setStatus(await request({ action, version: action === 'updateCli' ? status.latest : undefined }))
           } catch {
-            setStatus(install ? { state: 'failed', installVersion: status.installVersion } : { state: 'broken' })
+            setStatus({ ...status, message: installing ? 'cliFailed' : 'cliCheckFailed' })
           } finally { pending.current = false }
         }
         useEffect(() => { check() }, [])
         if (!status) return null
-        const { state, version, installVersion } = status
-        if (status.skillError) return h('div', { className: 'tb-cli', role: 'status' }, t('cliSkills'))
-        if (state === 'ready' && !status.showReady) return null
-        const label = { missing: 'cliMissing', node: 'cliNode', npm: 'cliNpm', failed: 'cliFailed',
-          path: 'cliPath', installing: 'cliInstalling', ready: 'cliReady' }[state] || 'cliBroken'
+        if (status.busy) return h('small', { role: 'status', className: 'tb-cli-status' }, t(status.busy))
+        const { state, version, latest, managed, message } = status
+        if (state === 'ready' && !latest && !message && !status.skillError) {
+          return button('OpenSpec ' + version + ' · ' + t('cliCheck'), () => check('checkCliUpdate'), 'tb-cli-status')
+        }
+        const info = message || (status.skillError ? 'cliSkills' : state === 'missing' ? 'cliMissing' :
+          state === 'broken' ? 'cliBroken' : '')
         return h('div', { className: 'tb-cli', role: 'status' },
-          h('span', null, t(label), version && ' · ' + version,
-            state === 'failed' && h('code', null, ' npm install -g @fission-ai/openspec@' + installVersion)),
-          state === 'missing' && button(t('cliInstall') + ' · ' + installVersion, () => check(true), 'tb-primary'),
-          state !== 'ready' && state !== 'installing' && button(t('cliRetry'), () => check()))
+          h('span', null, version && 'OpenSpec ' + version + (info || !managed ? ' · ' : ''), info && t(info),
+            latest && !managed && t('cliExternal') + ' ' + latest),
+          state === 'missing' && button(t('cliInstall'), () => check('installCli'), 'tb-primary'),
+          latest && managed && button(t('cliUpdate') + ' ' + latest, () => check('updateCli'), 'tb-primary'),
+          button(t(state === 'ready' && !status.skillError ? 'close' : 'cliRetry'), () => check()))
       }
 
       function Board() {
@@ -809,8 +817,7 @@ window.__ModuleLoader__.load({
                 'aria-pressed': tab === key, onClick: () => { setQuery(''); view.set({ tab: key }) } },
                 t(key) + ' · ' + count) : null
             }),
-            button(t('refresh'), refresh, 'tb-refresh', busy)),
-          h(CliNotice),
+            h(CliNotice), button(t('refresh'), refresh, 'tb-refresh', busy)),
           problems.length > 0 && h('div', { className: 'tb-alert', role: 'status' }, t('scanError'),
             problems.map(item => names.get(item.workspaceId)).join('、')),
           !page && alert,
@@ -1013,14 +1020,15 @@ window.__ModuleLoader__.load({
 .tb-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
 .tb-cli {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px;
-  background: var(--tb-hover); border-radius: 10px; color: var(--tb-sub);
+  background: var(--tb-hover); border-radius: 10px; color: var(--tb-sub); order: 1; flex: 1 0 100%;
 }
 .tb-cli span { flex: 1 1 240px; overflow-wrap: anywhere; }
-.tb-cli code { user-select: text; }
 .tb-switch, .tb-change-meta, .tb-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tb-switch button { border: 0; color: var(--tb-sub); padding: 6px 10px; }
 .tb-switch button[aria-pressed=true] { color: var(--tb-text); background: var(--tb-hover); font-weight: 600; }
 .tb-switch .tb-refresh { margin-left: auto; }
+.tb-switch .tb-cli-status { margin-left: auto; font-size: 12px; }
+.tb-switch .tb-cli-status + .tb-refresh { margin-left: 0; }
 .tb-modal .tb-switch, .tb-change-meta { margin-bottom: 12px; }
 .tb-change-meta { justify-content: space-between; }
 .tb-progress { width: 100%; padding: 6px 0; }

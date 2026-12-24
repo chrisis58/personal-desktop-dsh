@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { binaryPath, installBinary, latestRelease, newer } from './binary.js'
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
@@ -10,29 +11,26 @@ const system = windows ? process.env.SystemRoot : '/'
 const workflows = ['openspec', 'openspec-explore', 'openspec-propose', 'openspec-apply-change',
   'openspec-update-change', 'openspec-sync-specs', 'openspec-archive-change']
 
-// npm and openspec are .cmd shims on Windows. Only fixed arguments constructed
-// here reach cmd.exe. Never look up commands in the selected workspace.
+// PATH installs may be .cmd shims. Run standalone binaries directly, including
+// when DSH started before the Windows user PATH was updated.
 async function run(command, args, { cwd = system, env, timeout = 6000 } = {}) {
   const options = { cwd, timeout, windowsHide: true,
     env: { ...process.env, OPENSPEC_TELEMETRY: '0', CI: '1', ...env } }
-  const { stdout } = windows && command !== 'node'
+  const { stdout } = windows && command === 'openspec'
     ? await exec(join(system, 'System32', 'cmd.exe'), ['/d', '/c', command, ...args], options)
     : await exec(command, args, options)
   return stdout.trim()
 }
 
-function target(node) {
-  const [major, minor] = node.replace(/^v/, '').split('.').map(Number)
-  if (major > 22 || major === 22 && minor >= 20) return '2.4.2'
-  if (major > 20 || major === 20 && minor >= 19) return '1.15.0'
-}
-
-async function probe(execute) {
+async function probe(execute, path) {
+  const file = await lstat(path).catch(error => error.code === 'ENOENT' ? null : false)
+  const standalone = !!file
   try {
-    const output = await execute('openspec', ['--version'])
+    const output = await execute(standalone ? path : 'openspec', ['--version'])
     const version = output.match(/\b\d+\.\d+\.\d+\b/)?.[0]
-    return version ? { state: 'ready', version } : { state: 'broken' }
+    return version ? { state: 'ready', version, standalone, managed: standalone && file.isFile() } : { state: 'broken' }
   } catch (error) {
+    if (file !== null) return { state: 'broken' }
     if (error.code !== 'ENOENT') {
       if (!windows || error.killed) return { state: 'broken' }
       try {
@@ -41,20 +39,16 @@ async function probe(execute) {
       } catch { /* no executable on PATH */ }
     }
   }
-  const node = await execute('node', ['--version']).catch(() => '')
-  const installVersion = target(node)
-  if (!installVersion) return { state: 'node' }
-  const npm = await execute('npm', ['--version']).catch(() => '')
-  return npm ? { state: 'missing', installVersion } : { state: 'npm' }
+  return { state: 'missing' }
 }
 
 // Generate the installed CLI's own templates once per Host and version. Keep
 // relative resources next to SKILL.md and isolate init from real projects.
-async function generate(execute, version, root) {
+async function generate(execute, command, version, root) {
   const home = join(root, 'home')
   const args = ['init', '--tools', 'agents', '--profile', 'core']
   if (Number(version.split('.')[0]) >= 2) args.push('--scope', 'project')
-  await execute('openspec', args, { cwd: root, timeout: 15000,
+  await execute(command, args, { cwd: root, timeout: 15000,
     env: { HOME: home, USERPROFILE: home, APPDATA: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home } })
   const entries = []
   for (const name of workflows) {
@@ -72,34 +66,53 @@ async function generate(execute, version, root) {
   return entries
 }
 
-export function createCli(execute = run) {
+export function createCli({ execute = run, path = binaryPath, latest = latestRelease, install = installBinary } = {}) {
   let checking, installing, current, generated
   const roots = new Set()
   const listeners = new Set()
+  async function templates(status) {
+    // A newly extracted Windows executable can transiently fail its first
+    // write probe. Only retry that failure, in a fresh, empty directory.
+    for (let attempt = 0; ; attempt++) {
+      const root = await mkdtemp(join(tmpdir(), 'spec-board-'))
+      roots.add(root)
+      try {
+        return await generate(execute, status.standalone ? path : 'openspec', status.version, root)
+      } catch (error) {
+        if (attempt || !error.stderr?.includes('Insufficient permissions to write')) throw error
+      }
+    }
+  }
   function check() {
-    return installing ?? (checking ??= probe(execute).then(next => {
+    return checking ??= probe(execute, path).then(next => {
       const skillError = current?.skillError && current.version === next.version
-      if (current && (next.version !== current.version || skillError)) {
+      if (current && (next.version !== current.version || next.standalone !== current.standalone || skillError)) {
         generated = undefined
         for (const invalidate of listeners) invalidate()
       }
       current = next
       return skillError ? { ...next, skillError } : next
-    }).finally(() => { checking = undefined }))
+    }).finally(() => { checking = undefined })
   }
-  function install() {
+  async function request(action, requested) {
     if (installing) return installing
-    const before = check()
-    installing = before.then(async status => {
-      if (status.state !== 'missing') return status
+    if (action === 'checkCli') return check()
+    installing = check().then(async status => {
+      const initial = action === 'installCli' && status.state === 'missing'
+      const update = action === 'updateCli' && status.managed
+      const lookup = action === 'checkCliUpdate' && status.state === 'ready'
+      if (!initial && !update && !lookup) return status
       try {
-        await execute('npm', ['install', '-g', '@fission-ai/openspec@' + status.installVersion,
-          '--ignore-scripts', '--no-audit', '--no-fund'], { timeout: 120000 })
-      } catch { return { ...status, state: 'failed' } }
-      const next = await probe(execute)
-      current = next
-      for (const invalidate of listeners) invalidate()
-      return next.state === 'missing' ? { state: 'path' } : next
+        const version = await latest()
+        if (!initial && !newer(version, status.version)) return { ...status, message: 'cliLatest' }
+        if (lookup || update && requested !== version) return { ...status, latest: version }
+        await install(version, execute, { destination: path })
+        const next = await check()
+        return { ...next, message: next.version === version ? 'cliInstalled' : 'cliFailed' }
+      } catch (error) {
+        const message = { checksum: 'cliChecksum', unsupported: 'cliUnsupported' }[error.message]
+        return { ...await check(), message: message || (lookup ? 'cliCheckFailed' : 'cliFailed') }
+      }
     }).finally(() => { installing = undefined })
     return installing
   }
@@ -112,10 +125,7 @@ export function createCli(execute = run) {
         if (host !== undefined || signal.aborted) return []
         const status = checking ? await checking : current ?? await check()
         if (!status.version) return []
-        return generated ??= mkdtemp(join(tmpdir(), 'spec-board-')).then(root => {
-          roots.add(root)
-          return generate(execute, status.version, root)
-        }).catch(error => {
+        return generated ??= templates(status).catch(error => {
           console.warn('Spec Board: OpenSpec skills unavailable', error.message)
           status.skillError = true
           return []
@@ -131,5 +141,5 @@ export function createCli(execute = run) {
     await generated
     await Promise.all([...roots].map(root => rm(root, { recursive: true, force: true })))
   }
-  return { check, install, provider, dispose }
+  return { request, provider, dispose }
 }

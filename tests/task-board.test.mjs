@@ -484,10 +484,12 @@ function checkPanelSources(workspace, overrides = {}) {
 test('the board only checks on mount and installs on an explicit click', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (_, options) => {
-    const { action } = JSON.parse(options.body)
+    const { action, version } = JSON.parse(options.body)
     calls.push(action)
-    return Response.json(action === 'checkCli' ? { state: 'missing', installVersion: '1.15.0' }
-      : { state: 'ready', version: '1.15.0' })
+    if (action === 'checkCli' && calls.length === 1) return Response.json({ state: 'missing' })
+    if (action === 'updateCli') assert.equal(version, '2.4.2')
+    return Response.json({ state: 'ready', managed: true, version: version || '2.4.1',
+      latest: action === 'checkCliUpdate' ? '2.4.2' : undefined })
   })
   let mounted = false, status = null, effect
   const { main } = checkPanelSources(observable({ phase: 'ready', items: [] }), {
@@ -495,19 +497,26 @@ test('the board only checks on mount and installs on an explicit click', async t
       [typeof init === 'function' ? init() : init, () => {}],
     useEffect(fn) { if (mounted) effect ??= fn },
   })
-  const notice = main().children.find(child => child?.type?.name === 'CliNotice').type
+  const notice = main().children[1].children.find(child => child?.type?.name === 'CliNotice').type
   mounted = true
   assert.equal(notice(), null)
   effect()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls, ['checkCli'])
   const install = notice().children[1]
-  assert.equal(install.children[0], 'cliInstall · 1.15.0')
+  assert.equal(install.children[0], 'cliInstall')
   const pending = install.props.onClick()
-  assert.equal(notice().children[0].children[0], 'cliInstalling')
+  assert.equal(notice().children[0], 'cliInstalling')
   await pending
-  assert.equal(notice().children[0].children[0], 'cliReady')
+  assert.equal(notice().children[0], 'OpenSpec 2.4.1 · cliCheck')
   assert.deepEqual(calls, ['checkCli', 'installCli'])
+  await notice().props.onClick()
+  const update = notice().children[2]
+  assert.equal(update.children[0], 'cliUpdate 2.4.2')
+  assert.equal(calls.at(-1), 'checkCliUpdate')
+  await update.props.onClick()
+  assert.equal(calls.at(-1), 'updateCli')
+  assert.equal(notice().children[0], 'OpenSpec 2.4.2 · cliCheck')
 })
 
 test('workspace navigation shares shelf identity, order and selection across column remounts', () => {

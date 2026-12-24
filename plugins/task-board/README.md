@@ -11,9 +11,11 @@
 
 ### 检测与安装 OpenSpec CLI
 
-打开看板时，DSH Host 会通过本机 PATH 检测 `openspec --version`。未安装时可点击 **用 npm 全局安装**，按钮标明版本。安装使用 `npm install -g @fission-ai/openspec@<版本> --ignore-scripts --no-audit --no-fund`，完成后重新检测。Node.js 22.20 及以上选择 2.4.2，20.19 至 22.20 之前选择 1.15.0。已有可用 CLI 时不升级。缺少 CLI 仍能使用看板。
+打开看板时只在本机检测 `openspec --version`。优先使用用户目录里的官方独立版，其次查找 PATH 中的 CLI（包括 npm 安装的版本）。缺少 CLI 仍能浏览看板。
 
-如果在终端自行安装，点击 **重新检测**。使用 nvm 时请确认 DSH 能找到同一套 Node 和 npm，修改 PATH 后可能需要重启 DSH。
+- **安装官方独立版**。从 [OpenSpec Releases](https://github.com/Fission-AI/OpenSpec/releases) 下载适配当前平台和架构的稳定版，按发布方的 `SHA256SUMS` 校验压缩包。解压后先核对版本，再替换目标文件。独立版无需 Node.js，切换 NVM 版本不影响使用。
+- **检查更新**。点击看板标签旁的 OpenSpec 版本按钮查询，确认目标版本后再点击 **升级至**。检测到新版本不会自动升级。由 npm 等外部渠道管理的 CLI 仅提示版本，需通过原渠道升级。更新插件也不会主动更换 CLI。
+- **安装位置**。Windows 使用 `%LOCALAPPDATA%\Programs\openspec\openspec.exe`，安装时将该目录加入用户 PATH。macOS 和 Linux 使用 `~/.local/bin/openspec`，请确保 Shell 的 PATH 包含该目录。插件不修改 Shell 启动脚本。安装后看板可直接读取独立版，已打开的终端或 DSH 可能需要重启才会识别新的 PATH。
 
 ### 按需加载技能
 
