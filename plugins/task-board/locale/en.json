@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Task board",
-    "description": "Track OpenSpec changes by session status with roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
+    "description": "Group OpenSpec changes by checklist progress and see session activity, roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer."
   }
 }

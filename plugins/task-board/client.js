@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { createElement: h, useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } = React
     const PANEL = 'local-task-board'
-    const lanes = ['active', 'working', 'snoozed', 'settled']
+    const lanes = ['planning', 'ready', 'implementing', 'toArchive']
     const labels = {
       title: ['任务看板', 'Task board'], all: ['全部任务', 'All tasks'],
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
@@ -28,7 +28,12 @@ window.__ModuleLoader__.load({
       scanError: ['部分 OpenSpec 目录无法读取，请检查权限、文件大小或目录链接。', 'Some OpenSpec folders could not be read. Check permissions, file sizes and links.'],
       initialize: ['此工作区尚无 openspec/changes。可在项目中运行 openspec init，或直接创建首个变更草稿。', 'No openspec/changes directory. Run openspec init in the project or create a first draft.'],
       files: ['变更文档', 'Documents'], noFiles: ['暂无标准文档', 'No standard documents yet'],
-      checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'], complete: ['清单已完成 · 待归档', 'Checklist done · unarchived'],
+      planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
+      implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
+      checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
+      activity: ['会话动态', 'Sessions'], waiting: ['等待处理', 'Waiting for you'],
+      attention: ['需要关注', 'Needs attention'], executing: ['执行中', 'Running'],
+      reviewing: ['审查中', 'In review'], paused: ['已暂停', 'Paused'], stalled: ['无人推进', 'No one working'],
       history: ['已归档，仅供查阅。', 'Archived. Read only.'], refresh: ['刷新变更', 'Refresh changes'],
       close: ['关闭', 'Close'], remove: ['删除任务', 'Delete task'], confirm: ['确认删除', 'Confirm deletion'],
       keep: ['只删除任务和关联，所有会话都会保留。', 'Only the task and links will be deleted. All sessions will be kept.'],
@@ -62,16 +67,47 @@ window.__ModuleLoader__.load({
       unavailable: ['会话或工作区暂不可用，已有记录会保留。', 'Session or workspace unavailable. Existing records are kept.'],
     }
     const dictionary = index => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[index]]))
-    function summarize(task, rows) {
-      const counts = { active: 0, working: 0, snoozed: 0, settled: 0, missing: 0, archived: 0 }
-      for (const id of task.sessionIds) {
-        const row = rows.get(id)
-        counts[row?.workspaceId === task.workspaceId ? row.state : 'missing']++
+    // Only the Change checklist determines its lane. Archiving is a separate OpenSpec operation.
+    function phaseOf({ done, total }) {
+      if (!total) return 'planning'
+      if (!done) return 'ready'
+      return done === total ? 'toArchive' : 'implementing'
+    }
+
+    function localRow(task, rows, id) {
+      const row = rows.get(id)
+      return row?.workspaceId === task.workspaceId ? row : undefined
+    }
+
+    function displayState(row) {
+      if (!row) return 'missing'
+      // Snoozing a running session leaves the agent working in the background.
+      if (row.state === 'snoozed' && row.canSettle === false) return 'working'
+      // Thread Shelves keeps a pending interaction in Active and blocks settling it.
+      if (row.state === 'active' && row.canSettle === false) return 'waiting'
+      return row.autoSettled && row.state === 'settled' ? 'auto' : row.state
+    }
+
+    const priority = ['waiting', 'working', 'active', 'snoozed', 'missing', 'settled', 'auto', 'archived']
+    function activityOf(task, rows) {
+      const roles = new Map(task.members?.map(member => [member.sessionId, member.role]))
+      const sessions = task.sessionIds.map(id => {
+        const row = localRow(task, rows, id)
+        return { id, role: roles.get(id), title: row?.title || '', state: displayState(row) }
+      })
+      sessions.sort((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state))
+      const first = sessions[0]?.state
+      let hint
+      if (first === 'waiting') hint = 'attention'
+      else if (first === 'working') {
+        const reviewing = phaseOf(task.progress) === 'toArchive' && sessions.some(item =>
+          item.state === 'working' && /^(reviewer|审查员|审核员|评审员)$/i.test(item.role))
+        hint = reviewing ? 'reviewing' : 'executing'
+      } else if (!sessions.some(item => item.state === 'missing')) {
+        if (first === 'snoozed') hint = 'paused'
+        if ((first === 'settled' || first === 'auto') && task.progress.done < task.progress.total) hint = 'stalled'
       }
-      // Never infer completion from incomplete catalog data. Archived sessions
-      // are retained as references and do not compete with live sessions.
-      const lane = counts.missing ? 'active' : lanes.find(key => counts[key]) || 'active'
-      return { lane, counts }
+      return { sessions, hint }
     }
 
     function inTab(task, tab) {
@@ -335,8 +371,7 @@ window.__ModuleLoader__.load({
         if (!total) return h('small', null, t('pending'))
         return h('div', { className: 'tb-progress' },
           h('progress', { max: total, value: done, 'aria-label': t('checklist') }),
-          h('small', null, done + '/' + total),
-          done === total && h('small', null, t('complete')))
+          h('small', null, done + '/' + total))
       }
 
       function Picker({ model, task, select, back }) {
@@ -350,7 +385,7 @@ window.__ModuleLoader__.load({
           h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'),
             value: query, onChange: e => setQuery(e.target.value) }),
           h('div', { className: 'tb-list' }, rows.length ? rows.map(row => h('button', { type: 'button', key: row.id,
-            onClick: () => select(row.id) }, h('span', null, row.title || t('untitled') + ' · ' + row.id.slice(-6)), h('small', null, t(row.state))))
+            onClick: () => select(row.id) }, h('span', null, row.title || t('untitled') + ' · ' + row.id.slice(-6)), h('small', null, t(displayState(row)))))
             : h('p', null, t('noMatches'))), h('footer', null, button(t('back'), back)))
       }
 
@@ -392,7 +427,8 @@ window.__ModuleLoader__.load({
       function Details({ task, model, go, update, close }) {
         const available = model.workspaces.some(w => w.workspaceId === task.workspaceId)
         return h(React.Fragment, null,
-          h('div', { className: 'tb-change-meta' }, h('small', null, task.changeId), button(t('files'), () => go('files'))),
+          h('div', { className: 'tb-change-meta' }, h('small', null, task.changeId),
+            h('small', null, t(phaseOf(task.progress))), button(t('files'), () => go('files'))),
           h(Progress, { task }),
           task.summary && h('p', { className: 'tb-notes' }, task.summary),
           task.description && h('p', { className: 'tb-notes' }, task.description),
@@ -403,15 +439,15 @@ window.__ModuleLoader__.load({
           !available && h('p', null, t('unavailable')),
           h('div', { className: 'tb-list' }, !task.sessionIds.length && h('p', null, t('none')),
             task.sessionIds.map(id => {
-              const row = model.rows.get(id)
-              const state = row?.workspaceId === task.workspaceId ? row.state : 'missing'
+              const row = localRow(task, model.rows, id)
+              const state = row?.state ?? 'missing'
               const action = { active: 'settle', settled: 'unsettle', snoozed: 'wake' }[state]
               const member = memberOf(task, id)
               return h('div', { key: id, className: 'tb-line' },
                 h('button', { type: 'button', title: id, disabled: ['missing', 'archived'].includes(state),
                   onClick: () => { close(); model.open(id) } },
                   h('span', null, row?.title || (row ? t('untitled') + ' · ' + id.slice(-6) : id)),
-                  h('small', null, t(row?.autoSettled && state === 'settled' ? 'auto' : state))),
+                  h('small', null, t(displayState(row)))),
                 h('div', { className: 'tb-member-actions' },
                   h('small', null, (member.role || t('noRole')) + ' · ' + t('contacts') + ' ' + member.contacts.length),
                   button(t('member'), () => go('member', id)),
@@ -422,15 +458,27 @@ window.__ModuleLoader__.load({
             button(t('edit'), () => go('edit')), button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
       }
 
-      function Card({ task, counts, name, open }) {
+      function Activity({ task, rows }) {
+        const { sessions, hint } = activityOf(task, rows)
+        if (!sessions.length) return h('small', { className: 'tb-activity' }, t('none'))
+        return h('span', { className: 'tb-activity' },
+          h('span', { className: 'tb-activity-head' },
+            h('span', null, t('activity') + ' · ' + sessions.length),
+            hint && h('strong', { 'data-hint': hint }, t(hint))),
+          sessions.slice(0, 3).map(({ id, title, role, state }) =>
+            h('span', { className: 'tb-session', key: id, 'data-state': state },
+              h('i'), h('span', { title: title || id }, role || title || t('untitled') + ' · ' + id.slice(-6)),
+              h('span', null, t(state)))),
+          sessions.length > 3 && h('span', null, '+ ' + (sessions.length - 3)))
+      }
+
+      function Card({ task, rows, name, open }) {
         return h('button', { className: 'tb-card', type: 'button', onClick: open },
           h('small', null, name), h('strong', null, task.title),
           task.changeId && task.changeId !== task.title && h('small', { title: task.changeId }, task.changeId),
           (task.summary || task.description) && h('span', { className: 'tb-excerpt' }, task.summary || task.description),
           h(Progress, { task }),
-          h('span', { className: 'tb-counts' }, !task.sessionIds.length ? t('none')
-            : Object.keys(counts).filter(key => counts[key]).map(key =>
-              h('span', { key, 'data-state': key }, h('i'), t(key) + ' ' + counts[key]))))
+          h(Activity, { task, rows }))
       }
 
       function Board() {
@@ -504,7 +552,7 @@ window.__ModuleLoader__.load({
           }
           if (task.kind === 'archive') return h(React.Fragment, null, h('p', null, t('history')),
             h('p', null, 'openspec/changes/archive/' + task.changeId),
-            task.sessionIds.map(id => h('p', { key: id }, (memberOf(task, id).role || t('noRole')) + ' · ' + (model.rows.get(id)?.title || id))),
+            task.sessionIds.map(id => h('p', { key: id }, (memberOf(task, id).role || t('noRole')) + ' · ' + (localRow(task, model.rows, id)?.title || id))),
             h('footer', null, button(t('files'), () => setPage({ mode: 'files', id: task.id }), 'tb-primary')))
           if (page.mode === 'remove') return h(React.Fragment, null, h('strong', null, task.title), h('p', null, t('keep')),
             h('footer', null, button(t('cancel'), () => detail(task.id)),
@@ -538,10 +586,11 @@ window.__ModuleLoader__.load({
         const uninitialized = sources.length && sources.every(item => !item.initialized && !item.error)
         const visible = scoped.filter(item => inTab(item, tab)
           && [item.title, item.changeId, item.summary, item.description].join(' ').toLowerCase().includes(needle))
-        for (const item of visible) {
-          const { lane, counts } = summarize(item, model.rows)
-          groups[lane].push(h(Card, { key: item.id, task: item, counts, name: names.get(item.workspaceId) || t('missing'),
-            open: () => detail(item.id) }))
+        if (tab === 'change') {
+          for (const item of visible) {
+            groups[phaseOf(item.progress)].push(h(Card, { key: item.id, task: item, rows: model.rows,
+              name: names.get(item.workspaceId) || t('missing'), open: () => detail(item.id) }))
+          }
         }
         return h('section', { className: 'tb-root tb-board', 'aria-label': t('title') },
           h('header', { className: 'tb-tools' },
@@ -569,7 +618,7 @@ window.__ModuleLoader__.load({
                   h('small', null, names.get(item.workspaceId) || t('missing')), h('strong', null, item.title),
                   h('span', null, t(tab === 'archive' ? 'files' : 'bind'))))) :
               h('div', { className: 'tb-lanes' }, lanes.map(key =>
-                h('section', { key, 'data-state': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
+                h('section', { key, 'data-phase': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
                   h('div', { className: 'tb-cards' }, groups[key])))),
           page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') : t(page.mode) },
             alert, busy && h('p', { role: 'status' }, t('saving')),
@@ -631,7 +680,7 @@ window.__ModuleLoader__.load({
 .tb-root button.tb-primary:disabled { opacity: .4; }
 .tb-root button.tb-primary:focus-visible { outline-color: currentColor; outline-offset: -4px; }
 .tb-root .tb-remove { color: var(--dsw-alias-state-error-primary, var(--tb-text)); margin-right: auto; }
-.tb-root :is(header,footer), .tb-side button, .tb-line, .tb-list button, .tb-counts, .tb-counts span, .tb-lanes h3 {
+.tb-root :is(header,footer), .tb-side button, .tb-line, .tb-list button, .tb-activity-head, .tb-session, .tb-lanes h3 {
   display: flex; align-items: center; gap: 8px;
 }
 .tb-root header, .tb-side button, .tb-list button { justify-content: space-between; }
@@ -657,10 +706,14 @@ window.__ModuleLoader__.load({
 .tb-lanes { flex: 1; display: grid; grid-template-columns: repeat(4,minmax(212px,1fr)); gap: 14px; overflow-x: auto; min-height: 0; }
 .tb-lanes section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .tb-lanes h3 { padding: 4px 5px 12px; font-size: 13px; }
-.tb-root [data-state=active] { --dot: var(--tb-accent); }
-.tb-root [data-state=working] { --dot: var(--dsw-alias-state-success-primary, var(--tb-accent)); }
-.tb-root [data-state=snoozed] { --dot: var(--dsw-alias-state-warn-primary, var(--tb-sub)); }
-.tb-root [data-state=settled], .tb-root [data-state=archived], .tb-root [data-state=missing] { --dot: var(--dsw-alias-label-caption); }
+.tb-root [data-phase=planning], .tb-root :is([data-state=settled],[data-state=auto],[data-state=archived],[data-state=missing]) {
+  --dot: var(--dsw-alias-label-caption, var(--tb-sub));
+}
+.tb-root [data-phase=implementing], .tb-root [data-state=active] { --dot: var(--tb-accent); }
+.tb-root [data-phase=toArchive], .tb-root [data-state=working] { --dot: var(--dsw-alias-state-success-primary, var(--tb-accent)); }
+.tb-root [data-phase=ready], .tb-root :is([data-state=snoozed],[data-state=waiting]) {
+  --dot: var(--dsw-alias-state-warn-primary, var(--tb-sub));
+}
 .tb-root i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
 .tb-cards { flex: 1; overflow-y: auto; border-radius: 12px; padding: 7px; background: color-mix(in srgb,var(--tb-text) 4%,transparent); }
 .tb-root .tb-card {
@@ -670,9 +723,17 @@ window.__ModuleLoader__.load({
 .tb-root .tb-card:enabled:hover { border-color: var(--tb-accent); }
 .tb-card strong { font-size: 14px; overflow-wrap: anywhere; }
 .tb-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--tb-sub); }
-.tb-counts { margin-top: 6px; gap: 5px 10px; flex-wrap: wrap; font-size: 12px; color: var(--tb-sub); }
-.tb-counts span { gap: 4px; }
-.tb-counts i { width: 6px; height: 6px; }
+.tb-card .tb-activity {
+  display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding-top: 8px;
+  border-top: 1px solid var(--tb-line); font-size: 12px; color: var(--tb-sub);
+}
+.tb-activity-head { justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.tb-activity-head strong { font-size: inherit; font-weight: 500; color: var(--tb-accent); }
+.tb-activity-head :is([data-hint=attention],[data-hint=stalled]) { color: var(--dsw-alias-state-warn-primary, var(--tb-text)); }
+.tb-session { gap: 6px; }
+.tb-session i { width: 6px; height: 6px; }
+.tb-session span:first-of-type { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tb-text); }
+.tb-session span:last-child { flex: none; }
 /* Match the DSH dialog surface while keeping native focus containment and Escape. */
 .tb-modal {
   width: min(480px, calc(100vw - 48px)); max-height: calc(100dvh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px)));
@@ -763,7 +824,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
-      __test: { summarize, link, unlink, withMember, memberOf, controller, CSS },
+      __test: { phaseOf, activityOf, link, unlink, withMember, memberOf, controller, CSS },
     }
   },
 })

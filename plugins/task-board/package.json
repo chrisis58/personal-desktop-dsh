@@ -1,9 +1,9 @@
 {
   "name": "@local/task-board",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
-  "description": "OpenSpec changes with session roles, contact lists, shared prompts and live Thread Shelves status.",
+  "description": "OpenSpec checklist phases with live session activity, member roles, contacts and shared prompts.",
   "engines": { "dsh": "^0.3.0-rc.4" },
   "exports": {
     ".": "./index.js",

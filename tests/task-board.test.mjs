@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply, createBoard } from '../plugins/task-board/index.js'
+import { progress } from '../plugins/task-board/openspec.js'
 
 const require = createRequire(import.meta.url)
 const files = new Map()
@@ -18,7 +19,7 @@ for (const name of ['thread-shelves', 'task-board']) {
   new Function('window', code)(window)
 }
 const plugin = files.get('@local/task-board')(() => ({}))
-const { summarize, link } = plugin.__test
+const { phaseOf, activityOf, link } = plugin.__test
 const draft = { title: 'Board', description: 'test', workspaceId: 'w', sessionIds: [] }
 const makeTable = () => {
   const map = new Map()
@@ -63,23 +64,65 @@ test('commit failure does not poison subsequent requests', async () => {
   assert.equal((await board.write({ action: 'create', task: draft })).status, 200)
 })
 
-test('lane precedence, partial startup and archive never mutate membership', () => {
+test('OpenSpec checklist alone determines the phase, including reopened tasks and empty checklists', () => {
+  for (const [text, phase] of [
+    [undefined, 'planning'], ['## Implementation\nDescribe the plan', 'planning'],
+    ['- [ ] Write tests', 'ready'], ['- [X] Write tests\n- [ ] Implement', 'implementing'],
+    ['- [X] Write tests\n- [x] Implement', 'toArchive'],
+    ['- [x] Implement\n- [ ] Fix review findings', 'implementing'],
+  ]) {
+    const checklist = progress(text)
+    assert.equal(phaseOf(checklist), phase)
+    for (const state of ['active', 'working', 'settled', 'archived', 'snoozed', undefined]) {
+      const task = { ...draft, progress: checklist, sessionIds: ['a'] }
+      const rows = state ? new Map([['a', { state, workspaceId: 'w' }]]) : new Map()
+      activityOf(task, rows)
+      assert.equal(phaseOf(task.progress), phase)
+      assert.deepEqual(task.sessionIds, ['a'])
+    }
+  }
+})
+
+test('card activity highlights pending interactions, working reviewers and paused or stalled changes', () => {
   const rows = new Map(['active', 'working', 'snoozed', 'settled', 'archived'].map(state =>
     [state, { state, workspaceId: 'w' }]))
-  const lane = (...sessionIds) => summarize({ ...draft, sessionIds }, rows).lane
-  assert.equal(lane(), 'active')
-  assert.equal(lane('working', 'active'), 'active')
-  assert.equal(lane('snoozed', 'working', 'settled'), 'working')
-  assert.equal(lane('settled', 'snoozed'), 'snoozed')
-  assert.equal(lane('archived', 'settled'), 'settled')
-  assert.equal(lane('archived'), 'active')
-  const task = { ...draft, sessionIds: ['settled', 'later'] }
-  assert.equal(summarize(task, rows).counts.missing, 1)
-  assert.equal(summarize(task, rows).lane, 'active')
-  rows.set('later', { state: 'settled', workspaceId: 'elsewhere' })
-  assert.equal(summarize(task, rows).lane, 'active')
+  rows.set('pending', { state: 'active', workspaceId: 'w', canSettle: false })
+  rows.set('auto', { state: 'settled', workspaceId: 'w', autoSettled: true })
+  const task = { ...draft, progress: { done: 1, total: 2 }, members: [{ sessionId: 'working', role: 'Reviewer' }] }
+  const activity = (...sessionIds) => activityOf({ ...task, sessionIds }, rows)
+  const mixed = activity('settled', 'archived', 'active', 'working', 'pending')
+  assert.equal(mixed.hint, 'attention')
+  assert.deepEqual(mixed.sessions.map(item => item.state), ['waiting', 'working', 'active', 'settled', 'archived'])
+  assert.equal(mixed.sessions[1].role, 'Reviewer')
+  assert.equal(activity().hint, undefined)
+  assert.equal(activity('active', 'snoozed').hint, undefined)
+  assert.equal(activity('archived').hint, undefined)
+  assert.equal(activity('working', 'active').hint, 'executing')
+  assert.equal(activity('snoozed', 'auto', 'archived').hint, 'paused')
+  assert.equal(activity('settled', 'auto', 'archived').hint, 'stalled')
+  task.progress = { done: 2, total: 2 }
+  assert.equal(activity('working', 'settled').hint, 'reviewing')
+  assert.equal(activity('settled').hint, undefined)
+  task.members = [{ sessionId: 'working', role: 'Developer' }]
+  assert.equal(activity('working').hint, 'executing')
+  task.progress = { done: 0, total: 0 }
+  assert.equal(activity('settled').hint, undefined)
+})
+
+test('partial startup and moved sessions never imply paused or stalled work or reveal another workspace title', () => {
+  const task = { ...draft, progress: { done: 0, total: 2 }, sessionIds: ['a', 'later'] }
+  const rows = new Map([['a', { state: 'settled', workspaceId: 'w' }]])
+  assert.equal(activityOf(task, rows).hint, undefined)
+  rows.set('later', { state: 'settled', workspaceId: 'elsewhere', title: 'Private' })
+  const missing = activityOf(task, rows)
+  assert.equal(missing.sessions[0].state, 'missing')
+  assert.equal(missing.sessions[0].title, '')
+  assert.equal(missing.hint, undefined)
+  rows.get('a').state = 'snoozed'
+  assert.equal(activityOf(task, rows).hint, undefined)
   rows.set('later', { state: 'settled', workspaceId: 'w' })
-  assert.equal(summarize(task, rows).lane, 'settled')
+  assert.equal(activityOf(task, rows).hint, 'paused')
+  assert.deepEqual(task.sessionIds, ['a', 'later'])
 })
 
 function slots() {
@@ -122,10 +165,17 @@ test('board consumes live shelf API with the sidebar unmounted, including guarde
   }
   const read = mount()
   const state = id => read().rows.get(id)?.state
+  const change = { ...draft, progress: progress('- [x] A\n- [ ] B'), sessionIds: ['a', 'b'] }
+  const checkCard = expected => {
+    assert.equal(activityOf(change, read().rows).hint, expected)
+    assert.equal(phaseOf(change.progress), 'implementing')
+  }
+  checkCard('executing')
   assert.equal(state('a'), 'working')
   assert.equal(state('b'), 'settled')
   assert.equal(state('child'), undefined)
   status.pendingInteraction = { kind: 'approval' }
+  checkCard('attention')
   assert.equal(state('a'), 'active')
   read().change('a', 'settle')
   assert.equal(state('a'), 'active')
@@ -134,10 +184,17 @@ test('board consumes live shelf API with the sidebar unmounted, including guarde
   assert.equal(state('a'), 'active')
   read().change('a', 'settle')
   assert.equal(mount()().rows.get('a').state, 'settled')
+  checkCard('stalled')
   read().change('a', 'unsettle')
   read().change('a', 'snooze', 0)
   assert.equal(state('a'), 'snoozed')
+  checkCard('paused')
+  status.running = true
+  assert.equal(state('a'), 'snoozed')
+  checkCard('executing')
+  status.running = false
   read().change('a', 'wake')
+  checkCard(undefined)
   assert.equal(state('a'), 'active')
   workspace.archivedSessionIds.push('a')
   assert.equal(state('a'), 'archived')

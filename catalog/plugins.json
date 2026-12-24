@@ -110,8 +110,8 @@
       "category": "workflow",
       "title": { "en": "Task board", "zh": "任务看板" },
       "description": {
-        "en": "Track OpenSpec changes by session status with roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "按关联会话状态展示 OpenSpec 变更，保留成员角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Group OpenSpec changes by checklist progress and see session activity, roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
+        "zh": "按 OpenSpec 清单进度分列，在卡片上查看会话动态，支持角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
       }
     },
     {
