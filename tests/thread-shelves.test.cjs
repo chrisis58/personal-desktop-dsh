@@ -226,6 +226,14 @@ check('metadata: only real sessions, minimal public props', metadata.sort((a, b)
   ['session-one', 'session-two'].map(sessionId =>
   ['threadShelves.sessionMeta', { sessionId, workspaceId: 'workspace-one', shelf: 'working', selected: false, compact: false }]))
 const openButton = elements(rowOf('session-one'), node => node.props?.className === 'ts-open')[0]
+for (const id of ['session-one', 'session-two']) {
+  const [button] = elements(rowOf(id), node => node.props?.className === 'ts-open')
+  const [body] = button.children
+  check('layout: no leading column for ' + id, button.children.map(child => child.props.className), ['ts-body'])
+  check('layout: full width lines for ' + id, body.children.map(child => child.props.className),
+    ['ts-line-top', 'ts-title-row', 'ts-session-meta'])
+  check('layout: workspace glyph only on the first line for ' + id, body.children[0].children[0].props.className, 'ts-ws-mark')
+}
 check('metadata: inside the existing button with the title', elements(openButton, node => node.props?.title === 'Change').length, 1)
 check('menu: all shelf rows render', rows.map((node) => node.props['data-id']).sort(),
   ['session-draft', 'session-one', 'session-two'])

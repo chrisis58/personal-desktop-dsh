@@ -1245,19 +1245,6 @@ window.__ModuleLoader__.load({
   height: 16px;
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
-/* Fixed leading column keeps both text lines starting on the same x. */
-.ts-lead {
-  flex: none;
-  width: 16px;
-  color: var(--dsw-alias-label-secondary, #4b5563);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-}
-.ts-lead-line { width: 16px; display: flex; align-items: center; justify-content: center; }
-.ts-lead-line-top { height: 24px; }
-.ts-lead-line-bottom { height: 20px; }
 .ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 /* DSH keeps display:contents anchors even when all providers return null.
    Put the gap on the title so an empty metadata line takes zero space. */
@@ -2917,6 +2904,12 @@ window.__ModuleLoader__.load({
 
       // Only active work can show additional metadata. Parking shelves stay compact.
       const compact = shelf !== 'working'
+      const workspaceMark = h('span', { className: 'ts-ws-mark', 'aria-hidden': true },
+        rowWorkspaceStyle === null ? null : h(NativeIcon, {
+          name: rowWorkspaceStyle.icon,
+          color: colorHexOf(rowWorkspaceStyle.color),
+          size: compact ? 13 : 14,
+        }))
       // The row's open button is already its keyboard focus stop. The trigger
       // stays programmatically focusable for the shared menu's focus contract
       // and handles Shift+F10 bubbling from the open button.
@@ -2950,14 +2943,7 @@ window.__ModuleLoader__.load({
             className: 'ts-open ts-open-compact',
             onClick: () => { openRow(row) },
           },
-            h('span', { className: 'ts-ws-mark', 'aria-hidden': true },
-              rowWorkspaceStyle === null
-                ? null
-                : h(NativeIcon, {
-                  name: rowWorkspaceStyle.icon,
-                  color: colorHexOf(rowWorkspaceStyle.color),
-                  size: 13,
-                })),
+            workspaceMark,
             h('span', { className: 'ts-dot', 'data-state': state, 'aria-hidden': true }),
             h('span', { className: 'ts-title' }, title),
             row.pinned && h('span', { className: 'ts-pin', 'aria-hidden': true }, h(PinIcon, { filled: true })),
@@ -2968,19 +2954,9 @@ window.__ModuleLoader__.load({
             className: 'ts-open',
             onClick: () => { openRow(row) },
           },
-            h('span', { className: 'ts-lead', 'aria-hidden': true },
-              h('span', { className: 'ts-lead-line ts-lead-line-top' },
-                rowWorkspaceStyle === null
-                  ? null
-                  : h(NativeIcon, {
-                    name: rowWorkspaceStyle.icon,
-                    color: colorHexOf(rowWorkspaceStyle.color),
-                    size: 14,
-                  })),
-              h('span', { className: 'ts-lead-line ts-lead-line-bottom' }),
-            ),
             h('span', { className: 'ts-body' },
               h('span', { className: 'ts-line-top' },
+                workspaceMark,
                 row.workspace !== '' && h('span', { className: 'ts-ws-name' }, row.workspace),
                 h('span', { className: 'ts-meta' },
                   wokeShown && h(NativeIcon, {

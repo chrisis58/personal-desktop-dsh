@@ -55,8 +55,8 @@ ungrouped list stays identifiable; the same first line is kept when a Workspace 
 
 ## Session rows
 
-Active work uses the two-line card above: Workspace line and title line, with a fixed 16px leading column so
-both text lines start on the same x. The Workspace line carries the identity glyph and, on the right, the
+On active cards the Workspace glyph occupies only the first line. The Session title and optional
+metadata start at the glyph's left edge and use the full row width. The first line ends with the
 status dot followed by the relative time or the state label. A running Session shows a breathing dot and
 the time since its last update as seconds, minutes, or hours, for example `5s`, `3m`, or `2h`. The label
 updates when the displayed value changes. Snoozed and Settled rows stay single-line and compact — Workspace glyph,
