@@ -353,6 +353,7 @@ export async function apply(ctx) {
   ctx.provide('specBoard', {
     skillProvider: cli.provider,
     listRoles: roles.names,
+    roleModels: roles.models,
     async transact(operation) {
       if (closed) throw new Error('Spec Board is closed')
       const { catalog } = await getBoard()

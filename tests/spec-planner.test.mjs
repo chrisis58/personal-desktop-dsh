@@ -85,8 +85,29 @@ async function fixture(t, description = 'private note', register = true) {
   const created = [], renamed = [], dispose = [], tools = new Map()
   const events = {}, agents = new Map()
   agents.list = () => [...agents.values()]
+  const defaults = Object.freeze({ provider: 'base', model: 'default', reasoningEffort: 'low' })
+  const changes = []
+  const services = {
+    agentDefaultModel: { currentSelection: () => defaults, saveSelection: assert.fail },
+    modelController: { catalog: async () => ({
+      default: defaults,
+      groups: [{ id: 'alpha', name: 'Alpha', models: [
+        { id: 'one', name: 'One', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
+        { id: 'two', name: 'Two' },
+      ] }], failures: [{ id: 'offline', message: 'private provider error' }],
+    }) },
+    llm: {
+      isModelInCatalog: async (provider, model) => provider === 'alpha' && ['one', 'two'].includes(model)
+        || provider === 'base' && model === 'default',
+      async resolveCallConfig({ model, reasoningEffort }) {
+        if (reasoningEffort && (model === 'two' || !['high', 'low'].includes(reasoningEffort))) throw new Error('unsupported')
+      },
+    },
+  }
   function start(id, preset = 'standard', status = 'offline') {
-    const agent = { id, status, ctx: { preset, skills: {
+    let choice = defaults
+    const model = { current: () => choice, select(value) { choice = value; changes.push({ id, value }) } }
+    const agent = { id, model, status, ctx: { preset, skills: {
       registerProvider(factory) {
         assert.equal(agent.provider, undefined)
         const control = new AbortController()
@@ -102,11 +123,13 @@ async function fixture(t, description = 'private note', register = true) {
   start('existing', 'standard', 'running')
   let provider, handler, roleContext
   const ctx = {
+    get(name) { return services[name] },
     on(event, fn) { events[event] = fn },
     agentPresets: { composedPreset: scope => scope.preset },
     provide(name, service) { this[name] = service },
     effect(fn) { dispose.push(fn()) },
     sessionController: {
+      selectModel: assert.fail,
       async create(options) {
         created.push(options)
         const id = 'session-' + created.length
@@ -148,7 +171,7 @@ async function fixture(t, description = 'private note', register = true) {
   const { tasks: [original] } = await api({ action: 'scaffold', task: {
     title: 'Import', changeId: change.change_id, workspaceId: 'w', goal: 'CSV', description,
   } })
-  return { ctx, created, renamed, api, table, original, start, events, dir, headers, library, settings,
+  return { ctx, created, renamed, api, table, original, start, events, dir, headers, library, settings, changes, defaults, services,
     roleContext: id => roleContext.text({ session: { id } }),
     context: id => provider.text({ session: { id } }),
     call: (name, args = {}, id = 'planner', signal = new AbortController().signal) =>
@@ -376,6 +399,126 @@ test('Planner and the UI share one change, directional contacts and live context
   await call('context', { shared_prompt: '' })
   assert.doesNotMatch(context(dev.session_id), /session-2|Follow the proposal/)
 })
+
+test('spawn uses role defaults and explicit overrides only on fresh sessions', async t => {
+  const { call, ctx, library, settings, defaults, changes, roleContext } = await fixture(t)
+  const saved = library.api.listRoles().find(role => role.name === 'Developer')
+  const route = { provider: 'alpha', model: 'one' }
+  const chosen = { ...route, reasoning_effort: 'high' }
+  const edit = default_model => library.request({ action: 'saveRole', edit: true,
+    role: { ...saved, default_model }, revision: settings.get('global').revision })
+  await edit(chosen)
+  assert.deepEqual(settings.get('global').roles.find(role => role.name === 'Developer').default_model, chosen)
+  const role = 'developer'
+  const first = await call('spawn', { role })
+  assert.deepEqual(first.current_model, chosen)
+  const second = await call('spawn', { role, reasoning_effort: 'low' })
+  assert.deepEqual(second.current_model, { ...route, reasoning_effort: 'low' })
+  const third = await call('spawn', { role, provider: 'alpha', model: 'two' })
+  assert.deepEqual(third.current_model, { provider: 'alpha', model: 'two' })
+  const fourth = await call('spawn', { role: 'Reviewer', reasoning_effort: 'high' })
+  assert.deepEqual(fourth.current_model, { provider: 'base', model: 'default', reasoning_effort: 'high' })
+  const fifth = await call('spawn', { role: 'Reviewer' })
+  assert.deepEqual(fifth.current_model, { provider: 'base', model: 'default', reasoning_effort: 'low' })
+  const planner = await call('spawn', { role, preset: 'spec-planner' })
+  assert.deepEqual(planner.current_model, fifth.current_model)
+  assert.deepEqual(changes.map(c => c.id), [first, second, third, fourth].map(c => c.session_id))
+  assert.deepEqual(changes[0].value, { ...route, reasoningEffort: 'high' })
+  const team = await call('context')
+  assert.deepEqual(team.role_models, [{ role: 'Developer', ...chosen }])
+  assert.deepEqual(team.members.find(m => m.session_id === first.session_id).current_model, chosen)
+  assert.deepEqual(team.available_models[0].reasoning_efforts, ['low', 'high'])
+  assert.deepEqual(team.unavailable_providers, ['offline'])
+  assert.doesNotMatch(JSON.stringify(team), /private provider error|role_prompt/)
+  assert.doesNotMatch(roleContext(first.session_id), /reasoning_effort|default_model/)
+  assert.equal((await call('context', { include_models: false })).available_models, undefined)
+  await call('assign', { session_id: 'existing', role })
+  await call('assign', { session_id: first.session_id, role: 'Reviewer' })
+  await library.request({ action: 'assign', id: 'existing', role: 'Developer', revision: settings.get('global').revision })
+  await edit({ provider: 'alpha', model: 'two' })
+  assert.deepEqual(ctx.agents.get(first.session_id).model.current(), { ...route, reasoningEffort: 'high' })
+  await edit(undefined)
+  assert.equal(changes.length, 4)
+  for (const id of ['planner', 'existing', fifth.session_id]) assert.equal(ctx.agents.get(id).model.current(), defaults)
+  assert.deepEqual((await call('context')).role_models, [])
+  const explicit = await call('spawn', { role: 'Reviewer', ...route, reasoning_effort: 'high' })
+  assert.deepEqual(explicit.current_model, chosen)
+})
+
+test('model failures do not silently fall back, reconfigure existing sessions or leak credentials', async t => {
+  const { call, ctx, created, changes, library, settings, services } = await fixture(t)
+  const role = 'Developer'
+  const route = { provider: 'alpha', model: 'one' }
+  const save = default_model => library.request({ action: 'saveRole', edit: true, revision: settings.get('global').revision,
+    role: { name: role, role_prompt: 'dev', skills: [], default_model } })
+  await assert.rejects(save({ ...route, reasoning_effort: 'invalid' }), /modelUnavailable/)
+  for (const args of [{ provider: 'alpha' }, { model: 'one' }, { ...route, reasoning_effort: 'invalid' },
+    { provider: 'missing', model: 'one' }, { ...route, model: 'two', reasoning_effort: 'low' }]) {
+    await assert.rejects(call('spawn', { role, ...args }), /provider and model|unsupported reasoning_effort/)
+  }
+  await assert.rejects(call('assign', { role, ...route }), /Unknown argument/)
+  await assert.rejects(call('context', { include_models: 'yes' }), /boolean/)
+  assert.equal(created.length, 0)
+  ctx.sessionController.create = async () => ({ sessionId: 'existing' })
+  await assert.rejects(call('spawn', { role, ...route }), /Expected a new session/)
+  ctx.sessionController.create = async () => ({ sessionId: 'detached' })
+  await assert.rejects(call('spawn', { role, ...route }), /detached.*spec_assign/)
+  assert.deepEqual(changes, [])
+  assert.deepEqual((await call('context')).members, [])
+  await save(route)
+  services.modelController.catalog = async () => { throw new Error('private provider error') }
+  services.llm.isModelInCatalog = async () => false
+  await assert.rejects(call('spawn', { role }), /No session created/)
+  const team = await call('context')
+  assert.equal(team.model_catalog_unavailable, true)
+  assert.deepEqual(team.role_models, [{ role, ...route }])
+  assert.deepEqual(await library.request({ action: 'models' }), { models: [], partial: true })
+  await save(route)
+  await save(undefined)
+})
+
+test('installed DSH catalog, effort validation and per-agent persistence work without writing the global default',
+  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
+    const { ctx, call, library, settings, defaults, start } = await fixture(t)
+    const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+    const dsh = name => require('@deepseek-ai/' + name)
+    const host = new (dsh('cordis').Context)()
+    const { LlmRuntime, LlmAdapter } = dsh('dsh-llm')
+    const { AgentModel } = dsh('dsh-agent')
+    const llm = new LlmRuntime(host)
+    class OfflineAdapter extends LlmAdapter {
+      listModels(provider) { return [{ provider, id: 'code', name: 'Coder' }] }
+      resolveModel(provider, id) {
+        return { provider, id, name: 'Coder', reasoning: { efforts: [{ id: 'deep', name: 'Deep' }], defaultEffort: 'deep' } }
+      }
+    }
+    const unregister = llm.registerAdapter(['local'], new OfflineAdapter())
+    t.after(() => unregister())
+    host.provide('agentDefaultModel', { currentSelection: () => defaults, saveSelection: assert.fail })
+    new (dsh('dsh-api-settings-controller').ModelController)(host)
+    ctx.get = name => host.get(name)
+    const state = { pending: null, lastUsed: null }
+    const session = { append(type, value) { assert.equal(type, 'model/selection'); state.pending = value } }
+    const create = ctx.sessionController.create
+    ctx.sessionController.create = async options => {
+      const result = await create(options)
+      ctx.agents.get(result.sessionId).model = new AgentModel(() => state, session, defaults)
+      return result
+    }
+    const route = { provider: 'local', model: 'code' }
+    const menu = await library.request({ action: 'models' })
+    assert.deepEqual(menu.models[0].efforts, [{ id: 'deep', name: 'Deep' }])
+    const [entry] = (await call('context')).available_models
+    assert.deepEqual(entry, { ...route, name: 'Coder', reasoning_efforts: ['deep'], default_effort: 'deep' })
+    await library.request({ action: 'saveRole', edit: true, revision: settings.get('global').revision,
+      role: { name: 'Reviewer', role_prompt: '', skills: [], default_model: { ...route, reasoning_effort: 'deep' } } })
+    await assert.rejects(call('spawn', { role: 'Reviewer', reasoning_effort: 'bad' }), /unsupported/)
+    const spawned = await call('spawn', { role: 'Reviewer' })
+    assert.deepEqual(spawned.current_model, { ...route, reasoning_effort: 'deep' })
+    assert.deepEqual(new AgentModel(() => state, session, defaults).current(), { ...route, reasoningEffort: 'deep' })
+    assert.equal(host.agentDefaultModel.currentSelection(), defaults)
+    assert.equal(start('later').model.current(), defaults)
+  })
 
 test('Planner rejects bad targets and cancelled calls before creation and reports partial creation', async t => {
   const { call, ctx, created, table } = await fixture(t)

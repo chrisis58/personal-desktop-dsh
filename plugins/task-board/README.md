@@ -50,9 +50,17 @@ Spec Planner 通过 DSH 的 `skill` 工具按需加载 OpenSpec 官方技能。�
 | 工具 | 用法 |
 | --- | --- |
 | `spec_assign` | 用 `role` 关联或更新已有会话。省略 `session_id` 代表自己。可传 `instructions`，省略时保留已有指令。 |
-| `spec_spawn` | 用 `role` 创建独立普通会话并关联，返回 `session_id`。可指定 `title`、`instructions` 和 `preset`，默认预设为 `standard`。创建不发消息。 |
+| `spec_spawn` | 用 `role` 创建独立普通会话并关联，返回 `session_id` 和 `current_model`。可指定 `title`、`instructions`、`preset`、`provider`、`model` 和 `reasoning_effort`，默认预设为 `standard`。创建不发消息。 |
 | `spec_contact` | 用 `contacts` 数组替换 `session_id` 对应成员的定向通讯录。省略成员 ID 代表自己。清空传空数组，双向通讯需分别设置。 |
-| `spec_context` | 读取调用者 ID、成员、角色、指令、通讯录、Host 运行状态及共享提示词。传入 `shared_prompt` 更新共享提示词，空字符串清空。 |
+| `spec_context` | 读取调用者 ID、成员、角色、指令、通讯录、Host 运行状态、模型清单及共享提示词。传入 `shared_prompt` 更新共享提示词，空字符串清空。 |
+
+### 新会话的模型选择
+
+使用 Spec Board 1.3.11 和 Role Library 0.1.4 或更新版本。调用 `spec_context` 查看 `available_models`、`default_model`、`role_models` 和每个活跃成员的 `current_model`。未加载的会话返回 `null`，不会被唤醒。只检查协作进度时可传 `include_models: false` 略过模型目录查询。清单来自 DSH 当前提供商，未发送试用请求，无法保证远端配额或凭据有效。
+
+- `spec_spawn` 优先使用此次指定的 `provider` 和 `model`，二者需同时填写。省略时使用角色默认模型，角色未设置则沿用 DSH 默认值。Spec Planner 预设本身跳过角色默认值。
+- 只传 `reasoning_effort` 可以调整角色模型或 DSH 默认模型的推理强度。显式指定模型但不指定强度时，使用该模型自身的默认值。支持的强度 ID 见所选模型的 `reasoning_efforts`。
+- 模型或强度不可用时，在创建前报错。若刚创建的会话无法写入模型选择，保留会话并报告 ID，先核对模型再关联。已有关联、角色编辑和 `spec_assign` 均不切换模型。
 
 Planner 可按 Change ID 查看和管理本工作区的成员指令与通讯录。工具不返回卡片的本地备注。Host 运行状态不包含浏览器本地的收尾及稍后提醒。分派工作沿用 DSH 的 `session_send_message`，需启用 `tool-session-control`。若创建后关联失败，可以使用错误中返回的 Session ID 重新关联，避免重复创建。
 

@@ -20,13 +20,19 @@
 
 Spec Planner 预设使用自己的提示词、工具和技能。看板将它登记为 Planner 成员时，不会自动叠加角色库配置。给普通会话分配 Planner 角色时，仍会加载角色库中的提示词和技能。通过会话右键菜单手动分配的角色独立生效。
 
+### 默认模型与推理强度
+
+在 **编辑角色** 中选择默认模型，再从该模型支持的推理强度中选择一项，也可保留默认设置。切换模型会清除之前的强度。模型目录来自 DSH，提供商暂时不可用时会保留原配置。
+
+仅 Spec Board 1.3.11 起的 `spec_spawn` 在新建普通会话时使用此配置。编辑角色、手动分配、重新关联和恢复会话都不会修改已有会话的模型，也不会写入 DSH 全局默认值。旧角色默认跟随 DSH，无需迁移或重新注册。
+
 ## Host 服务
 
 通过 Cordis 的 `ctx.inject(['roleLibrary'], ...)` 可选接入。插件应在注入作用域释放时撤销自己的来源和分配。
 
 | 接口 | 用途 |
 | --- | --- |
-| `listRoles()` | 获取角色定义副本。每项包含 `name`、`role_prompt`、`skills: [{ source, name }]`。存储、接口和模型上下文统一使用 `role_prompt`。 |
+| `listRoles()` | 获取角色定义副本。每项包含 `name`、`role_prompt`、`skills: [{ source, name }]`。可选的 `default_model` 包含 `provider`、`model` 和可选的 `reasoning_effort`，这些配置不注入角色提示词。 |
 | `registerRoles(source, roles)` | 由用户触发，异步补充缺失角色，按名称忽略大小写匹配。 |
 | `hasRegistration(source)` | 判断是否完成过注册。 |
 | `registerSkillSet(id, label, factory)` | 提供 DSH 技能来源。factory 接收 signal 和 invalidate，返回带 list 和 get 的 provider。注册返回释放函数。 |

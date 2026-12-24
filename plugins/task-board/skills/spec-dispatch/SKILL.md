@@ -8,7 +8,7 @@ description: 为一个 OpenSpec Change 关联或创建 DSH 会话、设置共享
 每次调用协作工具都传当前工作区的 `change_id`。先读取 `spec_context`，核对 `caller_session_id`、成员和已有配置。优先从 `available_roles` 选择角色，由角色库挂载技能。列表外的名称仅作为成员标签，不能据此假设会话已有相关技能。分工不清时先用 `spec-team-planning`。只执行用户要求的步骤。
 
 1. 需要关联自己时，用 `spec_assign` 设置 `role: Planner` 并省略 `session_id`。复用已有会话时传准确的 `session_id` 和角色。省略 `instructions` 会保留原指令，更新时合并仍有效的要求。
-2. 缺少合适会话时才用 `spec_spawn`，Developer 和 Reviewer 默认使用 `standard`。记录返回的 `session_id`。若已创建但关联失败，用返回的 ID 重新关联，避免重复创建。
+2. 缺少合适会话时才用 `spec_spawn`，Developer 和 Reviewer 默认使用 `standard`。未指定模型时沿用 `role_models` 中的角色默认值，否则跟随 DSH 默认值。用户要求覆盖模型时，从 `available_models` 选取同一项的 `provider` 和 `model`，需要时从该项的 `reasoning_efforts` 选择 `reasoning_effort`。只调整强度时省略模型和提供商。记录返回的 `session_id` 和 `current_model`，模型不可用时告知用户，避免擅自换用其他模型。已有会话用 `spec_assign` 关联，不切换模型。创建后若有错误，先核对返回的会话 ID 和模型，避免重复创建。
 3. 用成员指令明确任务编号、边界、验收证据和汇报对象。共享约束用 `spec_context` 的 `shared_prompt` 更新，保留仍适用的内容。该字段会整体替换，空字符串会清空。
 4. 用 `spec_contact` 为每个发件人分别设置 `session_id` 和完整的 `contacts` 数组。先合并需保留的联系人。双向沟通要分别配置两个方向。例如开发交给审查、审查退回开发并向 Planner 汇报。重新读取团队，核对收件人和返回路径。
 

@@ -83,6 +83,10 @@ test('role navigation, native session action, keyboard form submit and reload sh
     assert.equal(options.headers['x-role-library'], '1')
     if (options.body) {
       const body = JSON.parse(options.body)
+      if (body.action === 'models') return Response.json({ models: [
+        { provider: 'a', providerName: 'A', model: 'one', name: 'One', efforts: [{ id: 'high', name: 'High' }] },
+        { provider: 'b', providerName: 'B', model: 'two', name: 'Two', efforts: [] },
+      ] })
       calls.push(body)
       assert.equal(data.revision, body.revision)
       if (body.action === 'saveRole') data.roles.push(body.role)
@@ -102,7 +106,13 @@ test('role navigation, native session action, keyboard form submit and reload sh
       if (!(index in states)) states[index] = initial
       return [states[index], value => { states[index] = value }]
     },
-    useEffect(fn) { const index = cursor++; if (!states[index]) { states[index] = true; fn() } },
+    useEffect(fn, deps) {
+      const index = cursor++
+      if (!states[index] || deps.some((value, i) => value !== states[index].deps[i])) {
+        states[index]?.cleanup?.()
+        states[index] = { deps, cleanup: fn() }
+      }
+    },
     useSyncExternalStore(_subscribe, read) { return read() },
   }))
   plugin.apply({
@@ -115,6 +125,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
   function find(type, label, node = tree) {
     if (node?.type === type && (!label || node.children.includes(label))) return node
     for (const child of node?.children ?? []) {
+      if (child == null) continue
       const match = find(type, label, child)
       if (match) return match
     }
@@ -133,6 +144,19 @@ test('role navigation, native session action, keyboard form submit and reload sh
   render()
   find('button', 'add').props.onClick()
   render()
+  await new Promise(resolve => setImmediate(resolve))
+  render()
+  const picker = name => find('select', undefined, find('label', name))
+  const change = (name, value) => { picker(name).props.onChange({ target: { value } }); render() }
+  assert.equal(picker('effort').props.disabled, true)
+  const firstModel = find('option', 'A · One').props.value
+  change('model', firstModel)
+  change('effort', 'high')
+  change('model', find('option', 'B · Two').props.value)
+  assert.equal(picker('effort').props.disabled, true)
+  assert.equal(picker('effort').props.value, '')
+  change('model', firstModel)
+  change('effort', 'high')
   find('input').props.onChange({ target: { value: 'QA' } })
   render()
   assert.ok(find('label', 'rolePrompt'))
@@ -153,12 +177,18 @@ test('role navigation, native session action, keyboard form submit and reload sh
   find('form').props.onSubmit({ preventDefault() {} })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls[0].role.name, 'QA')
+  assert.deepEqual(calls[0].role.default_model, { provider: 'a', model: 'one', reasoning_effort: 'high' })
   assert.equal(calls[0].role.role_prompt, '检查边界条件。\n给出复现步骤。')
   assert.deepEqual(calls[0].role.skills, [{ source: 'spec-board', name: 'openspec-explore' }])
   await mount()
   assert.ok(find('h3', 'QA'))
   find('button', 'edit').props.onClick()
   render()
+  await new Promise(resolve => setImmediate(resolve))
+  render()
+  assert.equal(picker('effort').props.value, 'high')
+  change('model', '')
+  assert.equal(picker('effort').props.value, '')
   assert.equal(find('textarea').props.value, calls[0].role.role_prompt)
   find('button', 'cancel').props.onClick()
   render()

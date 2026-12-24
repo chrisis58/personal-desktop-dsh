@@ -34,6 +34,8 @@ export function connectRoles(ctx, cli, getBoard) {
   return {
     refresh: () => binding?.handle.refresh(),
     names: () => binding?.library.listRoles().map(role => role.name) ?? [],
+    models: () => (binding?.library.listRoles() ?? []).filter(role => role.default_model)
+      .map(({ name, default_model }) => ({ role: name, ...default_model })),
     status() {
       return { available: !!binding, registered: binding?.library.hasRegistration('spec-board') ?? false,
         names: this.names(), suggested: roleTemplates.map(role => role.name) }

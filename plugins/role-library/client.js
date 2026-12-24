@@ -10,6 +10,11 @@ window.__ModuleLoader__.load({
       name: ['名称', 'Name'], path: ['技能目录的绝对路径', 'Absolute path to skill directory'],
       hint: ['扫描目录下的 技能名/SKILL.md 和 .md 文件。仅勾选的技能会挂载到会话。', 'Scans skill-name/SKILL.md and flat .md files. Only selected skills are added to a session.'],
       rolePrompt: ['角色提示词', 'Role Prompt'],
+      model: ['默认模型', 'Default model'], effort: ['推理强度', 'Reasoning effort'],
+      followDefault: ['跟随 DSH 默认模型', 'Use DSH default'], autoEffort: ['跟随模型默认设置', 'Use model default'],
+      modelHint: ['仅用于 spec_spawn 新建的会话。已有会话的模型保持不变。', 'Only used for new spec_spawn sessions. Existing sessions keep their model.'],
+      partial: ['部分模型未能加载，请稍后重试。', 'Some models could not be loaded. Try again later.'],
+      modelUnavailable: ['该模型或推理强度已不可用，请重新选择。', 'The model or reasoning effort is no longer available. Select another option.'],
       promptHint: ['分配角色后，提示词会自动加入会话上下文。可描述角色定位、关注重点、工作方式和协作偏好。',
         'Added to the session context when this role is assigned. Describe responsibilities, priorities, working style and collaboration preferences.'],
       skills: ['挂载技能', 'Skills'], remove: ['移除', 'Remove'],
@@ -28,6 +33,8 @@ window.__ModuleLoader__.load({
       search: ['搜索技能', 'Search skills'], used: ['关联角色', 'Used by'], unavailable: ['来源不可用', 'Source unavailable'],
     }
     const dict = i => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[i]]))
+    const routeId = selection => selection ? JSON.stringify([selection.provider, selection.model]) : ''
+    const modelLabel = item => [item.provider, item.model, item.reasoning_effort].filter(Boolean).join(' · ')
     function Icon({ size = 21 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
         strokeWidth: 1.7, strokeLinecap: 'round', 'aria-hidden': true },
@@ -43,6 +50,16 @@ window.__ModuleLoader__.load({
         for (const update of listeners) update()
       }
       const subscribe = cb => { listeners.add(cb); return () => listeners.delete(cb) }
+      async function request(body, signal) {
+        const response = await fetch('/api/local-role-library/settings', {
+          method: body ? 'POST' : 'GET', cache: 'no-store', signal,
+          headers: { 'x-role-library': '1', 'Content-Type': 'application/json' },
+          body: body && JSON.stringify(body),
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error)
+        return result
+      }
       const button = (key, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, t(key))
       function Library() {
         const session = useSyncExternalStore(subscribe, () => target)
@@ -52,19 +69,14 @@ window.__ModuleLoader__.load({
         const [query, setQuery] = useState('')
         const [busy, setBusy] = useState(false)
         const [error, setError] = useState('')
+        const [menu, setMenu] = useState(null)
         function open(value) { setDraft(value); setQuery(''); setError('') }
         async function send(body) {
           if (busy) return
           setBusy(true)
           setError('')
           try {
-            const response = await fetch('/api/local-role-library/settings', {
-              method: body ? 'POST' : 'GET', cache: 'no-store',
-              headers: { 'x-role-library': '1', 'Content-Type': 'application/json' },
-              body: body && JSON.stringify({ ...body, revision: data?.revision }),
-            })
-            const result = await response.json()
-            if (!response.ok) throw new Error(result.error)
+            const result = await request(body && { ...body, revision: data?.revision })
             setData(result)
             if (body?.action === 'assign') select(null)
             open(null)
@@ -75,9 +87,46 @@ window.__ModuleLoader__.load({
         useEffect(() => { if (session) { open(null); setTab('roles') } }, [session])
         const patch = delta => setDraft({ ...draft, ...delta })
         const action = draft?.action
+        useEffect(() => {
+          if (action !== 'saveRole') return
+          const controller = new AbortController()
+          setMenu(null)
+          request({ action: 'models' }, controller.signal)
+            .then(result => { if (!controller.signal.aborted) setMenu(result) })
+            .catch(() => { if (!controller.signal.aborted) setMenu({ models: [], partial: true }) })
+          return () => controller.abort()
+        }, [action])
         const removing = action === 'removeRole' || action === 'removeDirectory'
         const field = (label, props) => h('label', null, t(label), h('input', { ...props, required: true }))
         const updateRole = delta => patch({ role: { ...draft.role, ...delta } })
+        function modelFields(selection) {
+          const models = menu?.models ?? []
+          const current = models.find(item => routeId(item) === routeId(selection))
+          const efforts = current?.efforts ?? []
+          const effort = selection?.reasoning_effort || ''
+          const unknownEffort = effort && !efforts.some(item => item.id === effort)
+          return h('div', null,
+            h('div', { className: 'rl-model' },
+              h('label', null, t('model'), h('select', {
+                value: routeId(selection), disabled: !menu, title: selection && modelLabel(selection),
+                onChange: e => {
+                  const item = models.find(entry => routeId(entry) === e.target.value)
+                  updateRole({ default_model: item && { provider: item.provider, model: item.model } })
+                },
+              }, h('option', { value: '' }, t(menu ? 'followDefault' : 'loading')),
+              selection && !current && h('option', { value: routeId(selection) }, modelLabel(selection)),
+              models.map(item => h('option', { key: routeId(item), value: routeId(item), title: modelLabel(item) },
+                item.providerName + ' · ' + item.name)))),
+              h('label', null, t('effort'), h('select', {
+                value: effort, disabled: !current || !efforts.length && !effort,
+                onChange: e => updateRole({ default_model: { ...selection, reasoning_effort: e.target.value || undefined } }),
+              }, h('option', { value: '' }, t('autoEffort')),
+              unknownEffort && h('option', { value: effort }, effort),
+              efforts.map(item => h('option', { key: item.id, value: item.id }, item.name))))),
+            h('small', null, t('modelHint')),
+            menu?.partial && h('small', { role: 'status' }, t('partial')),
+            menu && selection && (!current || unknownEffort) && h('small', { role: 'status' }, t('modelUnavailable')))
+        }
         function skillList() {
           const groups = data.collections.map(set => ({ ...set, skills: [...set.skills] }))
           for (const ref of draft.role.skills) {
@@ -118,6 +167,7 @@ window.__ModuleLoader__.load({
                   'aria-describedby': 'rl-prompt-hint',
                   onChange: e => updateRole({ role_prompt: e.target.value }) })),
                 h('small', { id: 'rl-prompt-hint' }, t('promptHint')),
+                modelFields(role.default_model),
                 h('header', null, h('h3', null, t('skills') + ' · ' + role.skills.length),
                   h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: query, onChange: e => setQuery(e.target.value) })),
                 skillList()) :
@@ -130,6 +180,7 @@ window.__ModuleLoader__.load({
               button('edit', () => open({ action: 'saveRole', role, edit: true })),
               button('remove', () => open({ action: 'removeRole', id: role.name }))),
             h('p', null, role.role_prompt),
+            role.default_model && h('small', null, t('model') + ' · ' + modelLabel(role.default_model)),
             role.skills.map(s => h('span', { key: s.name, className: 'rl-tag' }, s.name,
               data.collections.some(c => c.id === s.source && c.skills.some(item => item.name === s.name))
                 ? '' : ' · ' + t('missing'))))) : h('p', null, t('empty'))
@@ -197,7 +248,13 @@ window.__ModuleLoader__.load({
 .rl-root :is(header, nav) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .rl-root :is(h2, h3, h4) { font-weight: 600; margin: 0 auto 0 0; }
 .rl-root h2 { font-size: 19px; } .rl-root h3 { font-size: 15px; }
-.rl-root :is(button, input:where(:not([type=checkbox])), textarea) { font: inherit; color: inherit; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 7px 11px; }
+.rl-root :is(button, input:where(:not([type=checkbox])), textarea, select) { font: inherit; color: inherit; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 7px 11px; }
+.rl-root .rl-model { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; }
+.rl-root .rl-model label { flex: 1 1 165px; margin: 0; }
+.rl-root .rl-model label:first-child { flex: 2 1 235px; }
+.rl-root .rl-model select { display: block; width: 100%; margin-top: 4px; text-overflow: ellipsis; }
+.rl-root .rl-model select:disabled { opacity: .65; }
+.rl-root .rl-model option { background: var(--dsw-alias-bg-layer-2, Canvas); color: var(--dsw-alias-label-primary); }
 .rl-root :is(button, summary, .rl-check) { cursor: pointer; }
 .rl-root :is(button, .rl-check):hover, .rl-root [aria-pressed=true], .rl-root .rl-tag { background: var(--hover); }
 .rl-root button.rl-primary { background: var(--dsw-alias-button-primary-fill, var(--accent)); color: var(--dsw-alias-label-primary-foreground); }

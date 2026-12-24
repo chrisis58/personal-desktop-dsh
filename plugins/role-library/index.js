@@ -28,7 +28,27 @@ function text(value, max = 256) {
   return value.trim()
 }
 
-function parseRole({ name, role_prompt, skills }) {
+function parseModel({ provider, model, reasoning_effort }) {
+  return { provider: text(provider), model: text(model),
+    ...(reasoning_effort === undefined ? {} : { reasoning_effort: text(reasoning_effort) }) }
+}
+
+// Use the same directory as DSH's model selector. Never send provider errors
+// or credentials to the editor. Offline entries remain editable.
+async function modelMenu(ctx) {
+  try {
+    const catalog = await ctx.get('modelController').catalog()
+    return {
+      models: catalog.groups.flatMap(group => group.models.map(item => ({
+        provider: group.id, providerName: group.name, model: item.id, name: item.name,
+        efforts: (item.reasoning?.efforts ?? []).map(({ id, name }) => ({ id, name })),
+      }))),
+      partial: catalog.failures.length > 0,
+    }
+  } catch { return { models: [], partial: true } }
+}
+
+function parseRole({ name, role_prompt, skills, default_model }) {
   if (typeof role_prompt !== 'string' || role_prompt.length > 1000 || !Array.isArray(skills)) throw new TypeError('Invalid role')
   const seen = new Set()
   const refs = skills.map(ref => {
@@ -37,7 +57,8 @@ function parseRole({ name, role_prompt, skills }) {
     seen.add(name)
     return { source, name }
   })
-  return { name: text(name, 48), role_prompt: role_prompt.trim(), skills: refs }
+  return { name: text(name, 48), role_prompt: role_prompt.trim(), skills: refs,
+    ...(default_model == null ? {} : { default_model: parseModel(default_model) }) }
 }
 
 function parseState({ roles, directories, manual, registrations, revision }) {
@@ -218,6 +239,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   }
 
   async function request(input) {
+    if (input.action === 'models') return modelMenu(ctx)
     if (input.action === 'refresh') sync(true)
     else if (input.action) {
       if (!input.revision) throw new Error('conflict')
@@ -227,6 +249,16 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
           const role = parseRole(input.role)
           const index = draft.roles.findIndex(r => key(r.name) === key(role.name))
           if (index >= 0 && !input.edit) throw new Error('duplicate')
+          const selection = role.default_model
+          const previous = draft.roles[index]?.default_model
+          if (selection && (selection.provider !== previous?.provider || selection.model !== previous?.model
+            || selection.reasoning_effort !== previous?.reasoning_effort)) {
+            const { models } = await modelMenu(ctx)
+            const match = models.find(item => item.provider === selection.provider && item.model === selection.model)
+            if (!match || selection.reasoning_effort && !match.efforts.some(e => e.id === selection.reasoning_effort)) {
+              throw new Error('modelUnavailable')
+            }
+          }
           if (index < 0) draft.roles.push(role)
           else draft.roles[index] = role
         } else if (action === 'removeRole') {
@@ -275,7 +307,7 @@ export async function apply(ctx) {
         const input = req.method === 'GET' ? {} : await req.json()
         return Response.json(await request(input), { headers: { 'Cache-Control': 'no-store' } })
       } catch (error) {
-        const known = ['conflict', 'directory', 'duplicate'].includes(error.message)
+        const known = ['conflict', 'directory', 'duplicate', 'modelUnavailable'].includes(error.message)
         return Response.json({ error: known ? error.message : 'error' }, { status: error.message === 'conflict' ? 409 : 400 })
       }
     },
