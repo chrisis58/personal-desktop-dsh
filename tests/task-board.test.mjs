@@ -266,6 +266,18 @@ test('dialog and cards have a solid fallback if the host changes its theme varia
   }
 })
 
+test('document dialog leaves scrolling to its middle row and keeps controls outside it', () => {
+  const { CSS } = plugin.__test
+  const rule = selector => CSS.split(selector + ' {')[1]?.split('}')[0]
+  assert.match(rule('.tb-modal[open]:has(> .tb-reader)'), /overflow: hidden/)
+  assert.match(rule('.tb-reader'), /grid-template-rows: auto minmax\(0, 1fr\) auto/)
+  const reader = rule('.tb-doc')
+  assert.match(reader, /min-height: 0/)
+  assert.match(reader, /overflow: auto/)
+  assert.doesNotMatch(reader, /max-height|dvh/)
+  assert.ok(rule('.tb-doc-tools button[aria-pressed=true]'))
+})
+
 test('installed DSH defines the Spec Board colors in both light and dark themes',
   { skip: !process.env.DSH_INSTALL_DIR }, async () => {
     const theme = await readFile(join(process.env.DSH_INSTALL_DIR,

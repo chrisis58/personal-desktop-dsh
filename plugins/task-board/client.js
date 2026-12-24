@@ -32,7 +32,8 @@ window.__ModuleLoader__.load({
       scanError: ['部分 OpenSpec 目录无法读取，请检查权限、文件大小或目录链接。', 'Some OpenSpec folders could not be read. Check permissions, file sizes and links.'],
       initialize: ['此工作区尚无 openspec/changes。点击「新建变更」，从 Spec Planner 开始讨论需求。', 'No openspec/changes folder yet. Choose New change to start with Spec Planner.'],
       files: ['变更文档', 'Documents'], noFiles: ['暂无标准文档', 'No standard documents yet'],
-      preview: ['预览', 'Preview'], source: ['原文', 'Source'], viewMode: ['文档视图', 'Document view'],
+      preview: ['预览', 'Preview'], showSource: ['显示 Markdown 原文', 'Show Markdown source'],
+      showPreview: ['显示 Markdown 预览', 'Show Markdown preview'],
       readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
       planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
       implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
@@ -493,10 +494,10 @@ window.__ModuleLoader__.load({
         const [raw, setRaw] = useState(false)
         const reader = useRef(null)
         const position = useRef(0)
-        function switchMode(mode) {
+        function togglePreview() {
           const el = reader.current
           position.current = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
-          setRaw(mode)
+          setRaw(value => !value)
         }
         useLayoutEffect(() => {
           const el = reader.current
@@ -506,12 +507,17 @@ window.__ModuleLoader__.load({
           [selected, raw])
         return h(React.Fragment, null,
           selected ? h(React.Fragment, null,
-            h('div', { className: 'tb-switch tb-doc-tools' },
+            h('div', { className: 'tb-doc-tools' },
               h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => setName(e.target.value) },
                 files.map(file => h('option', { key: file.name, value: file.name }, file.name))),
-              h('div', { role: 'group', 'aria-label': t('viewMode') }, [false, true].map(mode =>
-                h('button', { key: String(mode), type: 'button', 'aria-pressed': mode === raw,
-                  onClick: () => switchMode(mode) }, t(mode ? 'source' : 'preview'))))),
+              h('button', { type: 'button', 'aria-pressed': !raw, onClick: togglePreview,
+                title: t(raw ? 'showPreview' : 'showSource') },
+                h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                  strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                  h('path', { d: 'M2 12Q6 5 12 5T22 12Q18 19 12 19T2 12Z' }),
+                  h('circle', { cx: 12, cy: 12, r: 3 }),
+                  raw && h('path', { d: 'M3 3L21 21' })),
+                t('preview'))),
             h('div', { className: 'tb-doc', tabIndex: 0, role: 'region', 'aria-label': selected.name,
               key: selected.name, ref: reader },
               !selected.text.trim() ? h('p', null, t('emptyFile')) :
@@ -780,7 +786,9 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'tb-cards' }, groups[key])))),
           page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') : t(page.mode) },
             alert, busy && h('p', { role: 'status' }, t('saving')),
-            h('fieldset', { disabled: busy || !ready }, content())))
+            page.mode === 'files' && ['change', 'archive'].includes(task?.kind)
+              ? h('div', { className: 'tb-reader' }, content())
+              : h('fieldset', { disabled: busy || !ready }, content())))
       }
 
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
@@ -973,14 +981,36 @@ window.__ModuleLoader__.load({
 .tb-progress progress { flex: 1; min-width: 60px; height: 6px; border: 0; appearance: none; }
 .tb-progress progress::-webkit-progress-bar { background: var(--tb-hover); border-radius: 6px; }
 .tb-progress progress::-webkit-progress-value { background: var(--tb-accent); border-radius: 6px; }
-.tb-modal:has(.tb-doc) { width: min(860px, calc(100vw - 48px)); }
-.tb-doc-tools select { flex: 1 1 200px; }
-.tb-doc-tools [role=group] { display: flex; gap: 2px; padding: 2px; background: var(--tb-hover); border-radius: 10px; }
-.tb-doc-tools button { font-size: 13px; padding: 4px 12px; }
-.tb-doc-tools button[aria-pressed=true] { background: var(--tb-surface); }
+/* The dialog owns the height budget. Only the middle row scrolls. */
+.tb-modal[open]:has(> .tb-reader) {
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  width: min(860px, calc(100vw - 48px)); height: min(86dvh, 900px);
+}
+.tb-modal:has(> .tb-reader) > header { flex: none; margin-bottom: 14px; }
+.tb-reader {
+  flex: 1 1 auto; min-height: 0; min-width: 0; display: grid;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.tb-doc-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.tb-doc-tools select { flex: 1 1 0; min-width: 0; }
+.tb-doc-tools button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  height: 32px; padding: 0 10px; font-size: 13px; color: var(--tb-sub);
+}
+.tb-doc-tools button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--tb-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--tb-accent) 45%, transparent); color: var(--tb-accent);
+}
+.tb-reader > p { grid-row: 2; align-self: center; text-align: center; }
+.tb-reader footer { grid-row: 3; margin-top: 12px; }
+@media (max-height: 420px) {
+  .tb-modal[open]:has(> .tb-reader) { padding: 10px 16px; }
+  .tb-modal:has(> .tb-reader) > header, .tb-doc-tools { margin-bottom: 6px; }
+  .tb-reader footer { margin-top: 6px; }
+}
 .tb-readonly { margin-inline-end: auto; }
 .tb-doc {
-  max-height: min(64dvh, calc(100dvh - 248px)); min-height: 90px; overflow: auto; overscroll-behavior: contain;
+  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
   padding: 8px 12px 8px 4px; user-select: text; cursor: text; overflow-wrap: anywhere; line-height: 1.75;
 }
 .tb-doc :is(code,pre) { font: 13px/1.65 ui-monospace, Consolas, monospace; tab-size: 4; }
