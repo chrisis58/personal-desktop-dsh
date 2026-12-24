@@ -1,10 +1,10 @@
 // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See LICENSE.
-export const SWARM_PROJECTION_KEY = 'localSwarm';
+export const SWARM_PROJECTION_KEY = 'specSwarm';
 export const SWARM_MAX_POSTS = 120;
 export const SWARM_EVENTS = Object.freeze({
-  config: 'plugin:local-swarm/config',
-  member: 'plugin:local-swarm/member',
-  post: 'plugin:local-swarm/post',
+  config: 'plugin:spec-swarm/config',
+  member: 'plugin:spec-swarm/member',
+  post: 'plugin:spec-swarm/post',
 });
 
 function createRouteSchema(zod) {

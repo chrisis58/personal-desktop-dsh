@@ -1,11 +1,11 @@
 // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See LICENSE.
 /**
- * Opt-in `.agents/local-swarm/<worker>` git worktree isolation for Swarm workers.
+ * Opt-in `.agents/spec-swarm/<worker>` git worktree isolation for Spec Swarm workers.
  *
- * Aligns with Antigravity `/swarm` default (`workspace: 'inherit'`), creating
+ * Aligns with Antigravity `/spec-swarm` default (`workspace: 'inherit'`), creating
  * git worktrees only when explicitly requested (`workspace: 'worktree' | 'share' | 'branch'`)
- * or when `defaultWorktree` is enabled in Swarm config.
- * @module @local/swarm/swarm-worktree
+ * or when `defaultWorktree` is enabled in Spec Swarm config.
+ * @module @local/task-board/spec-swarm/swarm-worktree
  */
 
 import { execFile } from 'node:child_process';
@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 export const WORKER_NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
 
 /**
- * Validate a Swarm worker roster name against DSH `isAgentName` and Antigravity rules.
+ * Validate a Spec Swarm worker roster name against DSH `isAgentName` and Antigravity rules.
  * Rejects reserved names (`all`, `lead`, `coordinator`, `coordinator-*`).
  * @param name - candidate worker name.
  * @returns validated trimmed worker name.
@@ -47,7 +47,7 @@ function normalizeForContainment(targetPath) {
 }
 
 function isContainedWorktreePath(repoRoot, worktreePath) {
-  const base = normalizeForContainment(join(resolve(repoRoot), '.agents', 'local-swarm')) + sep;
+  const base = normalizeForContainment(join(resolve(repoRoot), '.agents', 'spec-swarm')) + sep;
   const candidate = normalizeForContainment(worktreePath);
   return candidate.startsWith(base);
 }
@@ -135,7 +135,7 @@ export async function getWorktreeAheadCommits({ repoRoot, worktreePath, branch }
 }
 
 /**
- * Create an isolated git worktree under `<repoRoot>/.agents/local-swarm/<workerName>`.
+ * Create an isolated git worktree under `<repoRoot>/.agents/spec-swarm/<workerName>`.
  * @param options - `{ cwd, workerName, mode }`.
  * @returns `{ repoRoot, worktreePath, branch }`.
  */
@@ -151,14 +151,14 @@ export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree' 
     );
   }
 
-  const worktreesDir = join(repoRoot, '.agents', 'local-swarm');
+  const worktreesDir = join(repoRoot, '.agents', 'spec-swarm');
   const worktreePath = resolve(worktreesDir, validName);
   if (!isContainedWorktreePath(repoRoot, worktreePath)) {
     throw new Error(`Refused to create worktree outside ${worktreesDir}`);
   }
 
   await mkdir(worktreesDir, { recursive: true });
-  const branch = `local-swarm/${validName}-${Date.now().toString(36)}`;
+  const branch = `spec-swarm/${validName}-${Date.now().toString(36)}`;
   await execFileAsync('git', ['worktree', 'add', '-b', branch, worktreePath, 'HEAD'], {
     cwd: repoRoot,
     windowsHide: true,
@@ -168,7 +168,7 @@ export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree' 
 }
 
 /**
- * Safely remove a Swarm worker's `.agents/local-swarm/<worker>` directory and prune git state.
+ * Safely remove a Spec Swarm worker's `.agents/spec-swarm/<worker>` directory and prune git state.
  * Preserve uncommitted and unmerged changes.
  * Uses lowercase `git branch -d` so unmerged commits stay preserved on the branch.
  * @param options - `{ repoRoot?, worktreePath, branch? }`.
@@ -184,7 +184,7 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
   if (!effectiveRoot || !isContainedWorktreePath(effectiveRoot, resolvedWorktree)) {
     return {
       removed: false,
-      error: `Refused to remove path outside .agents/local-swarm: ${resolvedWorktree}`,
+      error: `Refused to remove path outside .agents/spec-swarm: ${resolvedWorktree}`,
     };
   }
 
@@ -214,7 +214,7 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
         unmerged: true,
         aheadCommits,
         branch: branch.trim(),
-        error: `Worktree "${resolvedWorktree}" has ${aheadCommits} unmerged commit(s) on "${branch.trim()}" ahead of HEAD. Run swarm(action="land") first.`,
+        error: `Worktree "${resolvedWorktree}" has ${aheadCommits} unmerged commit(s) on "${branch.trim()}" ahead of HEAD. Run spec_swarm(action="land") first.`,
       };
     }
     try {
@@ -243,7 +243,7 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
 }
 
 /**
- * Verify cleanliness and merge a Swarm worker's committed worktree branch into the root repository.
+ * Verify cleanliness and merge a Spec Swarm worker's committed worktree branch into the root repository.
  * Aborts cleanly without leaving conflict markers if merge fails.
  * @param options - `{ repoRoot?, worktreePath?, branch, strategy? }`.
  * @returns `{ landed: boolean, commits?: number, branch?: string, targetBranch?: string, strategy?: string, dirty?: boolean, rootDirty?: boolean, conflict?: boolean, files?: string[], error?: string }`.
@@ -286,7 +286,7 @@ export async function landWorkerWorktree({ repoRoot, worktreePath, branch, strat
     .filter((line) => line.length > 0)
     .filter((line) => {
       const rel = line.slice(3).replace(/^"/, '');
-      return !rel.startsWith('.agents/local-swarm/');
+      return !rel.startsWith('.agents/spec-swarm/');
     });
   if (rootDirty.length > 0) {
     return {

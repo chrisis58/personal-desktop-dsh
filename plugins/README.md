@@ -16,8 +16,7 @@
 | 会话 | [thread-shelves](thread-shelves/docs/DETAIL.md) | 按会话状态组织侧栏，支持搜索和工作区筛选，替换默认的工作区分组。 |
 | 工作流 | [自动审查模型](auto-review-model/) | 为内置自动授权审查单独选择模型。默认仅将 openai-codex 审查交给 DeepSeek Flash，包含相关会话内容及工具参数。 |
 | 工作流 | [Role Library（角色库）](role-library/) | 管理全局角色和技能目录，为指定会话按需挂载技能。可独立使用。 |
-| 工作流 | [Swarm](swarm/) | 在 Standard 或 Spec Planner 里用 `/swarm` 开启原生子代理协作。可选接入角色库和规格看板。 |
-| 工作流 | [Spec Board（规格看板）](task-board/) | 每个 OpenSpec Change 对应一张卡片。使用 Spec Planner 讨论提案、创建协作会话和配置通讯录。依赖 sidebar-compact 和 thread-shelves 1.1.1 以上版本。按角色挂载技能需启用 Role Library。 |
+| 工作流 | [Spec Board（规格看板）](task-board/) | 每个 OpenSpec Change 对应一张卡片。使用 Spec Manager 讨论提案，通过内置 Spec Swarm 调度子代理。依赖 sidebar-compact 和 thread-shelves 1.1.1 以上版本。按角色挂载技能需启用 Role Library。 |
 | 工作流 | [catalog-entry-copy](catalog-entry-copy/) | 在已安装插件的详情页点击「复制清单条目」，选择分类后复制 JSON。 |
 | 工作流 | [dsh-notify-me](https://www.npmjs.com/package/dsh-notify-me) | 提供系统通知、标题标记、声音提醒和外部推送。 |
 

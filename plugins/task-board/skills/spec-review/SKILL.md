@@ -1,16 +1,6 @@
 ---
 name: spec-review
-description: 组织 OpenSpec Change 的独立审查，核对审查证据，整理退回修改和复审。适用于请求审核、收到审查反馈或准备返工。
+description: Arrange independent read-only verification of a coherent OpenSpec batch.
 ---
 
-若用户已开启 `/swarm`，先用 `spec_assign` 将自己作为 Planner 关联到单个 Change，用 `spec_context` 确认 swarm 和共享提示词。通过 swarm_post 将同一批改动的范围和证据交给 Reviewer，默认使用 verifier 模式。发现问题直接联系作者并同步根会话，避免重复全量审核。 以下独立会话流程仅用于未开启 Swarm 的情况。
-
-# 组织审查
-
-读取当前 Change 的规格、验收条件和 tasks.md，用 `spec_context({change_id})` 核实 Developer、Reviewer 及联系方式。明确本轮任务编号和待审版本，收集实际改动、测试命令、结果与未验证项。缺少证据时指出缺口。
-
-给 Reviewer 的审查请求要包含 Change ID、范围和证据位置。优先使用 `openspec-verify-change` 核实完整性、正确性和一致性。技能缺失时直接对照变更文档，说明未验证的部分。检查回归风险、遗漏的边界和测试覆盖。默认只审查。要求每个问题给出严重程度、文件位置、复现条件、预期与实际行为，以及建议的验证方式。
-
-- 仅准备审查时，返回请求草稿。需要配置会话或用户已授权联系时，按 `spec-dispatch` 操作。若 Developer 已向 Reviewer 发出请求，避免重复派发。
-- 收到反馈后，区分阻塞项、建议和未验证项。将阻塞项对应到原任务和负责人。获授权后再安排返工，复审时提供修复范围和新测试结果，逐项核销。
-- 汇总实际结论和剩余风险。没有收到审查结论时标明待审，不能用消息回执、会话空闲或清单勾选代替通过。验收和归档交给用户。
+Check spec_context for the Change and existing workers. Prefer openspec-verify-change when available. With approval, reuse a verifier or add one via spec_swarm(action="add", mode="verifier", name, brief), using Reviewer if registered. Request evidence against the specs, tests, regressions and unverified gaps. Ask for one report to @coordinator via spec_swarm_post. Return actionable findings to the owner and recheck only affected paths.

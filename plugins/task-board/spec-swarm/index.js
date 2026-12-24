@@ -28,7 +28,7 @@ import {
   validateWorkerName,
 } from './swarm-worktree.js';
 
-export const name = 'local-swarm';
+export const name = 'spec-swarm';
 export const inject = ['agentPresets', 'commands', 'tools', 'systemPrompt', 'sessionProjections', 'agents', 'subagents', 'llm'];
 
 const MUTATION_TOOLS = new Set([
@@ -52,23 +52,17 @@ const SIDE_EFFECT_TOOLS = new Set([
 ]);
 const READ_ONLY_BLOCKED_SWARM_ACTIONS = new Set(['add', 'land', 'kill', 'title']);
 const SHELL_TOOLS = new Set(['run_command', 'pwsh', 'bash']);
-const RESERVED_SWARM_SUBCOMMANDS = new Set([
-  'status', 'help', 'on', 'start', 'off', 'stop', 'title', 'config', 'board', 'kill', 'land',
-]);
-
 const SWARM_COMMAND_USAGE = [
   'Usage:',
-  '  /swarm status                          Show roster, settings, and board count',
-  '  /swarm on [title]                      Enable native Swarm in this session',
-  '  /swarm <task>                          Enable Swarm and kick off coordinator on <task>',
-  '  /swarm off                             Stop active workers and disable Swarm',
-  '  /swarm title <title>                   Set Swarm display title',
-  '  /swarm config worktree on|off          Toggle default git worktree isolation (default off)',
-  '  /swarm config max-workers <1-16>       Set max concurrent non-killed workers',
+  '  /spec-swarm status                          Show roster, settings, and board count',
+  '  /spec-swarm stop                             Stop active workers and disable Spec Swarm',
+  '  /spec-swarm title <title>                   Set Spec Swarm display title',
+  '  /spec-swarm config worktree on|off          Toggle default git worktree isolation (default off)',
+  '  /spec-swarm config max-workers <1-16>       Set max concurrent non-killed workers',
 
-  '  /swarm board [limit]                   Show recent board posts',
-  '  /swarm land <name> [auto|ff-only|no-ff]  Merge worker worktree branch into root repo',
-  '  /swarm kill <name|all>         Stop a worker (or all) and remove clean worktree',
+  '  /spec-swarm board [limit]                   Show recent board posts',
+  '  /spec-swarm land <name> [auto|ff-only|no-ff]  Merge worker worktree branch into root repo',
+  '  /spec-swarm kill <name|all>         Stop a worker (or all) and remove clean worktree',
 ].join('\n');
 
 function isRootSession(session) {
@@ -89,12 +83,6 @@ function clipText(text, max = 140) {
   const singleLine = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (singleLine.length <= max) return singleLine;
   return `${singleLine.slice(0, max - 1)}…`;
-}
-
-function clipSwarmTitle(text, max = 35) {
-  const singleLine = String(text ?? '').replace(/\s+/g, ' ').trim();
-  if (singleLine.length <= max) return singleLine;
-  return `${singleLine.slice(0, max)}...`;
 }
 
 function activeMembers(state) {
@@ -153,23 +141,23 @@ function buildWorkerPrompt({ workerName, parentName, role = 'worker', brief, wor
     : `Workspace: isolated git worktree (${workspace}) at ${cwd || 'assigned directory'}. Commit changes before reporting done so @coordinator can land them.`;
 
   const roleNote = role === 'verifier'
-    ? `Role: VERIFIER (READ-ONLY — file editing tools, mutating shell commands, and add/land/kill actions are blocked). Try to break the implementation: inspect diffs, inspect recent board posts via \`swarm(action="board")\`, run tests/checks, look for edge cases or missed requirements, and send concrete bug reports or pass/fail evidence via \`swarm_post\` directly to the author and @${parentName}.`
+    ? `Role: VERIFIER (READ-ONLY — file editing tools, mutating shell commands, and add/land/kill actions are blocked). Try to break the implementation: inspect diffs, inspect recent board posts via \`spec_swarm(action="board")\`, run tests/checks, look for edge cases or missed requirements, and send concrete bug reports or pass/fail evidence via \`spec_swarm_post\` directly to the author and @${parentName}.`
     : role === 'monitor'
-      ? `Role: MONITOR (READ-ONLY — file editing tools, mutating shell commands, and add/land/kill actions are blocked). Inspect recent board state via \`swarm(action="board")\` when woken, spot stalled or conflicting workers, and alert @${parentName} cleanly via \`swarm_post\`.`
+      ? `Role: MONITOR (READ-ONLY — file editing tools, mutating shell commands, and add/land/kill actions are blocked). Inspect recent board state via \`spec_swarm(action="board")\` when woken, spot stalled or conflicting workers, and alert @${parentName} cleanly via \`spec_swarm_post\`.`
       : 'Role: worker. Complete only your assigned slice cleanly and verify your edits before reporting.';
 
   const swarmCapabilitiesLine = role === 'verifier' || role === 'monitor'
-    ? '- You may call `swarm` with action `status`, `board`, `models`, or `model` (on yourself).'
-    : '- Use swarm status or board to discover teammates. Only the coordinator can add members.';
+    ? '- You may call `spec_swarm` with action `status`, `board`, `models`, or `model` (on yourself).'
+    : '- Use spec_swarm status or board to discover teammates. Only the coordinator can add members.';
 
   return [
-    `You are Swarm worker "@${workerName}" (role: ${role}) spawned by @${parentName}${titleLine}.`,
+    `You are Spec Swarm worker "@${workerName}" (role: ${role}) spawned by @${parentName}${titleLine}.`,
     roleNote,
     workspaceNote,
     '',
     'Collaboration rules:',
-    '- Use `swarm_post` with `@' + parentName + '` (or `@coordinator`) to report findings, blockers, or completion.',
-    '- Do NOT poll `swarm status` in a loop waiting for replies; end your turn cleanly after reporting or asking and you will be woken if messaged.',
+    '- Use `spec_swarm_post` with `@' + parentName + '` (or `@coordinator`) to report findings, blockers, or completion.',
+    '- Do NOT poll `spec_swarm status` in a loop waiting for replies; end your turn cleanly after reporting or asking and you will be woken if messaged.',
     swarmCapabilitiesLine,
     '',
     'Assignment brief:',
@@ -189,8 +177,8 @@ function formatSwarmStatus(state, hostMaxWorkers) {
     : String(maxWorkers);
 
   const head = state.enabled
-    ? `Swarm: ON${state.title ? ` (${state.title})` : ''} | Workers: ${active.length} active (${working} working) | Posts: ${state.totalPosts}`
-    : `Swarm: OFF | Default worktree: ${defaultWorktree ? 'on' : 'off'} | Max workers: ${capLabel}`;
+    ? `Spec Swarm: ON${state.title ? ` (${state.title})` : ''} | Workers: ${active.length} active (${working} working) | Posts: ${state.totalPosts}`
+    : `Spec Swarm: ready for a bound Change | Default worktree: ${defaultWorktree ? 'on' : 'off'} | Max workers: ${capLabel}`;
 
   const workers = Object.values(state.members);
   const roster = workers.length === 0
@@ -212,10 +200,10 @@ function formatSwarmStatus(state, hostMaxWorkers) {
 function formatSwarmBoard(state, limit = 12) {
   const shown = state.posts.slice(-limit);
   if (shown.length === 0) {
-    return `Swarm board (${state.totalPosts} total): (empty)`;
+    return `Spec Swarm board (${state.totalPosts} total): (empty)`;
   }
   return [
-    `Swarm board (showing ${shown.length} of ${state.totalPosts}):`,
+    `Spec Swarm board (showing ${shown.length} of ${state.totalPosts}):`,
     ...shown.map((p) => {
       const targets = p.to.length > 0 ? ` -> ${p.to.map((t) => `@${t}`).join(', ')}` : '';
       return `  [${p.kind}] @${p.from}${targets}: ${clipText(p.body, 160)}`;
@@ -224,21 +212,16 @@ function formatSwarmBoard(state, limit = 12) {
 }
 
 /**
- * Register native Swarm projection, prompt section, `swarm` & `swarm_post` tools,
- * subagent lifecycle observer, and `/swarm` slash command.
+ * Register native Spec Swarm projection, prompt section, `spec_swarm` & `spec_swarm_post` tools,
+ * subagent lifecycle observer, and `/spec-swarm` slash command.
  * @param ctx - Cordis Host plugin context.
  */
 export async function apply(ctx, config = {}) {
-  const [defineTool, { z: zod }, llmMod, sessionMod] = await Promise.all([
+  const [defineTool, { z: zod }, sessionMod] = await Promise.all([
     loadDefineTool(ctx),
     resolveHostModule(ctx, 'zod'),
-    resolveHostModule(ctx, '@deepseek-ai/dsh-llm').catch(() => ({})),
     loadSessionRecordApi(ctx),
   ]);
-  const createUserMessage = typeof llmMod?.createUserMessage === 'function'
-    ? llmMod.createUserMessage
-    : ({ content, source }) => ({ role: 'user', content, source });
-
   const SessionClass = sessionMod?.Session;
   const appendPluginRecord = sessionMod?.appendPluginRecord;
 
@@ -273,7 +256,7 @@ export async function apply(ctx, config = {}) {
   }
 
   // Model.select is session-scoped and takes effect on the next step. Treat
-  // any intervening user selection as authoritative, including on /swarm off.
+  // any intervening user selection as authoritative, including on /spec-swarm stop.
   function ownsSelection(agent, snapshot) {
     if (!snapshot) return false;
     const { original, applied } = snapshot;
@@ -298,16 +281,16 @@ export async function apply(ctx, config = {}) {
     if (args.model !== undefined || args.name !== undefined || !effort || !reason || reason.length > 240) {
       throw new Error('Use effort with reasoning_effort and a short reason (1-240 characters). Omit name and model.');
     }
-    if (!ownsSelection(agent, snapshot)) throw new Error('No active Swarm baseline or user selection changed. Keep current settings.');
+    if (!ownsSelection(agent, snapshot)) throw new Error('No active Spec Swarm baseline or user selection changed. Keep current settings.');
     if (!(await effortOptions(agent, snapshot, signal)).includes(effort)) {
-      throw new Error('Unsupported reasoning_effort. See swarm status for the current model.');
+      throw new Error('Unsupported reasoning_effort. See spec_swarm status for the current model.');
     }
     const next = { ...snapshot.original, reasoningEffort: effort };
     await ctx.llm.resolveCallConfig(next, signal);
     signal.throwIfAborted();
     if (disposed || ctx.agents.get(agent.id) !== agent ||
         readState(agent.session).coordinator?.revision !== snapshot.revision || !ownsSelection(agent, snapshot)) {
-      throw new Error('Swarm or model selection changed during validation. Refresh status.');
+      throw new Error('Spec Swarm or model selection changed during validation. Refresh status.');
     }
     const previous = agent.model.current();
     if (sameSelection(previous, next)) {
@@ -359,7 +342,7 @@ export async function apply(ctx, config = {}) {
     const active = activeMembers(state);
     if (active.length === 0 || active.some(m => m.state === 'working')) return;
     // A monitor's own wake-up and report must not start a recurring paid loop.
-    const lastAlert = state.posts.findLast(post => post.kind === 'status' && post.body.startsWith('Swarm idle alert:'));
+    const lastAlert = state.posts.findLast(post => post.kind === 'status' && post.body.startsWith('Spec Swarm idle alert:'));
     if (lastAlert && !active.some(m => m.role !== 'monitor' && m.updatedAt > lastAlert.ts)) return;
 
     const timer = setTimeout(() => {
@@ -370,13 +353,13 @@ export async function apply(ctx, config = {}) {
       const stillActive = activeMembers(latest);
       if (stillActive.length === 0 || stillActive.some((m) => m.state === 'working')) return;
 
-      if (bridge.finished(rootAgent.id)) return;
+      if (!bridge.change(rootAgent.id) || bridge.finished(rootAgent.id)) return;
       const summaryNames = stillActive.map((m) => `@${m.name}[${m.state}]`).join(', ');
       recordEvent(rootAgent.session, SWARM_EVENTS.post, {
         id: `post-${randomUUID().slice(0, 8)}`,
         from: 'coordinator',
         to: ['coordinator'],
-        body: `Swarm idle alert: all ${stillActive.length} active worker(s) are idle/paused (${summaryNames}). Review outputs or wake members via swarm_post.`,
+        body: `Spec Swarm idle alert: all ${stillActive.length} active worker(s) are idle/paused (${summaryNames}). Review outputs or wake members via spec_swarm_post.`,
         kind: 'status',
         ts: Date.now(),
       });
@@ -385,7 +368,7 @@ export async function apply(ctx, config = {}) {
         ctx.subagents?.sendMessage?.(
           rootAgent,
           monitor.sessionId,
-          [{ type: 'text', text: `[swarm stall check]\nAll ${stillActive.length} active members are idle/paused (${summaryNames}). Inspect board state and alert @coordinator if anything is stuck.` }],
+          [{ type: 'text', text: `[spec_swarm stall check]\nAll ${stillActive.length} active members are idle/paused (${summaryNames}). Inspect board state and alert @coordinator if anything is stuck.` }],
           { signal: new AbortController().signal },
         ).catch(() => {});
       }
@@ -479,16 +462,16 @@ export async function apply(ctx, config = {}) {
 
   function isSwarmActive(agent) {
     const root = resolveRoot(agent);
-    return Boolean(root && bridge.eligible(root) && bridge.participates(agent, root) && readState(root.session).enabled);
+    return Boolean(root && bridge.eligible(root) && bridge.participates(agent, root));
   }
 
   async function killWorker({ caller, callerName, isRoot, root, state, workerName, reason, allowDirtyPreserve = false }) {
     const member = state.members[workerName];
     if (!member) {
-      throw new Error(`Swarm worker "${workerName}" does not exist.`);
+      throw new Error(`Spec Swarm worker "${workerName}" does not exist.`);
     }
     if (member.state === 'killed') {
-      throw new Error(`Swarm worker "${workerName}" is already killed.`);
+      throw new Error(`Spec Swarm worker "${workerName}" is already killed.`);
     }
     if (!isRoot && member.parent !== callerName) {
       throw new Error(`Worker "${callerName}" can only kill helper workers it added (owner of "${workerName}" is "${member.parent}").`);
@@ -498,7 +481,7 @@ export async function apply(ctx, config = {}) {
       const dirtyFiles = await getWorktreeDirtyFiles(member.worktreePath).catch(() => null);
       if (Array.isArray(dirtyFiles) && dirtyFiles.length > 0) {
         throw new Error(
-          `Cannot kill "@${workerName}": worktree has ${dirtyFiles.length} uncommitted file(s). Commit and run swarm(action="land") first.`,
+          `Cannot kill "@${workerName}": worktree has ${dirtyFiles.length} uncommitted file(s). Commit and run spec_swarm(action="land") first.`,
         );
       }
       const aheadCommits = await getWorktreeAheadCommits({
@@ -508,7 +491,7 @@ export async function apply(ctx, config = {}) {
       }).catch(() => 0);
       if (aheadCommits > 0) {
         throw new Error(
-          `Cannot kill "@${workerName}": worktree branch "${member.worktreeBranch}" has ${aheadCommits} unmerged commit(s) ahead of HEAD. Run swarm(action="land", name="${workerName}") first.`,
+          `Cannot kill "@${workerName}": worktree branch "${member.worktreeBranch}" has ${aheadCommits} unmerged commit(s) ahead of HEAD. Run spec_swarm(action="land", name="${workerName}") first.`,
         );
       }
     }
@@ -567,25 +550,23 @@ export async function apply(ctx, config = {}) {
     const root = resolveRoot(exec.agent);
     if (!root || !bridge.eligible(root) || !bridge.participates(exec.agent, root)) return next();
     const state = readState(root.session);
-    if (!state?.enabled) return next();
-
-    if (['spec_spawn', 'spec_contact', 'session_send_message'].includes(exec.name)) return { kind: 'deny', reason: 'Use swarm and swarm_post in this team.' };
+    if (exec.name === 'session_send_message') return { kind: 'deny', reason: 'Use spec_swarm and spec_swarm_post in this team.' };
     if (['subagent', 'subagent_fork'].includes(exec.name)) {
       return {
         kind: 'deny',
-        reason: 'Swarm is active in this session. Use `swarm(action="add")` instead of generic subagent tools so workers appear on the shared board.',
+        reason: 'Spec Swarm is active in this session. Use `spec_swarm(action="add")` instead of generic subagent tools so workers appear on the shared board.',
       };
     }
     if (exec.name === 'send_message') {
       return {
         kind: 'deny',
-        reason: 'Swarm is active in this session. Use `swarm_post` with @mentions instead of generic `send_message`.',
+        reason: 'Spec Swarm is active in this session. Use `spec_swarm_post` with @mentions instead of generic `send_message`.',
       };
     }
     if (exec.name === 'workflow') {
       return {
         kind: 'deny',
-        reason: 'Swarm is active in this session. Use `swarm(action="add")` instead of `workflow` so workers share the Swarm board and capacity pool (run `/swarm off` to use `workflow`).',
+        reason: 'Spec Swarm is active in this session. Use `spec_swarm(action="add")` instead of `workflow` so workers share the Spec Swarm board and capacity pool.',
       };
     }
 
@@ -596,19 +577,19 @@ export async function apply(ctx, config = {}) {
         if (MUTATION_TOOLS.has(exec.name)) {
           return {
             kind: 'deny',
-            reason: `Swarm ${member.role} "@${member.name}" is read-only. Report issues via swarm_post instead of editing files.`,
+            reason: `Spec Swarm ${member.role} "@${member.name}" is read-only. Report issues via spec_swarm_post instead of editing files.`,
           };
         }
         if (SIDE_EFFECT_TOOLS.has(exec.name)) {
           return {
             kind: 'deny',
-            reason: `Swarm ${member.role} "@${member.name}" is read-only: blocked side-effect tool "${exec.name}".`,
+            reason: `Spec Swarm ${member.role} "@${member.name}" is read-only: blocked side-effect tool "${exec.name}".`,
           };
         }
-        if (exec.name === 'swarm' && READ_ONLY_BLOCKED_SWARM_ACTIONS.has(exec.arguments?.action)) {
+        if (exec.name === 'spec_swarm' && READ_ONLY_BLOCKED_SWARM_ACTIONS.has(exec.arguments?.action)) {
           return {
             kind: 'deny',
-            reason: `Swarm ${member.role} "@${member.name}" is read-only: cannot run swarm(action="${exec.arguments.action}").`,
+            reason: `Spec Swarm ${member.role} "@${member.name}" is read-only: cannot run spec_swarm(action="${exec.arguments.action}").`,
           };
         }
         if (SHELL_TOOLS.has(exec.name)) {
@@ -617,7 +598,7 @@ export async function apply(ctx, config = {}) {
           if (mutationReason) {
             return {
               kind: 'deny',
-              reason: `Swarm ${member.role} "@${member.name}" is read-only: blocked ${mutationReason}.`,
+              reason: `Spec Swarm ${member.role} "@${member.name}" is read-only: blocked ${mutationReason}.`,
             };
           }
         }
@@ -663,7 +644,7 @@ export async function apply(ctx, config = {}) {
               id: `post-${randomUUID().slice(0, 8)}`,
               from: member.name,
               to: ['coordinator'],
-              body: `@coordinator Worker @${member.name} hit rate-limit/quota (${clipText(event.failure?.message || event.failure?.code || '429', 90)}) and is paused. Run swarm(action="model", name="${member.name}", model="...") to switch models.`,
+              body: `@coordinator Worker @${member.name} hit rate-limit/quota (${clipText(event.failure?.message || event.failure?.code || '429', 90)}) and is paused. Run spec_swarm(action="model", name="${member.name}", model="...") to switch models.`,
               kind: 'status',
               ts: Date.now(),
             });
@@ -723,17 +704,17 @@ export async function apply(ctx, config = {}) {
     liveActivations.clear();
     inFlightSpawns.clear();
     worktreeRepos.clear();
-  }, 'local-swarm: lifecycle');
+  }, 'spec-swarm: lifecycle');
 
   // ── System Prompt Section (0 tokens when OFF, 100% static when ON) ───────────
   ctx.systemPrompt.section({
-    name: 'local-swarm:policy',
+    name: 'spec-swarm:policy',
     order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 10,
     interpolate: false,
     text: ({ agent }) => (isSwarmActive(agent) ? policy : ''),
   });
 
-  // ── Conditional Swarm Tools (0 tools admitted when OFF) ─────────────────────
+  // ── Conditional Spec Swarm Tools (Manager and direct children) ─────────────────────
   function registerClosedTool(definition, options) {
     const tool = defineTool(definition);
     tool.parameters.additionalProperties = false;
@@ -741,14 +722,14 @@ export async function apply(ctx, config = {}) {
   }
 
   registerClosedTool({
-    name: 'swarm',
-    description: 'Manage the native Swarm cluster: inspect status/board/models, spawn named workers (or n/tasks groups), switch models on waiting/paused workers, land worktree branches, set swarm title, or kill finished workers.',
+    name: 'spec_swarm',
+    description: 'Manage the native Spec Swarm cluster: inspect status/board/models, spawn named workers (or n/tasks groups), switch models on waiting/paused workers, land worktree branches, set spec_swarm title, or kill finished workers.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: ['status', 'board', 'models', 'add', 'model', 'effort', 'kill', 'land', 'title'],
-        description: 'Operation to perform on the Swarm.',
+        description: 'Operation to perform on the Spec Swarm.',
       },
       name: {
         type: 'string',
@@ -778,10 +759,6 @@ export async function apply(ctx, config = {}) {
         enum: ['worker', 'verifier', 'monitor'],
         description: 'Worker role for add: worker (default), verifier (read-only), or monitor (read-only stall watcher).',
       },
-      fork: {
-        type: 'string',
-        description: 'Optional fork source ("coordinator" or the calling worker\'s own name) to inherit caller context when fork provider is available.',
-      },
       n: {
         type: 'integer',
         description: 'Spawn N homogeneous worker copies (1-8, named <name>-1 .. <name>-N) sharing the brief.',
@@ -793,7 +770,7 @@ export async function apply(ctx, config = {}) {
       },
       title: {
         type: 'string',
-        description: 'Swarm display title (coordinator-only, for action="title").',
+        description: 'Spec Swarm display title (coordinator-only, for action="title").',
       },
 
       strategy: {
@@ -828,26 +805,29 @@ export async function apply(ctx, config = {}) {
       const caller = exec.agent;
       const root = resolveRoot(caller);
       if (!caller || !root || !isSwarmActive(caller)) {
-        throw new Error('swarm tool requires a calling live Agent');
+        throw new Error('spec_swarm tool requires a calling live Agent');
       }
       const state = readState(root.session);
-      if (!state.enabled) {
-        throw new Error('Swarm is not enabled in this session. Ask the user to run /swarm on.');
+      const change = bridge.change(root.id);
+      if (!['status', 'board', 'models', 'kill'].includes(args.action) && !change?.change_id) {
+        throw new Error('Use spec_bind to bind one active Change before dispatching workers.');
       }
       const { isCoordinator, callerName } = callerIdentity(caller, root, state);
       const callerRole = isCoordinator ? 'coordinator' : (bridge.pending(caller.id)?.role ?? state.members[callerName]?.role ?? 'worker');
       if ((callerRole === 'verifier' || callerRole === 'monitor') && READ_ONLY_BLOCKED_SWARM_ACTIONS.has(args.action)) {
-        throw new Error(`Read-only Swarm ${callerRole} "@${callerName}" cannot execute swarm(action="${args.action}").`);
+        throw new Error(`Read-only Spec Swarm ${callerRole} "@${callerName}" cannot execute spec_swarm(action="${args.action}").`);
       }
 
       if (args.action === 'effort') {
         if (!isCoordinator) throw new Error('Only the coordinator may adjust its reasoning effort.');
-        return adjustEffort(root, state.coordinator, args, exec.signal);
+        if (!state.enabled) enable(root, state, state.title || change.change_id);
+        return adjustEffort(root, readState(root.session).coordinator, args, exec.signal);
       }
 
       if (args.action === 'status') {
-        const efforts = isCoordinator ? await effortOptions(root, state.coordinator, exec.signal) : [];
         const current = root.model?.current?.();
+        const baseline = state.enabled ? state.coordinator : current && { original: current, applied: null };
+        const efforts = isCoordinator ? await effortOptions(root, baseline, exec.signal) : [];
         const configuredMaxWorkers = state.maxWorkers;
         const hostMaxActiveSubagents = getHostMaxActiveSubagents();
         const effectiveMaxWorkers = Math.min(configuredMaxWorkers, hostMaxActiveSubagents);
@@ -867,7 +847,7 @@ export async function apply(ctx, config = {}) {
           ...(m.worktreeBranch ? { worktreeBranch: m.worktreeBranch } : {}),
         }));
         const summary = [
-          `Swarm${state.title ? ` (${state.title})` : ''}: ${roster.length} member(s), ${state.totalPosts} post(s), ${capSummary}, defaultWorktree=${state.defaultWorktree}`,
+          `Spec Swarm${state.title ? ` (${state.title})` : ''}: ${roster.length} member(s), ${state.totalPosts} post(s), ${capSummary}, defaultWorktree=${state.defaultWorktree}`,
           roles.length ? `Role Library: ${roles.join(', ')}` : 'Basic modes: worker, verifier, monitor',
           'Coordinator: ' + formatRoute(current) + ' · reasoning options: ' + (efforts.join(', ') || 'fixed'),
           ...roster.map((m) => `- @${m.name} ${m.roleName || m.role} [${m.state}${m.role !== 'worker' ? `/${m.role}` : ''}] parent=@${m.parent} model=${m.model} workspace=${m.workspace}`),
@@ -909,24 +889,24 @@ export async function apply(ctx, config = {}) {
           ok: true,
           action: 'models',
           providers: catalog,
-          summary: `Available Swarm model routes:\n${formatted}`,
+          summary: `Available Spec Swarm model routes:\n${formatted}`,
         };
       }
 
       if (args.action === 'title') {
         if (!isCoordinator) {
-          throw new Error('Only the coordinator can change the Swarm title.');
+          throw new Error('Only the coordinator can change the Spec Swarm title.');
         }
         const title = typeof args.title === 'string' ? args.title.trim() : '';
         if (!title) {
-          throw new Error('swarm(action="title") requires a non-empty title.');
+          throw new Error('spec_swarm(action="title") requires a non-empty title.');
         }
         recordEvent(root.session, SWARM_EVENTS.config, { title });
         return {
           ok: true,
           action: 'title',
           title,
-          summary: `Swarm title set to "${title}".`,
+          summary: `Spec Swarm title set to "${title}".`,
         };
       }
 
@@ -934,17 +914,15 @@ export async function apply(ctx, config = {}) {
         const baseName = typeof args.name === 'string' ? args.name.trim() : '';
         const brief = typeof args.brief === 'string' ? args.brief.trim() : '';
         if (!baseName || !brief) {
-          throw new Error('swarm(action="add") requires non-empty `name` and `brief`.');
+          throw new Error('spec_swarm(action="add") requires non-empty `name` and `brief`.');
         }
         if (!isCoordinator) throw new Error('Only the coordinator assigns work.');
         const { role, roleName, selection } = bridge.resolveRole(args);
-        const change = bridge.change(root.id);
-        if (change?.ambiguous) throw new Error('Bind exactly one active Change before dispatching Swarm workers.');
 
         let targets;
         if (Array.isArray(args.tasks) && args.tasks.length > 0) {
           if (args.tasks.length > 8) {
-            throw new Error('swarm(action="add") supports at most 8 tasks at once.');
+            throw new Error('spec_swarm(action="add") supports at most 8 tasks at once.');
           }
           targets = args.tasks.map((slice, idx) => ({
             name: validateWorkerName(`${baseName}-${idx + 1}`),
@@ -952,7 +930,7 @@ export async function apply(ctx, config = {}) {
           }));
         } else if (args.n !== undefined) {
           if (!Number.isInteger(args.n) || args.n < 1 || args.n > 8) {
-            throw new Error('swarm(action="add") requires `n` to be an integer between 1 and 8.');
+            throw new Error('spec_swarm(action="add") requires `n` to be an integer between 1 and 8.');
           }
           targets = args.n > 1
             ? Array.from({ length: args.n }, (_, idx) => ({
@@ -962,29 +940,6 @@ export async function apply(ctx, config = {}) {
             : [{ name: validateWorkerName(baseName), brief }];
         } else {
           targets = [{ name: validateWorkerName(baseName), brief }];
-        }
-
-        let provider = 'spawn';
-        let forkFallback = false;
-        if (typeof args.fork === 'string' && args.fork.trim()) {
-          const forkSource = args.fork.trim().replace(/^@+/, '');
-          if (forkSource !== 'coordinator' && forkSource !== callerName) {
-            throw new Error(
-              `Swarm fork only supports inheriting the caller's own context ("coordinator" or "${callerName}"), got "${forkSource}". Omit fork to spawn fresh.`,
-            );
-          }
-          if (forkSource === 'coordinator' && !isCoordinator) {
-            throw new Error(
-              `Worker "@${callerName}" cannot fork "@coordinator"'s context; pass fork="${callerName}" or omit fork to spawn fresh.`,
-            );
-          }
-          const forkAvailable = typeof ctx.subagents?.getProvider === 'function'
-            && ctx.subagents.getProvider('fork') !== undefined;
-          if (forkAvailable) {
-            provider = 'fork';
-          } else {
-            forkFallback = true;
-          }
         }
 
         const reservedSet = inFlightSpawns.get(root.id) ?? new Set();
@@ -1008,8 +963,8 @@ export async function apply(ctx, config = {}) {
           if ((existing && existing.state !== 'killed') || reservedSet.has(t.name)) {
             throw new Error(
               existing && existing.state !== 'killed'
-                ? `Swarm worker "@${t.name}" already exists (state: ${existing.state}).`
-                : `Swarm worker "@${t.name}" is already being spawned.`,
+                ? `Spec Swarm worker "@${t.name}" already exists (state: ${existing.state}).`
+                : `Spec Swarm worker "@${t.name}" is already being spawned.`,
             );
           }
         }
@@ -1040,6 +995,9 @@ export async function apply(ctx, config = {}) {
               : (caller.session?.header?.cwd || process.cwd()))
             : undefined;
 
+          if (bridge.change(root.id)?.change_id !== change.change_id) throw new Error('Change binding lost.');
+          const latest = readState(root.session);
+          if (!latest.enabled) enable(root, latest, latest.title || change.change_id);
           const createdBatch = [];
           const reservedIds = [];
           try {
@@ -1060,11 +1018,11 @@ export async function apply(ctx, config = {}) {
               bridge.reserve(id, root.id, target.name, role, roleName, change?.change_id);
               try {
                 activation = await ctx.subagents.startActivation({
-                  provider,
+                  provider: 'spawn',
                   parent: caller,
                   childId: id,
                   maxDepth: 1,
-                  ...(provider === 'spawn' ? { agentPreset: 'standard' } : {}),
+                  agentPreset: 'standard',
                   name: target.name,
                   label: clipText(target.brief, 80),
                   ...(worktree ? { cwd: worktree.worktreePath } : {}),
@@ -1157,13 +1115,11 @@ export async function apply(ctx, config = {}) {
 
           bridge.refresh();
           scheduleStallCheck(root);
-          const forkNote = forkFallback ? ' [note: fork provider unavailable; spawned fresh]' : '';
           return {
             ok: true,
             action: 'add',
             spawned,
-            ...(forkFallback ? { forkFallback: true } : {}),
-            summary: `Spawned ${spawned.length} worker(s): ${spawned.map((w) => `@${w.name} (${w.role}, ${w.model}, ${w.workspace})`).join(', ')}${forkNote}`,
+            summary: `Spawned ${spawned.length} worker(s): ${spawned.map((w) => `@${w.name} (${w.role}, ${w.model}, ${w.workspace})`).join(', ')}`,
           };
         } finally {
           for (const t of targets) reservedSet.delete(t.name);
@@ -1175,7 +1131,7 @@ export async function apply(ctx, config = {}) {
 
       if (args.action === 'model') {
         if (typeof args.model !== 'string' || !args.model.trim()) {
-          throw new Error('swarm(action="model") requires a non-empty `model` route.');
+          throw new Error('spec_swarm(action="model") requires a non-empty `model` route.');
         }
         const targetName = typeof args.name === 'string' && args.name.trim()
           ? args.name.trim().replace(/^@+/, '')
@@ -1190,7 +1146,7 @@ export async function apply(ctx, config = {}) {
 
         const member = state.members[targetName];
         if (!member) {
-          throw new Error(`Swarm worker "${targetName}" does not exist.`);
+          throw new Error(`Spec Swarm worker "${targetName}" does not exist.`);
         }
         if (member.state === 'killed') {
           throw new Error(`Cannot switch model on killed worker "@${targetName}".`);
@@ -1236,11 +1192,11 @@ export async function apply(ctx, config = {}) {
         }
         const targetName = typeof args.name === 'string' ? args.name.trim().replace(/^@+/, '') : '';
         if (!targetName) {
-          throw new Error('swarm(action="land") requires a worker `name`.');
+          throw new Error('spec_swarm(action="land") requires a worker `name`.');
         }
         const member = state.members[targetName];
         if (!member) {
-          throw new Error(`Swarm worker "${targetName}" does not exist.`);
+          throw new Error(`Spec Swarm worker "${targetName}" does not exist.`);
         }
         if (member.state === 'working') {
           throw new Error(`Cannot land "@${targetName}" while it is working; wait until it finishes.`);
@@ -1278,14 +1234,14 @@ export async function apply(ctx, config = {}) {
           strategy: landed.strategy,
           summary: landed.commits === 0
             ? `Worker @${targetName} (${landed.branch}) had no new commits to merge into ${targetHead}.`
-            : `Landed ${landed.commits} commit(s) from @${targetName} (${landed.branch}) into ${targetHead} (${landed.strategy}). Run swarm(action="kill", name="${targetName}") to clean up its worktree.`,
+            : `Landed ${landed.commits} commit(s) from @${targetName} (${landed.branch}) into ${targetHead} (${landed.strategy}). Run spec_swarm(action="kill", name="${targetName}") to clean up its worktree.`,
         };
       }
 
       if (args.action === 'kill') {
         const targetName = typeof args.name === 'string' ? args.name.trim().replace(/^@+/, '') : '';
         if (!targetName) {
-          throw new Error('swarm(action="kill") requires a worker `name`.');
+          throw new Error('spec_swarm(action="kill") requires a worker `name`.');
         }
         if (targetName === 'coordinator') {
           throw new Error('Cannot kill coordinator.');
@@ -1306,24 +1262,24 @@ export async function apply(ctx, config = {}) {
         };
       }
 
-      throw new Error(`Unsupported swarm action "${String(args.action)}".`);
+      throw new Error(`Unsupported spec_swarm action "${String(args.action)}".`);
     },
     presentCall: (args) => ({
       card: 'generic',
-      title: `Swarm: ${args.action || 'manage'}`,
+      title: `Spec Swarm: ${args.action || 'manage'}`,
       kind: 'other',
       rawInput: args,
     }),
   }, { when: ({ agent }) => isSwarmActive(agent) });
 
   registerClosedTool({
-    name: 'swarm_post',
-    description: 'Post a message to the Swarm board and wake mentioned members (@worker, @coordinator, @all).',
+    name: 'spec_swarm_post',
+    description: 'Post a message to the Spec Swarm board and wake mentioned members (@worker, @coordinator, @all).',
     parameters: {
       message: {
         type: 'string',
         required: true,
-        description: 'Message to publish on the shared Swarm board; include @name or @all to notify targets.',
+        description: 'Message to publish on the shared Spec Swarm board; include @name or @all to notify targets.',
       },
       mentions: {
         type: 'array',
@@ -1352,15 +1308,15 @@ export async function apply(ctx, config = {}) {
       const caller = exec.agent;
       const root = resolveRoot(caller);
       if (!caller || !root || !isSwarmActive(caller)) {
-        throw new Error('swarm_post requires a calling live Agent');
+        throw new Error('spec_swarm_post requires a calling live Agent');
       }
       const state = readState(root.session);
-      if (!state.enabled) {
-        throw new Error('Swarm is not enabled in this session.');
+      if (!state.enabled || !bridge.change(root.id)?.change_id) {
+        throw new Error('An active Spec Swarm and Change are required.');
       }
       const message = typeof args.message === 'string' ? args.message.trim() : '';
       if (!message) {
-        throw new Error('swarm_post requires a non-empty `message`.');
+        throw new Error('spec_swarm_post requires a non-empty `message`.');
       }
 
       const { callerName } = callerIdentity(caller, root, state);
@@ -1393,7 +1349,7 @@ export async function apply(ctx, config = {}) {
           await ctx.subagents.sendMessage(
             caller,
             targetSessionId,
-            [{ type: 'text', text: `[swarm board | from @${callerName}]\n${message}` }],
+            [{ type: 'text', text: `[spec_swarm board | from @${callerName}]\n${message}` }],
             { signal: exec.signal },
           );
           delivered.push(target);
@@ -1428,21 +1384,21 @@ export async function apply(ctx, config = {}) {
     },
     presentCall: (args) => ({
       card: 'generic',
-      title: 'Post to Swarm board',
+      title: 'Post to Spec Swarm board',
       kind: 'other',
       rawInput: args,
     }),
   }, { when: ({ agent }) => isSwarmActive(agent) });
 
   bridge.install(toolDefinitions, registerConditionalTool, {
-    name: 'swarm',
-    description: 'Swarm · 组织协作、查看成员和消息',
-    input: { hint: '[on|off|status|board|config|title|kill|land|task]' },
+    name: 'spec-swarm',
+    description: 'Spec Swarm · 组织协作、查看成员和消息',
+    input: { hint: '[status|board|config|title|kill|land|stop]' },
     handler: async ({ agent, rawInput }) => {
-        if (!bridge.eligible(agent)) return { kind: 'error', text: 'Swarm is available in Standard and Spec Planner.' };
+        if (!bridge.eligible(agent)) return { kind: 'error', text: 'Spec Swarm is available in Spec Manager.' };
 
         if (!isRootSession(agent?.session)) {
-          return { kind: 'error', text: '/swarm can only be used in the root session.' };
+          return { kind: 'error', text: '/spec-swarm can only be used in the root session.' };
         }
         const tokens = tokenizeArgs(rawInput);
         const sub = (tokens[0] ?? 'status').toLowerCase();
@@ -1455,36 +1411,9 @@ export async function apply(ctx, config = {}) {
           return { kind: 'success', text: formatSwarmStatus(state, hostMax) + effort };
         }
 
-        if (sub === 'on' || sub === 'start') {
-          const titleArg = tokens.slice(1).join(' ').trim();
-          const title = titleArg || state.title || '';
-          const defaultWorktree = state.defaultWorktree;
-          const maxWorkers = state.maxWorkers;
-
-          const wasEnabled = state.enabled;
-          enable(agent, state, title);
-          if (!wasEnabled) {
-            recordEvent(agent.session, SWARM_EVENTS.post, {
-              id: `post-${randomUUID().slice(0, 8)}`,
-              from: 'coordinator',
-              to: [],
-              body: `Swarm started${title ? `: ${title}` : ''} (worktree=${defaultWorktree ? 'on' : 'off'}).`,
-              kind: 'system',
-              ts: Date.now(),
-            });
-          }
-          return {
-            kind: 'success',
-            text: [
-              `Swarm enabled${title ? ` (${title})` : ''} | Worktree: ${defaultWorktree ? 'on' : 'off'} | Max workers: ${Math.min(maxWorkers, hostMax)}`,
-              'Tools swarm and swarm_post are now active for this session.',
-            ].join('\n'),
-          };
-        }
-
-        if (sub === 'off' || sub === 'stop') {
+        if (sub === 'stop') {
           if (inFlightSpawns.get(agent.id)?.size) {
-            return { kind: 'error', text: 'Workers are starting. Wait for the batch to settle, then run /swarm off again.' };
+            return { kind: 'error', text: 'Workers are starting. Wait for the batch to settle, then run /spec-swarm stop again.' };
           }
           clearStallTimer(agent.id);
           const active = activeMembers(state);
@@ -1498,7 +1427,7 @@ export async function apply(ctx, config = {}) {
               root: agent,
               state,
               workerName: member.name,
-              reason: 'Swarm disabled via /swarm off.',
+              reason: 'Spec Swarm disabled via /spec-swarm stop.',
               allowDirtyPreserve: true,
             }).catch(() => null);
             if (killed && !killed.worktreeResult?.removed && member.worktreePath) {
@@ -1509,12 +1438,15 @@ export async function apply(ctx, config = {}) {
               }
             }
           }
+          if (activeMembers(readState(agent.session)).length) {
+            return { kind: 'error', text: 'Some workers could not be stopped. Check /spec-swarm status and retry.' };
+          }
           const restored = restoreEffort(agent);
           recordEvent(agent.session, SWARM_EVENTS.config, { enabled: false });
           return {
             kind: 'success',
             text: [
-              `Swarm disabled. Stopped ${active.length} active worker(s).`,
+              `Spec Swarm disabled. Stopped ${active.length} active worker(s).`,
               ...(restored ? [restored] : []),
               ...(preservedDirty.length > 0 ? [`Preserved uncommitted worktree(s): ${preservedDirty.join('; ')}`] : []),
               ...(preservedUnmerged.length > 0 ? [`Preserved unmerged worktree(s) (land before deleting): ${preservedUnmerged.join('; ')}`] : []),
@@ -1525,10 +1457,10 @@ export async function apply(ctx, config = {}) {
         if (sub === 'title') {
           const title = tokens.slice(1).join(' ').trim();
           if (!title) {
-            return { kind: 'error', text: 'Usage: /swarm title <display title>' };
+            return { kind: 'error', text: 'Usage: /spec-swarm title <display title>' };
           }
           recordEvent(agent.session, SWARM_EVENTS.config, { title });
-          return { kind: 'success', text: `Swarm title set to "${title}".` };
+          return { kind: 'success', text: `Spec Swarm title set to "${title}".` };
         }
 
         if (sub === 'config') {
@@ -1538,22 +1470,22 @@ export async function apply(ctx, config = {}) {
             const defaultWorktree = val === 'on';
 
             recordEvent(agent.session, SWARM_EVENTS.config, { defaultWorktree });
-            return { kind: 'success', text: `Swarm default worktree set to ${val}.` };
+            return { kind: 'success', text: `Spec Swarm default worktree set to ${val}.` };
           }
           if (key === 'max-workers') {
             const n = Number(val);
             if (!Number.isInteger(n) || n < 1 || n > 16) {
-              return { kind: 'error', text: 'Swarm max-workers must be an integer between 1 and 16.' };
+              return { kind: 'error', text: 'Spec Swarm max-workers must be an integer between 1 and 16.' };
             }
 
             recordEvent(agent.session, SWARM_EVENTS.config, { maxWorkers: n });
             const note = n > hostMax ? ` (effective spawn cap limited by host maxActiveSubagents=${hostMax})` : '';
-            return { kind: 'success', text: `Swarm max-workers set to ${n}${note}.` };
+            return { kind: 'success', text: `Spec Swarm max-workers set to ${n}${note}.` };
           }
 
           return {
             kind: 'error',
-            text: 'Usage: /swarm config worktree on|off | max-workers <1-16>',
+            text: 'Usage: /spec-swarm config worktree on|off | max-workers <1-16>',
           };
         }
 
@@ -1567,11 +1499,11 @@ export async function apply(ctx, config = {}) {
           const target = tokens[1]?.trim().replace(/^@+/, '');
           const strategy = (tokens[2] ?? 'auto').toLowerCase();
           if (!target) {
-            return { kind: 'error', text: 'Usage: /swarm land <worker-name> [auto|ff-only|no-ff]' };
+            return { kind: 'error', text: 'Usage: /spec-swarm land <worker-name> [auto|ff-only|no-ff]' };
           }
           const member = state.members[target];
           if (!member) {
-            return { kind: 'error', text: `Swarm worker "${target}" does not exist.` };
+            return { kind: 'error', text: `Spec Swarm worker "${target}" does not exist.` };
           }
           if (member.state === 'working') {
             return { kind: 'error', text: `Cannot land "@${target}" while it is still working.` };
@@ -1603,14 +1535,14 @@ export async function apply(ctx, config = {}) {
             kind: 'success',
             text: landed.commits === 0
               ? `Worker @${target} (${landed.branch}) has no new commits ahead of ${targetHead}.`
-              : `Landed ${landed.commits} commit(s) from @${target} (${landed.branch}) into ${targetHead} (${landed.strategy}). Run /swarm kill ${target} to clean up its worktree.`,
+              : `Landed ${landed.commits} commit(s) from @${target} (${landed.branch}) into ${targetHead} (${landed.strategy}). Run /spec-swarm kill ${target} to clean up its worktree.`,
           };
         }
 
         if (sub === 'kill') {
           const target = tokens[1]?.trim().replace(/^@+/, '');
           if (!target) {
-            return { kind: 'error', text: 'Usage: /swarm kill <worker-name|all>' };
+            return { kind: 'error', text: 'Usage: /spec-swarm kill <worker-name|all>' };
           }
           if (target === 'all') {
             const active = activeMembers(state);
@@ -1652,51 +1584,6 @@ export async function apply(ctx, config = {}) {
           } catch (error) {
             return { kind: 'error', text: error instanceof Error ? error.message : String(error) };
           }
-        }
-
-        if (tokens.length > 0 && !RESERVED_SWARM_SUBCOMMANDS.has(sub) && !sub.startsWith('-')) {
-          const taskGoal = rawInput.trim();
-          const title = state.title || clipSwarmTitle(taskGoal, 35);
-
-          enable(agent, state, title);
-          recordEvent(agent.session, SWARM_EVENTS.post, {
-            id: `post-${randomUUID().slice(0, 8)}`,
-            from: 'coordinator',
-            to: ['coordinator'],
-            body: `Swarm goal: ${taskGoal}`,
-            kind: 'system',
-            ts: Date.now(),
-          });
-
-          const kickoff = createUserMessage({
-            content: [{
-              type: 'text',
-              text: [
-                `[swarm kickoff] Goal: ${taskGoal}`,
-                'You are @coordinator. Decompose this task cleanly, spawn specialized workers via `swarm(action="add")` (include a read-only `mode: "verifier"` worker when verifying edits; use `workspace: "worktree"` for parallel writes on shared files), and coordinate progress via `swarm_post`. End your turn cleanly when waiting on workers.',
-              ].join('\n'),
-            }],
-            source: {
-              kind: 'local-swarm',
-              form: 'notice',
-              summary: `Swarm kickoff: ${clipText(taskGoal, 80)}`,
-            },
-          });
-          if (agent.status === 'idle' && typeof agent.followup === 'function') {
-            agent.followup(kickoff);
-          } else if (typeof agent.steer === 'function') {
-            agent.steer(kickoff);
-          } else if (typeof agent.followup === 'function') {
-            agent.followup(kickoff);
-          }
-
-          return {
-            kind: 'success',
-            text: [
-              `Swarm enabled (${title}) | Goal queued for @coordinator: ${clipText(taskGoal, 100)}`,
-              'Tools swarm and swarm_post are active; coordinator kickoff dispatched.',
-            ].join('\n'),
-          };
         }
 
         return { kind: 'error', text: `Unknown subcommand "${sub}".\n\n${SWARM_COMMAND_USAGE}` };

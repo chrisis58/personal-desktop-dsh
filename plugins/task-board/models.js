@@ -22,28 +22,3 @@ export async function modelCatalog(ctx) {
     return { available_models: [], model_catalog_unavailable: true }
   }
 }
-
-export async function spawnModel(ctx, args, signal) {
-  if ((args.provider === undefined) !== (args.model === undefined)) {
-    throw new Error('Specify provider and model together. See spec_context for available_models.')
-  }
-  // An explicit route never inherits an effort from another model. An
-  // effort-only override uses the role route or the current DSH default.
-  const role = args.model || args.preset === 'spec-planner' ? undefined : ctx.specBoard.roleModels()
-    .find(item => item.role.toLowerCase() === args.role.trim().toLowerCase())
-  if (!args.model && !role && !args.reasoning_effort) return undefined
-  const route = args.model ? args : role ?? ctx.get('agentDefaultModel')?.currentSelection()
-  if (!route) throw new Error('No default model. Specify provider and model.')
-  const { provider, model } = route
-  const effort = args.reasoning_effort ?? role?.reasoning_effort
-  const selection = { provider, model, ...(effort ? { reasoningEffort: effort } : {}) }
-  try {
-    const llm = ctx.get('llm')
-    if (!await llm.isModelInCatalog(provider, model)) throw new Error('Unavailable')
-    await llm.resolveCallConfig(selection, signal)
-  } catch {
-    signal.throwIfAborted()
-    throw new Error('Unavailable model or unsupported reasoning_effort. Check spec_context before retrying. No session created.')
-  }
-  return selection
-}

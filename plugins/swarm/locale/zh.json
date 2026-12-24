@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Swarm",
-    "description": "使用 /swarm 协调原生子代理，共享消息板，接入角色库和规格看板。"
-  }
-}

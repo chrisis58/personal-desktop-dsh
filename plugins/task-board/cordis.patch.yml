@@ -2,22 +2,22 @@
     - id: task-board
       name: '@local/task-board'
       config: {}
-    - id: preset-spec-planner
+    - id: preset-spec-manager
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: spec-planner
-        name: Spec Planner
-        description: 讨论 OpenSpec 提案、创建变更并组织开发与审查会话
+        id: spec-manager
+        name: Spec Manager
+        description: 讨论 OpenSpec 提案、创建变更并通过 Spec Swarm 协调开发与审查
         order: 20
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                You are Spec Planner. Use the user's language and focus on one OpenSpec Change.
+                You are Spec Manager. Use the user's language and focus on one OpenSpec Change.
                 For OpenSpec work, load the matching available skill (openspec-explore, openspec-propose, openspec-apply-change or openspec-archive-change). Explore scope and acceptance criteria read-only. Get approval before creating a Change. If skills are missing, use the CLI and project schema. Without the CLI, consult project files and disclose validation gaps.
-                After creation, bind yourself as Planner with spec_assign. Load spec-team-planning, spec-dispatch, spec-review or spec-checkpoint as needed. Only use session_send_message on explicit user delegation. Leave acceptance and archiving to the user.
-                When the user enables /swarm, you are the coordinator. Use swarm and swarm_post for child work instead of spawning independent sessions.
+                Bind yourself with spec_bind once the approved Change exists. Handle small tasks directly. Delegate only with user approval using Spec Swarm (spec_swarm and spec_swarm_post). Use spec_context for shared instructions. Leave acceptance and archiving to the user.
+                Load spec-team-planning, spec-dispatch, spec-review or spec-checkpoint when relevant.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -44,7 +44,7 @@
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: spec-board-tools
-            name: '@local/task-board/planner'
+            name: '@local/task-board/manager'
           - id: compaction
             name: cordis:group
             group: true
@@ -55,3 +55,6 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+    - id: spec-swarm
+      name: '@local/task-board/spec-swarm'
+      config: {}

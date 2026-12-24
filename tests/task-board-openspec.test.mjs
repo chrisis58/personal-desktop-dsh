@@ -15,9 +15,9 @@ async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'board-openspec-')))
   t.after(() => rm(root, { force: true, recursive: true }))
   const projects = ['a', 'b'].map(id => ({ id, path: join(root, id),
-    getSessionHeaders: () => [{ id: 'dev' }, { id: 'review' }] }))
+    getSessionHeaders: () => [{ id, agentPreset: 'spec-manager' }] }))
   for (const item of projects) await mkdir(item.path)
-  const registry = { get: id => projects.find(item => item.id === id), list: () => projects }
+  const registry = { archivedSessionIds: [], get: id => projects.find(item => item.id === id), list: () => projects }
   const table = new Map()
   table.put = (id, value) => table.set(id, value)
   const board = createBoard(table)
@@ -29,15 +29,17 @@ async function fixture(t) {
     create: extra => request({ action: 'scaffold', task: { ...draft, ...extra } }) }
 }
 
-test('a Worker inbox refresh retires missing changes without clearing other workspaces', async t => {
-  const { catalog, board, create, dir, registry } = await fixture(t)
-  await create(settings)
-  await create({ ...settings, workspaceId: 'b', members: [{ sessionId: 'dev', role: 'Tester' }] })
-  assert.deepEqual(board.assignments('dev', registry).map(item => item.role).sort(), ['Developer', 'Tester'])
+test('manager refresh retires missing changes without clearing other workspaces', async t => {
+  const { catalog, board, create, dir, request } = await fixture(t)
+  for (const workspaceId of ['a', 'b']) {
+    const { tasks } = await create({ workspaceId })
+    const change = tasks.find(task => task.workspaceId === workspaceId)
+    assert.equal((await request({ action: 'manage', task: { ...change, managerId: workspaceId } })).status, 200)
+  }
+  assert.equal(board.sessionMeta().length, 2)
   await rm(dir, { recursive: true })
   await catalog.refreshWorkspaces(new Set(['a']))
-  assert.deepEqual(board.assignments('dev', registry).map(item => item.role), ['Tester'])
-  assert.deepEqual(board.sessionMeta().filter(link => link.sessionId === 'dev').map(link => link.workspaceId), ['b'])
+  assert.deepEqual(board.sessionMeta().map(link => link.workspaceId), ['b'])
 })
 
 test('external changes refresh independently by workspace, including checklists and plain text specs', async t => {
@@ -78,12 +80,11 @@ test('old records bind explicitly, keep collaboration, and never write notes to 
   const { tasks: [bound] } = await request(bind)
   assert.equal(bound.id, id)
   assert.equal(bound.kind, 'change')
-  assert.deepEqual(bound.members, settings.members)
-  assert.equal(bound.sharedPrompt, settings.sharedPrompt)
+  assert.deepEqual(bound.history, settings.members)
+  assert.equal(bound.previousPrompt, settings.sharedPrompt)
   assert.equal(bound.description, settings.description)
   assert.equal((await request(bind)).status, 409)
-  assert.match(context(), /"session_id":"review"/)
-  assert.match(context(), /"change_id":"add-import"/)
+  assert.equal(context(), '')
   assert.doesNotMatch(context(), /Private|Support CSV|Check tests/)
   const saved = await request({ action: 'save', task: { ...bound, description: 'Updated notes' } })
   assert.equal(saved.status, 200)
@@ -94,7 +95,7 @@ test('old records bind explicitly, keep collaboration, and never write notes to 
   assert.equal(tasks.find(task => task.id === id).kind, 'missing')
   assert.equal(context(), '')
   assert.equal((await request({ action: 'bind', task: { ...saved.tasks[0], changeId: 'renamed' } })).id, id)
-  assert.match(context(), /"change_id":"renamed"/)
+  assert.equal(context(), '')
 })
 
 test('serialized first edits reject stale updates and preserve settings across repeated archives', async t => {
@@ -154,4 +155,39 @@ test('a directory link cannot redirect OpenSpec discovery or creation', async t 
   assert.equal((await create({ workspaceId: 'b' })).error, 'unsafe')
   assert.equal((await request()).projects[1].error, true)
   assert.deepEqual(await readdir(join(root, 'a')), [])
+})
+
+test('cold legacy links remain historical after binding, saving and reopening with incomplete headers', async t => {
+  const { table, registry, create } = await fixture(t)
+  await create()
+  const old = { ...settings, id: 'saved', revision: 'old', updatedAt: 42, workspaceId: 'a',
+    changeId: draft.changeId, title: 'Import', sharedPrompt: 'Send to former Planner' }
+  table.set(old.id, old)
+  const fresh = createBoard(table)
+  const { request } = createCatalog(fresh, registry)
+  const { tasks: [view] } = await request()
+  assert.deepEqual(view.history, settings.members)
+  assert.equal(view.previousPrompt, old.sharedPrompt)
+  assert.equal(view.sharedPrompt, '')
+  assert.deepEqual(view.sessionIds, [])
+  assert.deepEqual(fresh.sessionMeta(), [])
+  assert.equal(table.get(old.id), old)
+  const { tasks: [bound] } = await request({ action: 'manage', task: { ...view, managerId: 'a' } })
+  assert.equal((await request({ action: 'save', task: { ...bound, history: [], managerId: 'dev',
+    previousPrompt: '', sharedPrompt: 'Review progress' } })).status, 200)
+  const ws = registry.get('a')
+  const headers = ws.getSessionHeaders
+  ws.getSessionHeaders = () => []
+  const restored = createBoard(table)
+  const { tasks: [current] } = await createCatalog(restored, registry).request()
+  assert.equal(restored.context('a', registry), '')
+  ws.getSessionHeaders = headers
+  assert.deepEqual(current.history, settings.members)
+  assert.equal(current.previousPrompt, old.sharedPrompt)
+  assert.deepEqual(current.sessionIds, ['a'])
+  assert.deepEqual(restored.sessionMeta().map(s => s.sessionId), ['a'])
+  assert.match(restored.context('a', registry), /Review progress/)
+  assert.doesNotMatch(restored.context('a', registry), /former Planner|Ask for review|Private/)
+  assert.equal(restored.context('dev', registry), '')
+  assert.equal(restored.swarmContext('review', registry), undefined)
 })

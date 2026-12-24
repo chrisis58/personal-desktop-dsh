@@ -1,6 +1,5 @@
 // Suggested initial settings only. The Role Library owns subsequent edits.
 export const roleTemplates = [
-  ['Planner', '你负责梳理需求和协调工作。关注目标、范围、验收标准、任务依赖和整体进度。'],
   ['Developer', '你负责实现需求。关注实现的正确性、代码质量和可维护性，用相关测试验证改动。'],
   ['Reviewer', '你负责独立审查。对照需求识别缺陷、边界情况和回归风险，给出有依据的改进建议。'],
   ['Tester', '你负责质量验证。关注业务场景、异常路径、边界条件和测试覆盖，提供可复现的验证结果。'],
@@ -11,7 +10,7 @@ export const roleTemplates = [
     ...(name === 'Developer' ? ['openspec-apply-change'] : [])].map(name => ({ source: 'spec-board', name })),
 }))
 
-export function connectRoles(ctx, cli, getBoard) {
+export function connectRoles(ctx, cli) {
   let binding
   // Loaded independently by Discover. Late installation, reload and removal
   // must not restart the board or take its collaboration store offline.
@@ -19,20 +18,13 @@ export function connectRoles(ctx, cli, getBoard) {
     const library = scope.roleLibrary
     scope.effect(() => library.registerSkillSet('spec-board', 'OpenSpec', cli.provider))
     scope.effect(() => {
-      const handle = library.assign('spec-board', id => {
-        const agent = ctx.agents.get(id)
-        if (agent && ctx.agentPresets.composedPreset(agent.ctx) === 'spec-planner') return []
-        return getBoard()?.assignments(id, ctx.workspaceRegistry) ?? []
-      })
-      binding = { library, handle }
+      binding = { library }
       return () => {
-        if (binding?.handle === handle) binding = undefined
-        handle.dispose()
+        if (binding?.library === library) binding = undefined
       }
     })
   })
   return {
-    refresh: () => binding?.handle.refresh(),
     names: () => binding?.library.listRoles().map(role => role.name) ?? [],
     models: () => (binding?.library.listRoles() ?? []).filter(role => role.default_model)
       .map(({ name, default_model }) => ({ role: name, ...default_model })),

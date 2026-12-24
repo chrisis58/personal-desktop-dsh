@@ -1,4 +1,0 @@
-- insert:
-    - id: local-swarm
-      name: '@local/swarm'
-      config: {}

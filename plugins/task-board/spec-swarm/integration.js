@@ -1,9 +1,9 @@
-// Role Library and Spec Board are optional, independently reloadable services.
+// Role Library may be installed or reloaded while Spec Board is running.
 export const policy = [
-  'Local Swarm is enabled. The root session is @coordinator. Use swarm(action="status") to discover roles and teammates.',
-  'Coordinator only: check status for supported reasoning efforts. Use swarm(action="effort", reasoning_effort, reason) at phase boundaries when useful. Prefer lighter reasoning for routine dispatch and progress checks, stronger reasoning for planning, blockers and final review. Changes apply next step. Avoid switching for a single acknowledgement. Respect user preferences.',
-  'Only the coordinator creates direct children with swarm(action="add", name, brief, role). Reuse workers. Give disjoint file and task ownership, dependencies and acceptance criteria. Use verifier mode for read-only review.',
-  'Use swarm_post with @mentions for handoffs and blockers. No spec_spawn, spec_contact, independent sessions or nested delegations. Report evidence once, end the turn while waiting, and do not poll or acknowledge acknowledgements.',
+  'Spec Manager can use Spec Swarm after binding a Change and obtaining user approval to delegate. The root session is @coordinator. Use spec_swarm(action="status") to discover roles and teammates.',
+  'Coordinator only: check status for supported reasoning efforts. Use spec_swarm(action="effort", reasoning_effort, reason) at phase boundaries when useful. Prefer lighter reasoning for routine dispatch and progress checks, stronger reasoning for planning, blockers and final review. Changes apply next step. Avoid switching for a single acknowledgement. Respect user preferences.',
+  'Only the coordinator creates direct children with spec_swarm(action="add", name, brief, role). Reuse workers. Give disjoint file and task ownership, dependencies and acceptance criteria. Use verifier mode for read-only review.',
+  'Use spec_swarm_post with @mentions for handoffs and blockers. No independent sessions or nested delegations. Report evidence once, end the turn while waiting, and do not poll or acknowledge acknowledgements.',
   'For OpenSpec, bind one approved Change in Spec Board. Edit only your assigned tasks.md lines by exact replacement, re-read after conflicts. Review a coherent batch once. User owns final acceptance and archive.',
 ].join('\n')
 
@@ -14,7 +14,7 @@ export function integration(ctx, readState) {
   function eligible(agent) {
     if (!agent || agent.session.header.origin === 'subagent') return false
     const preset = ctx.agentPresets.composedPreset(agent.ctx) ?? agent.session.header.agentPreset
-    return preset === 'standard' || preset === 'spec-planner'
+    return preset === 'spec-manager'
   }
   function memberFor(id, root) {
     if (!eligible(root)) return
@@ -43,7 +43,7 @@ export function integration(ctx, readState) {
   ctx.inject(['roleLibrary'], scope => {
     const library = scope.roleLibrary
     scope.effect(() => {
-      const handle = library.assign('local-swarm', id => {
+      const handle = library.assign('spec-swarm', id => {
         const member = membership(id)?.member
         return member?.roleName ? [{ role: member.roleName, context: member.changeId || member.name }] : []
       })
@@ -55,7 +55,7 @@ export function integration(ctx, readState) {
     })
   })
   ctx.systemPrompt.context({
-    name: 'local-swarm:change', order: 505, interpolate: false,
+    name: 'spec-swarm:change', order: 505, interpolate: false,
     text({ session }) {
       if (!session) return ''
       const link = membership(session.id)
@@ -65,7 +65,7 @@ export function integration(ctx, readState) {
       return 'Current Spec Board Change and shared instructions:\n' + JSON.stringify(current)
     },
   })
-  ctx.provide('localSwarm', {
+  ctx.provide('specSwarm', {
     parent(id) { return membership(id)?.root.id },
     summary(id) {
       const root = ctx.agents.get(id)
@@ -87,7 +87,7 @@ export function integration(ctx, readState) {
       const key = args.role?.trim().toLowerCase()
       const entry = key && roles().find(r => r.name.toLowerCase() === key)
       if (key && !entry && !['worker', 'verifier', 'monitor'].includes(key)) {
-        throw new Error('Unknown Role Library role. Check swarm status or omit role for a basic worker.')
+        throw new Error('Unknown Role Library role. Check spec_swarm status or omit role for a basic worker.')
       }
       const role = args.mode ?? (entry ? (key === 'reviewer' ? 'verifier' : 'worker') : key || 'worker')
       const model = entry?.default_model
@@ -122,7 +122,7 @@ export function integration(ctx, readState) {
           }
         } catch (error) {
           remove(agent)
-          console.warn('Swarm: agent scope unavailable', error.message)
+          console.warn('Spec Swarm: agent scope unavailable', error.message)
         }
       }
       ctx.on('agent/created', ({ agent }) => attach(agent))

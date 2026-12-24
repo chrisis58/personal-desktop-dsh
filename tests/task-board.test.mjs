@@ -19,7 +19,7 @@ for (const name of ['thread-shelves', 'task-board']) {
   new Function('window', code)(window)
 }
 const plugin = files.get('@local/task-board')(() => ({}))
-const { phaseOf, activityOf, link } = plugin.__test
+const { phaseOf, activityOf } = plugin.__test
 const draft = { title: 'Board', description: 'test', workspaceId: 'w', sessionIds: [] }
 const makeTable = () => {
   const map = new Map()
@@ -33,8 +33,7 @@ test('only explicit tasks persist, revisions reject lost updates, delete leaves 
   assert.deepEqual(board.list(), [])
   const { tasks: [first] } = await board.write({ action: 'create', task: draft })
   assert.deepEqual(first.sessionIds, [])
-  const linked = link(link(first, 'a'), 'a')
-  assert.deepEqual(linked.sessionIds, ['a'])
+  const linked = { ...first, description: 'edited' }
   const [saved, stale] = await Promise.all([
     board.write({ action: 'save', task: linked }),
     board.write({ action: 'delete', task: first }),
@@ -43,10 +42,10 @@ test('only explicit tasks persist, revisions reject lost updates, delete leaves 
   const current = saved.tasks[0]
   assert.deepEqual(createBoard(table).list(), [current])
   assert.equal((await board.write({ action: 'save', task: { ...current, workspaceId: 'other' } })).status, 400)
-  await board.write({ action: 'create', task: link(draft, 'a') })
+  await board.write({ action: 'create', task: { ...draft, sessionIds: ['a'] } })
   const result = await board.write({ action: 'delete', task: current })
   assert.equal(result.tasks.length, 1)
-  assert.deepEqual(result.tasks[0].sessionIds, ['a'])
+  assert.deepEqual(result.tasks[0].history, [{ sessionId: 'a', role: '' }])
   for (const invalid of [{ title: ' ' }, { sessionIds: [null] }, { workspaceId: '' }]) {
     assert.equal((await board.write({ action: 'create', task: { ...draft, ...invalid } })).status, 400)
   }
@@ -119,7 +118,7 @@ test('OpenSpec checklist alone determines the phase, including reopened tasks an
   }
 })
 
-test('card activity highlights pending interactions, working reviewers and paused or stalled changes', () => {
+test('card activity highlights pending interactions, working managers and paused or stalled changes', () => {
   const rows = new Map(['active', 'working', 'snoozed', 'settled', 'archived'].map(state =>
     [state, { state, workspaceId: 'w' }]))
   rows.set('pending', { state: 'active', workspaceId: 'w', canSettle: false })
@@ -129,7 +128,7 @@ test('card activity highlights pending interactions, working reviewers and pause
   const mixed = activity('settled', 'archived', 'active', 'working', 'pending')
   assert.equal(mixed.hint, 'attention')
   assert.deepEqual(mixed.sessions.map(item => item.state), ['waiting', 'working', 'active', 'settled', 'archived'])
-  assert.equal(mixed.sessions[1].role, 'Reviewer')
+  assert.equal(mixed.sessions[1].role, 'Manager')
   assert.equal(activity().hint, undefined)
   assert.equal(activity('active', 'snoozed').hint, undefined)
   assert.equal(activity('archived').hint, undefined)
@@ -137,7 +136,7 @@ test('card activity highlights pending interactions, working reviewers and pause
   assert.equal(activity('snoozed', 'auto', 'archived').hint, 'paused')
   assert.equal(activity('settled', 'auto', 'archived').hint, 'stalled')
   task.progress = { done: 2, total: 2 }
-  assert.equal(activity('working', 'settled').hint, 'reviewing')
+  assert.equal(activity('working', 'settled').hint, 'executing')
   assert.equal(activity('settled').hint, undefined)
   task.members = [{ sessionId: 'working', role: 'Developer' }]
   assert.equal(activity('working').hint, 'executing')
@@ -239,24 +238,6 @@ test('board consumes live shelf API with the sidebar unmounted, including guarde
   assert.deepEqual(opened, ['a'])
 })
 
-function mountMenu(contextMenus) {
-  const selected = []
-  const registry = slots()
-  let dispose
-  const entry = files.get('@local/task-board')(() => ({
-    createElement: (type, props) => ({ type, props }),
-  }))
-  assert.ok(entry.inject.includes('contextMenus'))
-  entry.apply({
-    slots: registry, contextMenus, locale: { ...locale, ...observable('zh') },
-    workspaces: { list: observable({ archivedSessionIds: ['archived'] }) },
-    effect(fn, label) { if (label === 'task-board: session menu') dispose = fn() },
-    threadShelves: { useWorkspaceList() {}, useCatalog() {} },
-    layout: { selectPanel: id => selected.push(id) },
-  })
-  return { selected, entries: registry.entries, dispose }
-}
-
 test('dialog and cards have a solid fallback if the host changes its theme variables', () => {
   const { CSS } = plugin.__test
   assert.match(CSS, /--tb-surface:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*Canvas\)\)/)
@@ -286,79 +267,13 @@ test('installed DSH defines the Spec Board colors in both light and dark themes'
     for (const token of tokens) assert.ok(theme.split(token + ':').length >= 3, token)
   })
 
-test('Add to task is a native session action with a matching glyph, never a raw button', () => {
-  let contribution
-  const { selected, entries, dispose } = mountMenu({
-    register(input) { contribution = input; return () => { contribution = undefined } },
-  })
-  for (const name of ['sidebarCompact.page', 'sidebarCompact.column', 'sidebar.panellist', 'main']) {
-    const { options } = entries.get(name)
-    assert.equal(options.key ?? options.id, 'local-task-board')
-  }
-  assert.equal(entries.has('sidebar.workspaces.session.menu.item'), false)
-  assert.equal(contribution.target, 'session')
-  assert.ok(contribution.order > 450 && contribution.order < 600)
-  assert.deepEqual(contribution.resolve({ sessionId: 'archived', displayTitle: 'Archived' }), [])
-  const [action] = contribution.resolve({ sessionId: 'first', displayTitle: 'First' })
-  const icon = entries.get('contextMenu.icon')
-  assert.equal(action.label, 'menu')
-  assert.equal(action.icon.key, icon.options.key)
-  assert.equal(icon.fn().type, entries.get('sidebar.panellist').fn)
-  assert.equal(icon.fn().props.size, 14)
-  assert.deepEqual(selected, [])
-  action.run()
-  assert.deepEqual(selected, ['local-task-board'])
-  dispose()
-  assert.equal(contribution, undefined)
-})
-
-test('installed DSH menu registry resolves, selects once and withdraws the task action',
-  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
-    const previous = globalThis.window
-    const stores = {
-      defineStore: () => ({ create: () => ({}) }),
-      createSnapshotStore: value => ({ ...observable(value), set(next) { this.value = next } }),
-    }
-    let api
-    try {
-      globalThis.window = { __ModuleLoader__: { load(entry) {
-        api = entry.factory(name => name === '@deepseek-ai/dsh-client-store' ? stores : {})
-      } } }
-      require(join(process.env.DSH_INSTALL_DIR, '../dsh-client-ui-context-menu/lib/client.js'))
-    } finally {
-      if (previous === undefined) delete globalThis.window
-      else globalThis.window = previous
-    }
-    const ctx = {
-      locale, effect() {}, provide(name, service) { this[name] = service },
-      slots: { registerFactory() {}, provideRoot() {}, inject() {} },
-    }
-    api.apply(ctx, { resolutionTimeoutMs: { get: () => 1000 } })
-    const { selected, dispose } = mountMenu(ctx.contextMenus)
-    const target = { kind: 'session', value: { sessionId: 'one', displayTitle: 'One' } }
-    const menu = ctx.contextMenus.resolve(target)
-    await menu.ready
-    const items = menu.source.getSnapshot()
-    assert.equal(items.length, 1)
-    assert.equal(items[0].icon.key, 'taskBoard.addSession')
-    menu.select(items[0].id)
-    menu.select(items[0].id)
-    assert.deepEqual(selected, ['local-task-board'])
-    const next = ctx.contextMenus.resolve(target)
-    await next.ready
-    dispose()
-    assert.deepEqual(next.source.getSnapshot(), [])
-    next.dispose()
-  })
-
-test('new changes default to Spec Planner while linking and migration keep a single binding step', () => {
+test('new changes default to Spec Manager while legacy migration uses manual creation', () => {
   const { creationModes } = plugin.__test
-  assert.deepEqual(creationModes(draft), ['viaPlanner', 'manual'])
-  assert.deepEqual(creationModes(link(draft, 'existing')), ['manual'])
+  assert.deepEqual(creationModes(draft), ['viaManager', 'manual'])
   assert.deepEqual(creationModes({ ...draft, id: 'legacy' }), ['manual'])
 })
 
-test('exploration prepares a fresh Planner draft, releases the reference and never overwrites a draft', async () => {
+test('exploration prepares a fresh Manager draft, releases the reference and never overwrites a draft', async () => {
   const events = []
   let result = 'applied'
   const { explore, view } = plugin.__test.controller({
@@ -373,7 +288,7 @@ test('exploration prepares a fresh Planner draft, releases the reference and nev
     },
     sessions: {
       create(options) {
-        assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-planner' })
+        assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-manager' })
         return 'new'
       },
       retain(id) { return { binding: { sessionId: id }, release: () => events.push('release') } },
@@ -389,52 +304,30 @@ test('exploration prepares a fresh Planner draft, releases the reference and nev
   assert.deepEqual(events.slice(4), ['draft', 'release'])
 })
 
-test('create a Planner on an existing change, link its role and preserve other assignments', async () => {
+test('create a Manager on an existing change, link its role and preserve other assignments', async () => {
   let saved, opened
   const { save } = plugin.__test.controller({
     sessions: { create(options) {
-      assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-planner' })
-      return 'new-planner'
+      assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-manager' })
+      return 'new-manager'
     } },
     uiWorkspace: { openSession: id => { opened = id } },
   }, async input => {
     saved = input.task
     return { tasks: [saved], id: saved.id }
   })
-  await save('save', collaboration, () => {}, 'spec-planner')
-  assert.equal(opened, 'new-planner')
-  assert.equal(saved.members.at(-1).role, 'Planner')
-  assert.equal(saved.members.at(-1).sessionId, opened)
-  assert.deepEqual(saved.members.slice(0, -1), collaboration.members)
+  await save('manage', collaboration, () => {}, true)
+  assert.equal(opened, 'new-manager')
+  assert.equal(saved.managerId, opened)
+  assert.deepEqual(saved.members, collaboration.members)
   assert.equal(saved.sharedPrompt, collaboration.sharedPrompt)
-})
-
-test('new linked session uses the exact created id and only opens after the save', async () => {
-  const events = []
-  let resolveRead
-  const pending = new Promise(resolve => { resolveRead = resolve })
-  const { view, refresh, save } = plugin.__test.controller({
-    sessions: { create({ workspaceId }) { events.push(workspaceId); return 'new-id' } },
-    uiWorkspace: { openSession(id) { events.push('opened ' + id) } },
-  }, async input => {
-    if (!input) return pending
-    events.push(input.task.sessionIds.join(','))
-    return { tasks: [input.task], id: input.task.id }
-  })
-  const loading = refresh()
-  const run = () => save('save', link(draft, 'a'), () => events.push(view.get().busy), true)
-  await Promise.all([run(), run()])
-  resolveRead({ tasks: [] })
-  await loading
-  assert.deepEqual(events, ['w', 'a,new-id', false, 'opened new-id'])
-  assert.deepEqual(view.get().tasks[0].sessionIds, ['a', 'new-id'])
 })
 
 test('failed save leaves the task unchanged and never opens an unrelated session', async () => {
   const { view, save } = plugin.__test.controller({
     sessions: { create: () => 'new-id' }, uiWorkspace: { openSession: assert.fail },
   }, async () => { throw new Error('conflict') })
-  await save('save', draft, assert.fail, true)
+  await save('manage', draft, assert.fail, true)
   assert.equal(view.get().error, 'linkError')
   assert.deepEqual(draft.sessionIds, [])
   await save('save', draft, assert.fail)
@@ -481,7 +374,7 @@ function checkPanelSources(workspace, overrides = {}) {
     main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves }
 }
 
-test('only disk changes populate lanes even with an older host returning unlinked Planner sessions', () => {
+test('only disk changes populate lanes even with an older host returning unlinked Manager sessions', () => {
   const discussion = { id: 'talk', workspaceId: 'w', title: 'Discussion only', state: 'active' }
   const tasks = [
     { id: 'old', kind: 'archive', title: 'Old', workspaceId: 'w', sessionIds: [] },
@@ -491,7 +384,7 @@ test('only disk changes populate lanes even with an older host returning unlinke
   const { main, api } = checkPanelSources(observable({ phase: 'ready', items: [] }), {
     useSyncExternalStore(_, read) {
       const value = read()
-      return value?.tasks ? { ...value, loaded: true, tasks, tab, planners: [discussion] } : value
+      return value?.tasks ? { ...value, loaded: true, tasks, tab, managers: [discussion] } : value
     },
   })
   api.useCatalog = () => ({ ready: true, rows: new Map([['talk', discussion]]), workspaces: [] })
@@ -643,40 +536,11 @@ const createChange = task => ({ action: 'scaffold', task: { ...task, changeId: '
 function registry(path) {
   return {
     archivedSessionIds: [],
-    headers: [{ id: 'dev' }, { id: 'review' }, { id: 'test' }, { id: 'other' }],
+    headers: [{ id: 'dev', agentPreset: 'spec-manager' }, { id: 'review', agentPreset: 'spec-manager' }, { id: 'test' }, { id: 'other' }],
     list() { return [this.get('w')] },
     get(id) { return id === 'w' ? { id, path, getSessionHeaders: () => this.headers } : undefined },
   }
 }
-
-test('workspace and task membership scope roles, shared text and one-way contacts', async () => {
-  const workspace = registry()
-  const board = createBoard(makeTable())
-  const context = id => board.context(id, workspace)
-  await board.write({ action: 'create', task: collaboration })
-  assert.match(context('dev'), /"session_id":"review","role":"Reviewer"/)
-  assert.match(context('dev'), /Request review after tests/)
-  assert.doesNotMatch(context('dev'), /Review the diff|private notes|"session_id":"test"/)
-  assert.match(context('review'), /Review the diff/)
-  assert.doesNotMatch(context('review'), /"session_id":"dev"|Request review after tests/)
-  assert.match(context('test'), /Keep {{order}} literal/)
-  assert.doesNotMatch(context('test'), /Developer|Reviewer|private notes/)
-  assert.equal(context('other'), '')
-  await board.write({ action: 'create', task: { ...draft, sessionIds: ['dev'], sharedPrompt: 'Second task' } })
-  assert.match(context('dev'), /Second task/)
-  assert.doesNotMatch(context('review'), /Second task/)
-  workspace.archivedSessionIds = ['review']
-  assert.equal(context('review'), '')
-  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
-  workspace.archivedSessionIds = []
-  workspace.headers[1].origin = 'subagent'
-  assert.equal(context('review'), '')
-  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
-  workspace.headers = [{ id: 'dev' }]
-  assert.doesNotMatch(context('dev'), /"session_id":"review"/)
-  workspace.headers = []
-  assert.equal(context('dev'), '')
-})
 
 test('rejects broken member data and unlinked, self or duplicate members', async () => {
   const board = createBoard(makeTable())
@@ -689,38 +553,6 @@ test('rejects broken member data and unlinked, self or duplicate members', async
     assert.equal((await board.write({ action: 'create', task: { ...collaboration, ...invalid } })).status, 400)
   }
   assert.deepEqual(board.list(), [])
-})
-
-test('old links stay quiet, member edits survive reopening, unlink and delete withdraw their context', async () => {
-  const { memberOf, withMember, unlink } = plugin.__test
-  const table = makeTable()
-  const old = { ...link(draft, 'dev'), id: 'old', revision: 'old', updatedAt: 0 }
-  table.set(old.id, old)
-  const workspace = registry()
-  let board = createBoard(table)
-  assert.equal(board.context('dev', workspace), '')
-  const dev = { ...memberOf(old, 'dev'), role: 'API Developer', contacts: ['review'] }
-  const task = withMember(link(old, 'review'), dev)
-  const saved = await board.write({ action: 'save', task })
-  assert.equal(saved.status, 200)
-  assert.equal((await board.write({ action: 'save', task: old })).status, 409)
-  board = createBoard(table)
-  assert.match(board.context('dev', workspace), /API Developer/)
-  assert.equal(board.context('review', workspace), '')
-  const original = saved.tasks[0]
-  const next = unlink(original, 'review')
-  assert.deepEqual(memberOf(next, 'dev').contacts, [])
-  assert.deepEqual(memberOf(original, 'dev').contacts, ['review'])
-  const put = table.put
-  table.put = () => { throw new Error('disk full') }
-  await assert.rejects(board.write({ action: 'save', task: next }), /disk full/)
-  assert.match(board.context('dev', workspace), /"session_id":"review"/)
-  table.put = put
-  const { tasks: [removed] } = await board.write({ action: 'save', task: next })
-  assert.doesNotMatch(board.context('dev', workspace), /"session_id":"review"/)
-  assert.deepEqual(memberOf(link(removed, 'review'), 'dev').contacts, [])
-  await board.write({ action: 'delete', task: removed })
-  assert.equal(board.context('dev', workspace), '')
 })
 
 function route(storageDomain, systemPrompt, workspaceRegistry) {
@@ -746,14 +578,15 @@ test('session metadata shares one read, follows assignments, and never opens the
   const api = route({ async open() { return { table: () => table, close() {} } } }, undefined, workspace)
   await api.ready
   t.after(api.close)
-  const { tasks: [change] } = await (await api.call(createChange(collaboration))).json()
+  const { tasks: [change] } = await (await api.call(createChange({ ...draft, title: 'Import', sharedPrompt: 'Keep {{order}} literal' }))).json()
+  const managed = await (await api.call({ action: 'manage', task: { ...change, managerId: 'dev' } })).json()
   const original = workspace.list
   let scans = 0
   workspace.list = function () { scans++; return original.call(this) }
   const load = async () => (await api.call({ action: 'sessionMeta' })).json()
   const first = await load()
-  assert.deepEqual(first.links[0], { sessionId: 'dev', workspaceId: 'w', changeId: 'add-import', title: 'Import', role: 'Developer' })
-  assert.equal(first.links[2].role, '')
+  assert.deepEqual(first.links[0], { sessionId: 'dev', workspaceId: 'w', changeId: 'add-import', title: 'Import', role: 'Manager' })
+  assert.equal(first.links.length, 1)
   assert.equal(scans, 0)
   assert.doesNotMatch(JSON.stringify(first), /contacts|instructions|sharedPrompt|description/)
 
@@ -784,19 +617,18 @@ test('session metadata shares one read, follows assignments, and never opens the
   const other = subscribe(() => {})
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls, [{ action: 'sessionMeta' }])
-  assert.equal(row('dev').props.title, 'add-import · Import · Developer')
-  assert.equal(row('test').props.title, 'add-import · Import')
+  assert.equal(row('dev').props.title, 'add-import · Import · Manager')
+  assert.equal(row('test'), null)
   assert.equal(row('dev', 'moved'), null)
   assert.equal(row('unlinked'), null)
   response = { links: [...first.links, { ...first.links[0], changeId: 'second', title: 'Second', role: 'Tester' }] }
   await events.get('focus')()
-  assert.equal(row('dev').props.title, 'add-import · Import · Developer\nsecond · Second · Tester')
+  assert.equal(row('dev').props.title, 'add-import · Import · Manager\nsecond · Second · Tester')
   assert.deepEqual(row('dev').children[2].children, ['+1'])
   assert.equal(scans, 0)
 
-  const revised = plugin.__test.unlink(change, 'dev')
-  revised.members = [{ sessionId: 'review', role: 'Architect' }]
-  assert.equal((await api.call({ action: 'save', task: revised })).status, 200)
+  const revised = { ...managed.tasks[0], managerId: null }
+  assert.equal((await api.call({ action: 'manage', task: revised })).status, 200)
   response = await load()
   browser.hidden = true
   await events.get('timer')()
@@ -804,7 +636,7 @@ test('session metadata shares one read, follows assignments, and never opens the
   browser.hidden = false
   await events.get('visibilitychange')()
   assert.equal(row('dev'), null)
-  assert.equal(row('review').props.title, 'add-import · Import · Architect')
+  assert.equal(row('review'), null)
   dispose()
   assert.ok(events.has('timer'))
   other()
@@ -825,66 +657,12 @@ test('host and context share one open domain, no automatic task creation, dispos
   assert.equal(opens, 1)
   assert.equal(table.size, 0)
   assert.equal((await api.call({ action: 'create', task: draft })).status, 400)
-  assert.equal((await api.call(createChange(link(draft, 'dev')))).status, 200)
+  assert.equal((await api.call(createChange(draft))).status, 200)
   assert.equal(table.size, 1)
   await api.close()
   assert.equal(closes, 1)
   assert.equal((await api.call()).status, 503)
 })
-
-test('installed DSH refreshes literal task context and its native tool delivers to a test inbox',
-  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
-    const root = join(process.env.DSH_INSTALL_DIR, '..')
-    const { Context, Service } = require(join(root, 'cordis'))
-    const { SystemPrompt, renderContextSnapshot } = require(join(root, 'dsh-system-prompt/lib/index.js'))
-    const control = require(join(root, 'dsh-tool-session-control/lib/index.js'))
-    const ctx = new Context()
-    ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => ({ sections: [] }) }) })
-    const empty = { get: () => '' }
-    const prompt = new SystemPrompt(ctx, { includeHarnessIdentity: false, personaPrefix: empty, personaSuffix: empty })
-    await prompt[Service.init]()
-    const table = makeTable()
-    const api = route({ async open() { return { table: () => table, close() {} } } }, prompt, await project(t))
-    await api.ready
-    try {
-      const { tasks: [task] } = await (await api.call(createChange(collaboration))).json()
-      const input = { session: { id: 'dev' } }
-      const initial = await prompt.assemble(input)
-      const snapshot = renderContextSnapshot(initial)
-      assert.match(snapshot, /Keep {{order}} literal/)
-      assert.doesNotMatch(snapshot, /private notes/)
-      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble({ session: { id: 'other' } })), /Spec Board/)
-      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble()), /Spec Board/)
-      const [details] = JSON.parse(snapshot.trim().split('\n').at(-1))
-      assert.equal(details.openspec.path, 'openspec/changes/add-import/')
-      const inbox = []
-      let tool
-      control.apply({
-        tools: { register(def) { tool = def } }, workspaceRegistry: registry(),
-        sessionController: { resolveAgent: async id => {
-          assert.equal(id, 'review')
-          return { agent: { steer: message => inbox.push(message) } }
-        } },
-      })
-      assert.equal(tool.name, 'session_send_message')
-      const result = await tool.execute({ session_id: details.contacts[0].session_id, message: 'Review the test diff' },
-        { agent: { id: 'dev' }, signal: new AbortController().signal })
-      assert.equal(inbox.length, 1)
-      assert.equal(result.message_id, inbox[0].id)
-      assert.equal(inbox[0].source.senderSessionId, 'dev')
-      const { tasks: [updated] } = await (await api.call({ action: 'save', task: {
-        ...task, sharedPrompt: 'Updated', members: [],
-      } })).json()
-      const refreshed = renderContextSnapshot(prompt.refreshContext(initial, input))
-      assert.match(refreshed, /Updated/)
-      assert.doesNotMatch(refreshed, /Developer|review|{{order}}/)
-      assert.equal((await api.call({ action: 'delete', task: updated })).status, 400)
-      await api.call({ action: 'save', task: plugin.__test.unlink(updated, 'dev') })
-      assert.doesNotMatch(renderContextSnapshot(prompt.refreshContext(initial, input)), /Spec Board/)
-    } finally {
-      await api.close()
-    }
-  })
 
 test('installed DSH domain and JSON backend survive reopen', { skip: !process.env.DSH_INSTALL_DIR }, async () => {
   const root = process.env.DSH_INSTALL_DIR
@@ -900,13 +678,14 @@ test('installed DSH domain and JSON backend survive reopen', { skip: !process.en
   }
   try {
     const api = instance()
-    const created = await api.call(createChange(collaboration))
+    const created = await api.call(createChange({ ...draft, title: 'Import', sharedPrompt: 'Keep {{order}} literal' }))
     assert.equal(created.status, 200)
-    const { tasks } = await created.json()
+    const { tasks: [change] } = await created.json()
+    const { tasks } = await (await api.call({ action: 'manage', task: { ...change, managerId: 'dev' } })).json()
     await api.close()
     const restored = instance()
     await restored.ready
-    assert.match(restored.context('dev'), /session_send_message/)
+    assert.match(restored.context('dev'), /Keep {{order}} literal/)
     assert.doesNotMatch(restored.context('review'), /Request review after tests/)
     assert.deepEqual((await (await restored.call()).json()).tasks, tasks)
     await restored.close()

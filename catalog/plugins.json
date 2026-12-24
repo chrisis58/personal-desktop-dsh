@@ -124,21 +124,12 @@
       }
     },
     {
-      "name": "@local/swarm",
-      "category": "workflow",
-      "title": { "en": "Swarm", "zh": "Swarm" },
-      "description": {
-        "en": "Coordinate native subagents with /swarm, a shared board, Role Library roles and Spec Board changes.",
-        "zh": "使用 /swarm 协调原生子代理，共享消息板，接入角色库和规格看板。"
-      }
-    },
-    {
       "name": "@local/task-board",
       "category": "workflow",
       "title": { "en": "Spec Board", "zh": "规格看板" },
       "description": {
-        "en": "Track OpenSpec changes and coordinate sessions with Spec Planner. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills.",
-        "zh": "跟踪 OpenSpec 变更，用 Spec Planner 组织协作会话。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
+        "en": "Manage OpenSpec changes with Spec Manager and built-in Spec Swarm. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills.",
+        "zh": "用 Spec Manager 管理 OpenSpec 变更，通过内置的 Spec Swarm 协调子代理。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
       }
     },
     {
