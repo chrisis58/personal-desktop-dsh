@@ -47,27 +47,3 @@ export async function spawnModel(ctx, args, signal) {
   }
   return selection
 }
-
-// SessionController.selectModel also saves the global default. Select only
-// on the newly minted agent, before any messages or collaboration writes.
-export async function createWorker(ctx, workspace, preset, selection) {
-  const registry = ctx.workspaceRegistry
-  const existing = new Set(registry.archivedSessionIds)
-  for (const ws of registry.list()) {
-    for (const id of ws.sessionIds ?? ws.getSessionHeaders().map(header => header.id)) existing.add(id)
-  }
-  for (const agent of ctx.agents.list()) existing.add(agent.id)
-  // Omitting sessionId requests a fresh session and forbids named blank reuse.
-  const { sessionId } = await ctx.sessionController.create({ workspaceId: workspace.id, agentPreset: preset })
-  if (!sessionId || existing.has(sessionId)) throw new Error('Expected a new session. No model or membership changed.')
-  if (selection) {
-    const agent = ctx.agents.get(sessionId)
-    try {
-      if (agent?.id !== sessionId) throw new Error('New agent unavailable')
-      agent.model.select(selection)
-    } catch {
-      throw new Error('Session ' + sessionId + ' was created but its model could not be set. No message sent. Check it before using spec_assign. Do not recreate it.')
-    }
-  }
-  return sessionId
-}

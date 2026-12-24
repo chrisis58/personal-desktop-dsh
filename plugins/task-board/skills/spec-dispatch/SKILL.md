@@ -5,6 +5,8 @@ description: 为一个 OpenSpec Change 关联或创建 DSH 会话、设置共享
 
 # 配置与派发
 
+`spec_spawn` 自动继承当前 Planner 的权限预设，包括完全访问。创建前可用 `spec_context` 核对 `caller_permission`，创建后检查返回的 `permission`。不要传权限参数。一次性授权不会继承。若权限核验失败，停止派发并向用户报告已创建的会话 ID。用 `spec_assign` 关联已有会话不会改变其权限。
+
 每次调用协作工具都传当前工作区的 `change_id`。先读取 `spec_context`，核对 `caller_session_id`、成员和已有配置。优先从 `available_roles` 选择角色，由角色库挂载技能。列表外的名称仅作为成员标签，不能据此假设会话已有相关技能。分工不清时先用 `spec-team-planning`。只执行用户要求的步骤。
 
 1. 需要关联自己时，用 `spec_assign` 设置 `role: Planner` 并省略 `session_id`。复用已有会话时传准确的 `session_id` 和角色。省略 `instructions` 会保留原指令，更新时合并仍有效的要求。

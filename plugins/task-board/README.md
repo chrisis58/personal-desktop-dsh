@@ -50,9 +50,17 @@ Spec Planner 通过 DSH 的 `skill` 工具按需加载 OpenSpec 官方技能。�
 | 工具 | 用法 |
 | --- | --- |
 | `spec_assign` | 用 `role` 关联或更新已有会话。省略 `session_id` 代表自己。可传 `instructions`，省略时保留已有指令。 |
-| `spec_spawn` | 用 `role` 创建独立普通会话并关联，返回 `session_id` 和 `current_model`。可指定 `title`、`instructions`、`preset`、`provider`、`model` 和 `reasoning_effort`，默认预设为 `standard`。创建不发消息。 |
+| `spec_spawn` | 用 `role` 创建独立普通会话并关联，返回 `session_id`、`permission` 和 `current_model`。可指定 `title`、`instructions`、`preset`、`provider`、`model` 和 `reasoning_effort`，默认预设为 `standard`。创建不发消息。 |
 | `spec_contact` | 用 `contacts` 数组替换 `session_id` 对应成员的定向通讯录。省略成员 ID 代表自己。清空传空数组，双向通讯需分别设置。 |
 | `spec_context` | 读取调用者 ID、成员、角色、指令、通讯录、Host 运行状态、模型清单及共享提示词。传入 `shared_prompt` 更新共享提示词，空字符串清空。 |
+
+### 新会话的权限
+
+从 1.3.12 起，`spec_spawn` 创建的会话直接继承调用方 Planner 在创建时的权限。**Planner 使用完全访问权限时，新 Worker 也会获得完全访问权限。** Auto 模式由 DSH 执行准入检查，`custom` 模式按实际沙箱模式和审批策略继承。一次性审批和临时授权不会转移。工具没有可指定权限的参数。
+
+继承只在创建时发生。修改 Planner 的权限、切换角色、使用 `spec_assign` 关联已有会话均不会改变其他会话或全局默认权限。`spec_context` 返回 `caller_permission` 和各成员的 `permission`，未加载或无法读取的会话显示 `null`。
+
+如果无法读取 Planner 权限，工具会在创建前停止。如果创建后权限设置或核验失败，工具会返回新会话 ID，不关联 Change，也不发送消息。请检查该会话的权限和模型，确认后可用 `spec_assign` 关联。
 
 ### 新会话的模型选择
 

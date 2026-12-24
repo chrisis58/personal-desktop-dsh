@@ -88,6 +88,11 @@ async function fixture(t, description = 'private note', register = true) {
   const defaults = Object.freeze({ provider: 'base', model: 'default', reasoningEffort: 'low' })
   const changes = []
   const services = {
+    permissionPresets: {
+      defaultPreset: 'workspace-write',
+      current: session => session.permission,
+      set(session, value) { session.permission = value },
+    },
     agentDefaultModel: { currentSelection: () => defaults, saveSelection: assert.fail },
     modelController: { catalog: async () => ({
       default: defaults,
@@ -107,7 +112,8 @@ async function fixture(t, description = 'private note', register = true) {
   function start(id, preset = 'standard', status = 'offline') {
     let choice = defaults
     const model = { current: () => choice, select(value) { choice = value; changes.push({ id, value }) } }
-    const agent = { id, model, status, ctx: { preset, skills: {
+    const session = { id, permission: services.permissionPresets.defaultPreset }
+    const agent = { id, session, model, status, ctx: { preset, skills: {
       registerProvider(factory) {
         assert.equal(agent.provider, undefined)
         const control = new AbortController()
@@ -400,6 +406,116 @@ test('Planner and the UI share one change, directional contacts and live context
   assert.doesNotMatch(context(dev.session_id), /session-2|Follow the proposal/)
 })
 
+test('spawn snapshots only the caller preset and never resyncs existing sessions', async t => {
+  const { ctx, call, services, start } = await fixture(t)
+  const parent = ctx.agents.get('planner').session
+  parent.permission = 'danger-full-access'
+  parent.once = 'do not inherit'
+  const first = await call('spawn', { role: 'Developer' })
+  assert.equal(first.permission, 'danger-full-access')
+  const child = ctx.agents.get(first.session_id).session
+  assert.equal(child.permission, parent.permission)
+  assert.equal(child.once, undefined)
+  assert.equal(services.permissionPresets.defaultPreset, 'workspace-write')
+  assert.equal(start('outside').session.permission, 'workspace-write')
+  await call('assign', { role: 'Developer', session_id: 'existing' })
+  assert.equal(ctx.agents.get('existing').session.permission, 'workspace-write')
+  parent.permission = 'workspace-write'
+  services.permissionPresets.defaultPreset = 'danger-full-access'
+  const second = await call('spawn', { role: 'Reviewer' })
+  assert.equal(second.permission, 'workspace-write')
+  await call('assign', { role: 'Tester', session_id: first.session_id })
+  assert.equal(child.permission, 'danger-full-access')
+  const team = await call('context')
+  assert.equal(team.caller_permission, 'workspace-write')
+  assert.equal(team.members.find(m => m.session_id === first.session_id).permission, 'danger-full-access')
+  ctx.agents.delete(first.session_id)
+  assert.equal((await call('context')).members.find(m => m.session_id === first.session_id).permission, null)
+  assert.equal(services.permissionPresets.defaultPreset, 'danger-full-access')
+})
+
+test('spawn rejects permission arguments, unreadable callers, denied Auto and unverifiable assignments', async t => {
+  const { ctx, call, created, services, changes } = await fixture(t)
+  const args = { role: 'Developer', provider: 'alpha', model: 'one' }
+  const parent = ctx.agents.get('planner').session
+  await assert.rejects(call('spawn', { ...args, permission: 'danger-full-access' }), /Unknown argument/)
+  parent.permission = 'custom'
+  await assert.rejects(call('spawn', args), /custom sandbox/)
+  const presets = services.permissionPresets
+  services.permissionPresets = undefined
+  await assert.rejects(call('spawn', args), /Cannot read Planner permissions/)
+  assert.equal(created.length, 0)
+  services.permissionPresets = presets
+  parent.permission = 'auto'
+  presets.set = () => { throw new Error('admission rejected') }
+  await assert.rejects(call('spawn', args), /session-1.*permissions.*spec_assign/)
+  presets.set = () => {}
+  await assert.rejects(call('spawn', args), /session-2.*permissions/)
+  assert.deepEqual(changes, [])
+  assert.deepEqual((await call('context')).members, [])
+})
+
+test('installed DSH permission projection checks Auto admission and restores inherited custom policies',
+  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
+    const { ctx, call, services } = await fixture(t)
+    const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+    const { Context, Service } = require('@deepseek-ai/cordis')
+    const { PermissionPresetService } = require('@deepseek-ai/dsh-permission-presets')
+    const host = new Context()
+    let definition
+    const stateOf = session => session.log.reduce((state, event) => definition.apply(state, event), definition.init())
+    const prepare = session => {
+      session.log = []
+      session.append = (type, data) => session.log.push({ type, data })
+    }
+    for (const agent of ctx.agents.list()) prepare(agent.session)
+    host.provide('sessionProjections', { async register(unit) { definition = unit; return { stateOf } } })
+    host.provide('shell', { sandboxMode: 'workspace-write' })
+    host.provide('agents', ctx.agents)
+    host.provide('approval', { config: { policy: 'ask' }, overrideOf: session => stateOf(session).approval })
+    const presets = new PermissionPresetService(host, {
+      presets: {
+        'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+        'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+      },
+      defaultPreset: { get: () => 'workspace-write' },
+    })
+    await presets[Service.init]()
+    services.permissionPresets = presets
+    services.sandboxPolicy = { overrideOf: session => stateOf(session).sandbox }
+    services.approval = host.approval
+    const create = ctx.sessionController.create
+    ctx.sessionController.create = async options => {
+      const result = await create(options)
+      const agent = ctx.agents.get(result.sessionId)
+      prepare(agent.session)
+      host.emit('agent/created', { agent })
+      return result
+    }
+    let admissions = 0
+    const off = presets.registerAuto(() => { admissions++ })
+    t.after(() => off())
+    const parent = ctx.agents.get('planner').session
+    presets.set(parent, 'auto')
+    const first = await call('spawn', { role: 'Developer' })
+    const worker = ctx.agents.get(first.session_id).session
+    assert.equal(first.permission, 'auto')
+    assert.equal(admissions, 2)
+    assert.equal(stateOf(worker).sandbox, 'danger-full-access')
+    assert.equal(stateOf(worker).approval, 'ask')
+    presets.set(parent, 'workspace-write')
+    parent.append('sandbox/mode', { mode: 'read-only' })
+    parent.append('approval/policy', { policy: 'never' })
+    assert.equal(presets.current(parent), 'custom')
+    const second = await call('spawn', { role: 'Reviewer' })
+    const custom = ctx.agents.get(second.session_id).session
+    assert.equal(second.permission, 'custom')
+    assert.equal(stateOf(custom).sandbox, 'read-only')
+    assert.equal(stateOf(custom).approval, 'never')
+    assert.equal(presets.current(worker), 'auto')
+    assert.equal(presets.defaultPreset, 'workspace-write')
+  })
+
 test('spawn uses role defaults and explicit overrides only on fresh sessions', async t => {
   const { call, ctx, library, settings, defaults, changes, roleContext } = await fixture(t)
   const saved = library.api.listRoles().find(role => role.name === 'Developer')
@@ -479,7 +595,7 @@ test('model failures do not silently fall back, reconfigure existing sessions or
 
 test('installed DSH catalog, effort validation and per-agent persistence work without writing the global default',
   { skip: !process.env.DSH_INSTALL_DIR }, async t => {
-    const { ctx, call, library, settings, defaults, start } = await fixture(t)
+    const { ctx, call, library, settings, defaults, start, services } = await fixture(t)
     const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
     const dsh = name => require('@deepseek-ai/' + name)
     const host = new (dsh('cordis').Context)()
@@ -495,6 +611,7 @@ test('installed DSH catalog, effort validation and per-agent persistence work wi
     const unregister = llm.registerAdapter(['local'], new OfflineAdapter())
     t.after(() => unregister())
     host.provide('agentDefaultModel', { currentSelection: () => defaults, saveSelection: assert.fail })
+    host.provide('permissionPresets', services.permissionPresets)
     new (dsh('dsh-api-settings-controller').ModelController)(host)
     ctx.get = name => host.get(name)
     const state = { pending: null, lastUsed: null }

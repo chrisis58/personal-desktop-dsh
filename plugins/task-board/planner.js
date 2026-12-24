@@ -1,5 +1,6 @@
 // Loaded only by the spec-planner preset. The board service persists all edits.
-import { createWorker, modelCatalog, modelInfo, spawnModel } from './models.js'
+import { modelCatalog, modelInfo, spawnModel } from './models.js'
+import { createWorker, currentPermission } from './spawn.js'
 
 export const inject = ['tools', 'skills', 'specBoard', 'sessionController', 'workspaceRegistry', 'agents']
 
@@ -11,7 +12,7 @@ const instructions = string('Member-specific instructions visible to the Planner
 const definitions = [
   ['spec_assign', 'Link yourself or an existing session to a change and set its role. Keeps existing contacts.',
     { change_id: change, session_id: session, role, instructions }, ['role']],
-  ['spec_spawn', 'Create and link an idle ordinary session. Defaults to the role model, then DSH. Sends no message.',
+  ['spec_spawn', 'Create an idle session inheriting the current Planner permission preset. Defaults to the role model, then DSH. Sends no message.',
     { change_id: change, role, instructions, preset: string('Agent preset ID. Defaults to standard.'),
       provider: string('Provider ID from spec_context. Set together with model to override the role default.'),
       model: string('Model ID from available_models for this provider. Omit both to use the role default.'),
@@ -20,7 +21,7 @@ const definitions = [
   ['spec_contact', 'Replace one member’s outgoing directory. This does not send messages or set up the reverse direction.',
     { change_id: change, session_id: session, contacts: { type: 'array', items: { type: 'string' },
       description: 'Other linked session IDs. Use [] to clear.' } }, ['contacts']],
-  ['spec_context', 'Read members, models, role defaults, activity, instructions, contacts and shared prompt, or update the prompt.',
+  ['spec_context', 'Read members, permissions, models, role defaults, activity, instructions, contacts and shared prompt, or update the prompt.',
     { change_id: change, include_models: { type: 'boolean', description: 'Include available_models and supported reasoning efforts. Defaults to true.' },
       shared_prompt: string('Optional shared instructions, up to 4000 characters. Empty clears it.') }, []],
 ]
@@ -50,6 +51,7 @@ function team(ctx, task, caller, available, catalog) {
   const members = new Map(task.members.map(member => [member.sessionId, member]))
   return {
     change_id: task.changeId, caller_session_id: caller, shared_prompt: task.sharedPrompt,
+    caller_permission: currentPermission(ctx, ctx.agents.get(caller)?.session),
     available_roles: ctx.specBoard.listRoles(),
     role_models: ctx.specBoard.roleModels(), ...catalog,
     members: task.sessionIds.map(id => {
@@ -58,6 +60,7 @@ function team(ctx, task, caller, available, catalog) {
       const status = !available.has(id) ? 'unavailable' : agent?.status ?? 'offline'
       return { session_id: id, status, role: member?.role || '', instructions: member?.instructions || '',
         current_model: modelInfo(agent?.model?.current()) ?? null,
+        permission: currentPermission(ctx, agent?.session),
         contacts: (member?.contacts || []).filter(target => available.has(target)) }
     }),
   }
@@ -78,12 +81,14 @@ async function collaborate(ctx, run, name, args, { agent, signal }, catalog, sel
     header.origin !== 'subagent' && !registry.archivedSessionIds.includes(header.id)).map(header => header.id))
   signal.throwIfAborted()
   let id = args.session_id ?? caller
+  let worker
   const spawning = name === 'spec_spawn'
   const context = name === 'spec_context'
   if (context && args.shared_prompt === undefined) return team(ctx, task, caller, available, catalog)
   if (spawning) {
     if (task.sessionIds.length >= 500) throw new Error('Member limit reached')
-    id = await createWorker(ctx, workspace, args.preset ?? 'standard', selection)
+    worker = await createWorker(ctx, workspace, args.preset ?? 'standard', selection, caller)
+    id = worker.sessionId
   } else if (!available.has(id)) throw new Error('Session is unavailable or outside this workspace')
 
   // Once create succeeds, finish linking even if the call was cancelled. A
@@ -115,6 +120,7 @@ async function collaborate(ctx, run, name, args, { agent, signal }, catalog, sel
   if (context) return team(ctx, task, caller, available, catalog)
   const result = { change_id: task.changeId, session_id: id }
   if (spawning) {
+    result.permission = worker.permission
     result.current_model = modelInfo(ctx.agents.get(id)?.model?.current() ?? selection) ?? null
     const title = args.title ?? (task.changeId + ' · ' + args.role)
     try {
