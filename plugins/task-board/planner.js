@@ -1,5 +1,5 @@
 // Loaded only by the spec-planner preset. The board service persists all edits.
-export const inject = ['tools', 'specBoard', 'sessionController', 'workspaceRegistry', 'agents']
+export const inject = ['tools', 'skills', 'specBoard', 'sessionController', 'workspaceRegistry', 'agents']
 
 const string = description => ({ type: 'string', description })
 const change = string('Active OpenSpec directory name in this workspace, e.g. add-import.')
@@ -115,6 +115,7 @@ async function collaborate(ctx, run, name, args, { agent, signal }) {
 }
 
 export function apply(ctx) {
+  ctx.skills.registerProvider(ctx.specBoard.skillProvider)
   for (const [name, description, properties, extra] of definitions) {
     const required = ['change_id', ...extra]
     ctx.tools.register({

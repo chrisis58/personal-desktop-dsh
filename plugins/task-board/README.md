@@ -7,7 +7,28 @@
 - **新需求**。点击 **新建变更**，默认选中 **Spec Planner**。选择工作区，填写需求描述，点击 **打开 Spec Planner**。发送草稿后先讨论范围和验收标准，确认后让 Planner 创建变更、绑定自己和组建团队。
 - **已有变更**。打开卡片，点击 **新建规划会话**，插件会创建普通会话并自动关联为 Planner。已有规划会话时，点击对应成员直接继续讨论。也可以从 DSH 新会话的预设列表选择 **Spec Planner**，告诉它工作区内的 Change ID。
 - **示例**。可以对 Planner 说「为 add-import 安排一个 Developer 和一个 Reviewer，互相添加联系人。共享要求是先跑导入测试。先向我展示分工，等我确认再发消息。」确认后再说「请通知 Developer 开工，完成后请它联系 Reviewer，审查结束后向你汇报。」
-- **OpenSpec**。Planner 优先使用项目技能和 `openspec list`、`show`、`status` 等命令。若命令不可用，会按提示词直接查阅项目文件和模板。仅讨论时不会自动生成卡片。验收和归档由用户决定。
+- **OpenSpec**。仅讨论时不会自动生成卡片。验收和归档由用户决定。
+
+### 检测与安装 OpenSpec CLI
+
+打开看板时，DSH Host 会通过本机 PATH 检测 `openspec --version`。未安装时可点击 **用 npm 全局安装**，按钮标明版本。安装使用 `npm install -g @fission-ai/openspec@<版本> --ignore-scripts --no-audit --no-fund`，完成后重新检测。Node.js 22.20 及以上选择 2.4.2，20.19 至 22.20 之前选择 1.15.0。已有可用 CLI 时不升级。缺少 CLI 仍能使用看板。
+
+如果在终端自行安装，点击 **重新检测**。使用 nvm 时请确认 DSH 能找到同一套 Node 和 npm，修改 PATH 后可能需要重启 DSH。
+
+### 按需加载技能
+
+Spec Planner 通过 DSH 的 `skill` 工具按需加载 OpenSpec 官方技能。讨论需求用 `openspec-explore`，确认提案后用 `openspec-propose` 创建变更。实施和归档分别对应 `openspec-apply-change`、`openspec-archive-change`。
+
+项目的 `.dsh/skills/`、`.agents/skills/` 和用户技能优先。首次列出本地 Planner 技能时，如果 CLI 可用，插件会在隔离的临时目录运行 `openspec init --tools agents --profile core`，用本机 CLI 生成的官方技能补充缺项。不会初始化当前项目或改写已有技能。临时文件在插件卸载时清理。未检测到 CLI 或生成失败时，已有技能仍可用，Planner 会参考项目文件并说明验证限制。
+
+下面四个协作技能随插件安装，仅由 Spec Planner 预设额外加载。可直接用自然语言描述需求，或在会话中用 `/技能名` 指定。
+
+| 技能 | 示例 |
+| --- | --- |
+| [spec-team-planning](skills/spec-team-planning/SKILL.md) | 「看看 add-import 的清单，哪些可以并行？先给我分工建议。」 |
+| [spec-dispatch](skills/spec-dispatch/SKILL.md) | 「按刚才的分工建会话、配置通讯录，先不发消息。」 |
+| [spec-review](skills/spec-review/SKILL.md) | 「请 Reviewer 核查 2.1 的测试结果，列出需要返工的问题。」 |
+| [spec-checkpoint](skills/spec-checkpoint/SKILL.md) | 「汇总 add-import 的进度，离验收还缺哪些证据？」 |
 
 ### 四个协作工具
 

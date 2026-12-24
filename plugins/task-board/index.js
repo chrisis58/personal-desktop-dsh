@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createCli } from './cli.js'
 import { changeName, discover, documents, scaffold } from './openspec.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry']
@@ -286,6 +287,8 @@ export function createCatalog(board, registry) {
 }
 
 export async function apply(ctx) {
+  const cli = createCli()
+  ctx.effect(() => cli.dispose, 'task-board: temporary OpenSpec templates')
   let opening, active
   const getBoard = () => opening ??= ctx.storageDomain.open(spec).then(async domain => {
     const board = createBoard(domain.table('tasks'))
@@ -310,6 +313,7 @@ export async function apply(ctx) {
   })
   // The preset owns tool registration. The Host owns one store across all presets.
   ctx.provide('specBoard', {
+    skillProvider: cli.provider,
     async transact(operation) {
       if (closed) throw new Error('Spec Board is closed')
       const { catalog } = await getBoard()
@@ -340,6 +344,10 @@ export async function apply(ctx) {
       if (input === null) return new Response(null, { status: 400 })
       try {
         if (closed) return new Response(null, { status: 503 })
+        if (input?.action === 'checkCli' || input?.action === 'installCli') {
+          const status = await (input.action === 'checkCli' ? cli.check() : cli.install())
+          return Response.json(status, { headers: { 'Cache-Control': 'no-store' } })
+        }
         const { catalog } = await getBoard()
         if (closed) return new Response(null, { status: 503 })
         const result = await catalog.request(input)

@@ -450,7 +450,7 @@ test('stale thread-shelves shows an update notice instead of mounting broken vie
   assert.equal(registry.entries.has('sidebarCompact.column'), false)
 })
 
-function checkPanelSources(workspace) {
+function checkPanelSources(workspace, overrides = {}) {
   // Exercise the actual two plugin entry points, including React's detached
   // external-store callback convention. No desktop or profile is needed.
   const ctx = {
@@ -469,7 +469,7 @@ function checkPanelSources(workspace) {
       dispose()
       return snapshot
     },
-    useEffect() {}, useLayoutEffect() {},
+    useEffect() {}, useLayoutEffect() {}, ...overrides,
   }
   for (const id of ['@local/thread-shelves', '@local/task-board']) files.get(id)(() => hooks).apply(ctx)
   const column = ctx.slots.entries.get('sidebarCompact.column').fn()
@@ -480,6 +480,35 @@ function checkPanelSources(workspace) {
   return { sidebar: ctx.slots.entries.get('sidebarCompact.column').fn,
     main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves }
 }
+
+test('the board only checks on mount and installs on an explicit click', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { action } = JSON.parse(options.body)
+    calls.push(action)
+    return Response.json(action === 'checkCli' ? { state: 'missing', installVersion: '1.15.0' }
+      : { state: 'ready', version: '1.15.0' })
+  })
+  let mounted = false, status = null, effect
+  const { main } = checkPanelSources(observable({ phase: 'ready', items: [] }), {
+    useState: init => mounted ? [status, next => { status = next }] :
+      [typeof init === 'function' ? init() : init, () => {}],
+    useEffect(fn) { if (mounted) effect ??= fn },
+  })
+  const notice = main().children.find(child => child?.type?.name === 'CliNotice').type
+  mounted = true
+  assert.equal(notice(), null)
+  effect()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['checkCli'])
+  const install = notice().children[1]
+  assert.equal(install.children[0], 'cliInstall · 1.15.0')
+  const pending = install.props.onClick()
+  assert.equal(notice().children[0].children[0], 'cliInstalling')
+  await pending
+  assert.equal(notice().children[0].children[0], 'cliReady')
+  assert.deepEqual(calls, ['checkCli', 'installCli'])
+})
 
 test('workspace navigation shares shelf identity, order and selection across column remounts', () => {
   const key = 'dsh.thread-shelves.workspaces.v1'

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -9,6 +9,62 @@ import { apply as planner } from '../plugins/task-board/planner.js'
 
 const change = { change_id: 'add-import' }
 const toolNames = ['spec_assign', 'spec_contact', 'spec_context', 'spec_spawn']
+const collaboration = ['spec-checkpoint', 'spec-dispatch', 'spec-review', 'spec-team-planning']
+const official = ['openspec-apply-change', 'openspec-archive-change', 'openspec-explore', 'openspec-propose']
+const bundle = new URL('../plugins/task-board/', import.meta.url)
+
+test('Planner ships only collaboration skills and routes OpenSpec work to project skills', async () => {
+  const manifest = JSON.parse(await readFile(new URL('package.json', bundle), 'utf8'))
+  assert.ok(manifest.files.includes('skills'))
+  assert.deepEqual((await readdir(new URL('skills/', bundle))).sort(), collaboration)
+  const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
+  const persona = patch.split('prefix: |-')[1].split('- id: agent-instructions')[0]
+  for (const name of [...official, ...collaboration]) assert.ok(persona.includes(name), name)
+  for (const name of collaboration) {
+    const skill = await readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')
+    const lines = skill.split(/\r?\n/)
+    assert.equal(lines[0], '---')
+    assert.equal(lines[1], 'name: ' + name)
+    assert.match(lines[2], /^description: .+/)
+    assert.equal(lines[3], '---')
+    assert.ok(skill.includes('spec_context'))
+  }
+})
+
+test('installed DSH resolves the Planner skill directory alongside project OpenSpec skills',
+  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
+    const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+    const { Context } = require('@deepseek-ai/cordis')
+    const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
+    const { Config, FileSystemSkillProvider } = require('@deepseek-ai/dsh-skill-filesystem')
+    const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
+    const [{ insert }] = require('yaml').parse(patch, {
+      customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: __jsExpr => ({ __jsExpr }) }],
+    })
+    const preset = insert.find(row => row.id === 'preset-spec-planner')
+    const row = preset.config.plugins.find(row => row.id === 'skill-filesystem')
+    const config = Config(interpolate({ baseUrl: new URL('package.json', bundle).href }, row.config))
+    const cwd = await mkdtemp(join(tmpdir(), 'planner skills-'))
+    t.after(() => rm(cwd, { recursive: true, force: true }))
+    for (const name of official) {
+      const dir = join(cwd, '.agents', 'skills', name)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'SKILL.md'), ['---', 'name: ' + name, 'description: Project skill',
+        '---', 'Project instructions'].join('\n'))
+    }
+    const provider = new FileSystemSkillProvider(new Context(), {
+      signal: new AbortController().signal, invalidate() {},
+    }, { ...config, watch: false, dshHome: cwd, agentsHome: cwd, bundledSkillDir: cwd })
+    try {
+      const candidates = await provider.list({ cwd })
+      assert.deepEqual(candidates.map(item => item.name).sort(), [...official, ...collaboration])
+      for (const candidate of candidates) {
+        const skill = await provider.get(candidate, { cwd })
+        assert.equal(skill.name, candidate.name)
+        assert.match(skill.content, official.includes(skill.name) ? /Project instructions/ : /spec_context/)
+      }
+    } finally { await provider.dispose() }
+  })
 
 async function fixture(t, description = 'private note') {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'spec-planner-')))
@@ -31,6 +87,7 @@ async function fixture(t, description = 'private note') {
       async rename(options) { renamed.push(options) },
     },
     agents: new Map([['existing', { status: 'running' }]]),
+    skills: { registerProvider(factory) { assert.equal(typeof factory, 'function') } },
     tools: { register(tool) { tools.set(tool.name, tool) } },
     systemPrompt: { context(source) { provider = source } },
     workspaceRegistry: { list: () => [workspace], get: id => id === 'w' ? workspace : undefined,
@@ -156,13 +213,14 @@ test('installed DSH validates preset rows and limits the four tools to the Plann
     const { createScope, scopeOf } = dsh('dsh-scope')
     const { ToolsService } = dsh('dsh-tools')
     const ctx = new Context()
+    new (dsh('dsh-skill').SkillRegistry)(ctx)
     ctx.provide('systemPrompt', { tools() {} })
     new ToolsService(ctx)
     dsh('dsh-tool-registry-native').apply(ctx)
     const { ctx: hostServices, context } = await fixture(t)
     const local = createRequire(new URL('../plugins/task-board/package.json', import.meta.url))
     const module = local('@local/task-board/planner')
-    for (const key of module.inject) if (key !== 'tools') ctx.provide(key, hostServices[key])
+    for (const key of module.inject) if (!['tools', 'skills'].includes(key)) ctx.provide(key, hostServices[key])
     const scope = createScope(ctx, {})
     try {
       const fiber = scope.ctx.plugin(module)

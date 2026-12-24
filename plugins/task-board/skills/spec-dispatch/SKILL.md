@@ -1,0 +1,17 @@
+---
+name: spec-dispatch
+description: 为一个 OpenSpec Change 关联或创建 DSH 会话、设置共享提示词和定向通讯录，按用户授权派发已明确的工作。
+---
+
+# 配置与派发
+
+每次调用协作工具都传当前工作区的 `change_id`。先读取 `spec_context`，核对 `caller_session_id`、成员和已有配置。分工不清时先用 `spec-team-planning`。只执行用户要求的步骤。
+
+1. 需要关联自己时，用 `spec_assign` 设置 `role: Planner` 并省略 `session_id`。复用已有会话时传准确的 `session_id` 和角色。省略 `instructions` 会保留原指令，更新时合并仍有效的要求。
+2. 缺少合适会话时才用 `spec_spawn`，Developer 和 Reviewer 默认使用 `standard`。记录返回的 `session_id`。若已创建但关联失败，用返回的 ID 重新关联，避免重复创建。
+3. 用成员指令明确任务编号、边界、验收证据和汇报对象。共享约束用 `spec_context` 的 `shared_prompt` 更新，保留仍适用的内容。该字段会整体替换，空字符串会清空。
+4. 用 `spec_contact` 为每个发件人分别设置 `session_id` 和完整的 `contacts` 数组。先合并需保留的联系人。双向沟通要分别配置两个方向。例如开发交给审查、审查退回开发并向 Planner 汇报。重新读取团队，核对收件人和返回路径。
+
+配置完成后报告已关联的会话和派发状态。创建、关联和设置通讯录都不会发消息。只有用户明确要求发送或委派时才用 `session_send_message`，向依赖已满足的成员发送一次。使用核实过的 `session_id`，在 `message` 中写明 Change ID、任务、验收方式和已授权的后续联系。实施时优先使用项目的 `openspec-apply-change`，限定到分配的条目。
+
+工具不可用时给出可转发的消息草稿。回执只表示入队，勿重复发送或轮询。

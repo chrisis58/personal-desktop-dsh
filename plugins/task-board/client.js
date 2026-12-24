@@ -7,6 +7,17 @@ window.__ModuleLoader__.load({
     const lanes = ['planning', 'ready', 'implementing', 'toArchive']
     const labels = {
       title: ['规格看板', 'Spec Board'], all: ['全部工作区', 'All workspaces'],
+      cliMissing: ['未检测到 OpenSpec CLI。可继续浏览看板，安装后 Planner 可加载官方技能。', 'OpenSpec CLI not found. You can still browse the board. Install it to enable CLI skills.'],
+      cliNode: ['缺少兼容的 Node.js。请安装或切换至 Node.js 20.19+ 和 npm，再重新检测。', 'Install or switch to Node.js 20.19+ with npm, then check again.'],
+      cliNpm: ['未找到可用的 npm，请先安装 npm 并检查 PATH。', 'npm is unavailable. Install npm and check PATH.'],
+      cliBroken: ['无法运行 openspec --version，请检查 Node.js 和 OpenSpec 安装。', 'Could not run openspec --version. Check Node.js and OpenSpec.'],
+      cliFailed: ['安装失败，请检查网络和 npm 全局目录写入权限，或在终端执行', 'Install failed. Check the network and npm global permissions, or run'],
+      cliPath: ['安装结束，但 DSH 仍找不到 openspec。请检查 npm 全局路径并重启 DSH。', 'Installation finished, but openspec is not on PATH. Check the npm global path and restart DSH.'],
+      cliInstall: ['用 npm 全局安装', 'Install globally via npm'],
+      cliInstalling: ['正在用 npm 全局安装 OpenSpec…', 'Installing OpenSpec globally via npm…'],
+      cliReady: ['OpenSpec CLI 已就绪', 'OpenSpec CLI ready'],
+      cliSkills: ['CLI 未生成官方技能。Planner 仍可使用项目技能和 CLI，下次会话将重试。', 'Could not generate CLI skills. Planner can still use project skills and the CLI, and will retry next session.'],
+      cliRetry: ['重新检测', 'Check again'],
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
       snoozed: ['稍后提醒', 'Snoozed'], settled: ['已收尾', 'Settled'], archived: ['已归档', 'Archived'],
       auto: ['自动收尾', 'Auto-settled'], missing: ['暂不可用', 'Unavailable'],
@@ -645,6 +656,34 @@ window.__ModuleLoader__.load({
           h(Activity, { task, rows }))
       }
 
+      function CliNotice() {
+        const [status, setStatus] = useState(null)
+        const pending = useRef(false)
+        async function check(install = false) {
+          if (pending.current) return
+          pending.current = true
+          if (install) setStatus({ state: 'installing' })
+          try {
+            const result = await request({ action: install ? 'installCli' : 'checkCli' })
+            setStatus({ ...result, showReady: install })
+          } catch {
+            setStatus(install ? { state: 'failed', installVersion: status.installVersion } : { state: 'broken' })
+          } finally { pending.current = false }
+        }
+        useEffect(() => { check() }, [])
+        if (!status) return null
+        const { state, version, installVersion } = status
+        if (status.skillError) return h('div', { className: 'tb-cli', role: 'status' }, t('cliSkills'))
+        if (state === 'ready' && !status.showReady) return null
+        const label = { missing: 'cliMissing', node: 'cliNode', npm: 'cliNpm', failed: 'cliFailed',
+          path: 'cliPath', installing: 'cliInstalling', ready: 'cliReady' }[state] || 'cliBroken'
+        return h('div', { className: 'tb-cli', role: 'status' },
+          h('span', null, t(label), version && ' · ' + version,
+            state === 'failed' && h('code', null, ' npm install -g @fission-ai/openspec@' + installVersion)),
+          state === 'missing' && button(t('cliInstall') + ' · ' + installVersion, () => check(true), 'tb-primary'),
+          state !== 'ready' && state !== 'installing' && button(t('cliRetry'), () => check()))
+      }
+
       function Board() {
         const model = ctx.threadShelves.useCatalog()
         const { loaded, tasks, projects, tab, target, workspace, busy, error } = useView()
@@ -771,6 +810,7 @@ window.__ModuleLoader__.load({
                 t(key) + ' · ' + count) : null
             }),
             button(t('refresh'), refresh, 'tb-refresh', busy)),
+          h(CliNotice),
           problems.length > 0 && h('div', { className: 'tb-alert', role: 'status' }, t('scanError'),
             problems.map(item => names.get(item.workspaceId)).join('、')),
           !page && alert,
@@ -971,6 +1011,12 @@ window.__ModuleLoader__.load({
 .tb-list > button span, .tb-change-meta small { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .tb-member-actions > small { flex: 1 1 90px; overflow-wrap: anywhere; }
 .tb-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.tb-cli {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px;
+  background: var(--tb-hover); border-radius: 10px; color: var(--tb-sub);
+}
+.tb-cli span { flex: 1 1 240px; overflow-wrap: anywhere; }
+.tb-cli code { user-select: text; }
 .tb-switch, .tb-change-meta, .tb-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tb-switch button { border: 0; color: var(--tb-sub); padding: 6px 10px; }
 .tb-switch button[aria-pressed=true] { color: var(--tb-text); background: var(--tb-hover); font-weight: 600; }
