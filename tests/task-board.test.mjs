@@ -339,6 +339,13 @@ test('installed DSH menu registry resolves, selects once and withdraws the task 
     next.dispose()
   })
 
+test('new changes default to Spec Planner while linking and migration keep a single binding step', () => {
+  const { creationModes } = plugin.__test
+  assert.deepEqual(creationModes(draft), ['viaPlanner', 'manual'])
+  assert.deepEqual(creationModes(link(draft, 'existing')), ['manual'])
+  assert.deepEqual(creationModes({ ...draft, id: 'legacy' }), ['manual'])
+})
+
 test('exploration prepares a fresh Planner draft, releases the reference and never overwrites a draft', async () => {
   const events = []
   let result = 'applied'

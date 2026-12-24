@@ -14,9 +14,11 @@ window.__ModuleLoader__.load({
       description: ['本地备注', 'Private notes'], save: ['保存', 'Save'], cancel: ['取消', 'Cancel'],
       slug: ['变更 ID', 'Change ID'], goal: ['变更原因', 'Why'], change: ['变更', 'Changes'],
       archive: ['归档记录', 'Archives'], legacy: ['待迁移', 'To migrate'], bind: ['绑定变更', 'Bind change'],
-      explore: ['探索需求', 'Explore'], direct: ['直接创建', 'Create directly'],
-      openDraft: ['打开规划草稿', 'Open planner draft'], planner: ['新建规划会话', 'New planner session'],
-      exploreHelp: ['用 Spec Planner 讨论提案。草稿不会自动发送，创建 OpenSpec 变更后才会出现卡片。', 'Discuss the proposal with Spec Planner. The draft is unsent. A card appears once the OpenSpec change exists.'],
+      creationMode: ['创建方式', 'Creation method'], viaPlanner: ['Spec Planner', 'Spec Planner'],
+      manual: ['手动创建', 'Create manually'], createAndLink: ['新建并关联', 'Create and link'],
+      createAndBind: ['新建并绑定', 'Create and bind'],
+      openDraft: ['打开 Spec Planner', 'Open Spec Planner'], planner: ['新建规划会话', 'New planner session'],
+      exploreHelp: ['先在规划会话中讨论需求，确认后由 Spec Planner 创建变更。草稿不会自动发送。', 'Discuss the proposal in a new Spec Planner session, then confirm creation. The draft stays unsent.'],
       requirement: ['需求描述', 'Request'], draftError: ['规划草稿未能打开，需求已保留。请检查 Spec Planner 是否可用。', 'Could not open the draft. Your request is preserved. Check that Spec Planner is available.'],
       explorePrompt: ['请按 OpenSpec explore 工作流探索以下需求。先分析代码、澄清范围和验收标准，等我确认后再创建 Change，暂不修改文件。', 'Use OpenSpec explore to investigate the following request. Clarify scope and acceptance criteria. Wait for confirmation before creating a change or editing files.'],
       slugHint: ['以小写字母开头，用短横线分词，如 add-excel-import', 'Lowercase kebab-case, e.g. add-excel-import'],
@@ -28,7 +30,7 @@ window.__ModuleLoader__.load({
       unsafe: ['无法安全访问该 OpenSpec 路径，请检查目录链接。', 'Cannot use this OpenSpec path. Check directory links.'],
       oversize: ['文档过大，请在项目中查看。', 'Documents too large. Open them in the project.'],
       scanError: ['部分 OpenSpec 目录无法读取，请检查权限、文件大小或目录链接。', 'Some OpenSpec folders could not be read. Check permissions, file sizes and links.'],
-      initialize: ['此工作区尚无 openspec/changes。可在项目中运行 openspec init，或直接创建首个变更草稿。', 'No openspec/changes directory. Run openspec init in the project or create a first draft.'],
+      initialize: ['此工作区尚无 openspec/changes。点击「新建变更」，从 Spec Planner 开始讨论需求。', 'No openspec/changes folder yet. Choose New change to start with Spec Planner.'],
       files: ['变更文档', 'Documents'], noFiles: ['暂无标准文档', 'No standard documents yet'],
       preview: ['预览', 'Preview'], source: ['原文', 'Source'], viewMode: ['文档视图', 'Document view'],
       readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
@@ -42,7 +44,7 @@ window.__ModuleLoader__.load({
       close: ['关闭', 'Close'], remove: ['删除任务', 'Delete task'], confirm: ['确认删除', 'Confirm deletion'],
       keep: ['只删除任务和关联，所有会话都会保留。', 'Only the task and links will be deleted. All sessions will be kept.'],
       empty: ['暂无 OpenSpec 变更', 'No OpenSpec changes'],
-      hint: ['从新建变更开始，或在项目的 openspec/changes 中创建 Change。', 'Create a change here or in the project’s openspec/changes folder.'],
+      hint: ['点击「新建变更」，用 Spec Planner 讨论提案，或手动创建。', 'Choose New change to plan with Spec Planner or create manually.'],
       menu: ['关联 OpenSpec 变更…', 'Link to OpenSpec change…'], link: ['关联 OpenSpec 变更', 'Link to OpenSpec change'],
       linked: ['已关联', 'Linked'], sessions: ['协作成员', 'Members'],
       shared: ['共享提示词', 'Shared prompt'], sharedHint: ['写给所有关联会话。原有备注不会共享。', 'For all linked sessions. Notes stay private.'],
@@ -208,6 +210,11 @@ window.__ModuleLoader__.load({
         if ((first === 'settled' || first === 'auto') && task.progress.done < task.progress.total) hint = 'stalled'
       }
       return { sessions, hint }
+    }
+
+    function creationModes(draft) {
+      // Linking a session or migrating a record requires creating and binding in one save.
+      return draft.id || draft.sessionIds.length ? ['manual'] : ['viaPlanner', 'manual']
     }
 
     function inTab(task, tab) {
@@ -439,8 +446,10 @@ window.__ModuleLoader__.load({
         const [title, setTitle] = useState(draft.title)
         const [changeId, setId] = useState('')
         const [goal, setGoal] = useState('')
-        const [explore, setExplore] = useState(false)
-        const locked = !!draft.id || draft.sessionIds.length > 0
+        const modes = creationModes(draft)
+        const [mode, setMode] = useState(modes[0])
+        const explore = mode === 'viaPlanner'
+        const locked = modes.length === 1
         const valid = !!workspaceId && (explore || (title.trim() && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(changeId)))
         return h('form', { onSubmit: event => {
           event.preventDefault()
@@ -449,9 +458,13 @@ window.__ModuleLoader__.load({
             openPlanner(workspaceId, [t('explorePrompt'), goal].filter(Boolean).join('\n\n'), close)
           } else submit({ ...draft, workspaceId, changeId, title, goal })
         } },
-        !locked && h('div', { className: 'tb-switch' }, [false, true].map(mode =>
-          h('button', { key: String(mode), type: 'button', 'aria-pressed': mode === explore,
-            onClick: () => setExplore(mode) }, t(mode ? 'explore' : 'direct')))),
+        !locked && h('div', { className: 'tb-switch', role: 'group', 'aria-label': t('creationMode') }, modes.map(key =>
+          h('button', { key, type: 'button', 'aria-pressed': mode === key, onClick: () => {
+            if (key !== mode) {
+              view.set({ error: '' })
+              setMode(key)
+            }
+          } }, t(key)))),
         h('label', null, t('workspace'), h(WorkspaceSelect, { items, value: workspaceId, disabled: locked, onChange: setWorkspace })),
         !explore && h('label', null, t('slug'), h('input', { required: true, maxLength: 120, value: changeId,
           placeholder: 'add-excel-import', onChange: e => setId(e.target.value) }), h('small', null, t('slugHint'))),
@@ -689,7 +702,7 @@ window.__ModuleLoader__.load({
                   : save('save', link(item, row.id), id => reveal(item, id)) },
                   h('span', null, changeLabel(item)), linked ? h('small', null, t('linked'))
                     : item.sharedPrompt?.trim() && h('small', null, t('sharedOn')))
-              })), h('footer', null, button(t('new'), () => create(row), 'tb-primary')))
+              })), h('footer', null, button(t('createAndLink'), () => create(row), 'tb-primary')))
           }
           if (!task) return h('p', null, t('unavailable'))
           if (page.mode === 'files' && ['change', 'archive'].includes(task.kind)) {
@@ -715,7 +728,7 @@ window.__ModuleLoader__.load({
                 h('span', null, changeLabel(item)), h('small', null, t('bind'))))),
               h('footer', null, task.kind === 'legacy' && button(t('remove'), () =>
                 setPage({ mode: 'remove', id: task.id, original: task }), 'tb-remove'),
-              button(t('new'), () => setPage({ mode: 'new', draft: task }), 'tb-primary', !available)))
+              button(t('createAndBind'), () => setPage({ mode: 'new', draft: task }), 'tb-primary', !available)))
           }
           if (page.mode === 'more') return h(Picker, { model, task, back: () => detail(task.id),
             select: id => update(link(task, id)) })
@@ -1003,7 +1016,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
-      __test: { documentBlocks, inlineParts, phaseOf, activityOf, link, unlink, withMember, memberOf, controller, CSS },
+      __test: { creationModes, documentBlocks, inlineParts, phaseOf, activityOf, link, unlink, withMember, memberOf, controller, CSS },
     }
   },
 })
