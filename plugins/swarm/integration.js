@@ -1,6 +1,7 @@
 // Role Library and Spec Board are optional, independently reloadable services.
 export const policy = [
   'Local Swarm is enabled. The root session is @coordinator. Use swarm(action="status") to discover roles and teammates.',
+  'Coordinator only: check status for supported reasoning efforts. Use swarm(action="effort", reasoning_effort, reason) at phase boundaries when useful. Prefer lighter reasoning for routine dispatch and progress checks, stronger reasoning for planning, blockers and final review. Changes apply next step. Avoid switching for a single acknowledgement. Respect user preferences.',
   'Only the coordinator creates direct children with swarm(action="add", name, brief, role). Reuse workers. Give disjoint file and task ownership, dependencies and acceptance criteria. Use verifier mode for read-only review.',
   'Use swarm_post with @mentions for handoffs and blockers. No spec_spawn, spec_contact, independent sessions or nested delegations. Report evidence once, end the turn while waiting, and do not poll or acknowledge acknowledgements.',
   'For OpenSpec, bind one approved Change in Spec Board. Edit only your assigned tasks.md lines by exact replacement, re-read after conflicts. Review a coherent batch once. User owns final acceptance and archive.',

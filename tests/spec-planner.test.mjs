@@ -188,10 +188,12 @@ async function fixture(t, description = 'private note', register = true) {
 test('Swarm sees a bound Planner change and contributes live status without persisting child sessions', async t => {
   const { services, call, api, ctx, headers, table } = await fixture(t, '')
   const team = { title: 'Demo', members: [{ name: 'dev', role: 'Developer', state: 'working', changeId: change.change_id }] }
-  services.localSwarm = { summary: id => id === 'planner' ? team : undefined }
+  const queries = []
+  services.localSwarm = { summary(id) { queries.push(id); return id === 'planner' ? team : undefined } }
   headers.push({ id: 'discussion', agentPreset: 'spec-planner' }, { id: 'sub', origin: 'subagent', agentPreset: 'spec-planner' })
   assert.equal(ctx.specBoard.swarmContext('planner'), undefined)
-  assert.deepEqual((await api()).planners.map(p => p.id), ['planner', 'discussion'])
+  assert.deepEqual((await api()).planners, [])
+  assert.deepEqual(queries, [])
   assert.equal(table.size, 0)
   await call('assign', { role: 'Planner' })
   await call('context', { shared_prompt: 'Test CLI' })
@@ -200,7 +202,8 @@ test('Swarm sees a bound Planner change and contributes live status without pers
   assert.equal(link.shared_prompt, 'Test CLI')
   assert.equal(link.path, 'openspec/changes/add-import/')
   const result = await api()
-  assert.deepEqual(result.planners[0].swarm, team)
+  assert.deepEqual(result.planners, [{ id: 'planner', workspaceId: 'w', swarm: team }])
+  assert.ok(queries.every(id => id === 'planner'))
   assert.deepEqual(result.tasks[0].sessionIds, ['planner'])
   await call('assign', { role: 'Developer' })
   assert.equal(ctx.specBoard.swarmContext('planner'), undefined)

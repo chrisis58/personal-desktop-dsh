@@ -424,14 +424,16 @@ export async function apply(ctx) {
           result.roleLibrary = roles.status()
           result.planners = []
           const swarm = ctx.get?.('localSwarm')
-          const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
-          for (const workspace of ctx.workspaceRegistry.list()) {
-            for (const header of workspace.getSessionHeaders?.() ?? []) {
-              if (header.origin === 'subagent' || archived.has(header.id)) continue
-              const agent = ctx.agents.get?.(header.id)
-              const preset = (agent && ctx.agentPresets.composedPreset(agent.ctx)) ?? header.agentPreset
-              if (preset !== 'spec-planner') continue
-              result.planners.push({ id: header.id, workspaceId: workspace.id, swarm: swarm?.summary(header.id) })
+          if (swarm) {
+            const seen = new Set(ctx.workspaceRegistry.archivedSessionIds)
+            for (const task of result.tasks) {
+              if (task.kind !== 'change') continue
+              for (const { sessionId: id, role } of task.members) {
+                if (seen.has(id) || role.toLowerCase() !== 'planner') continue
+                seen.add(id)
+                const team = swarm.summary(id)
+                if (team) result.planners.push({ id, workspaceId: task.workspaceId, swarm: team })
+              }
             }
           }
         }

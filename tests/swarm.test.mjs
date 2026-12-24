@@ -173,6 +173,108 @@ test('standalone teams handle failed batches and cap without leaking assignments
   assert.equal(started[2].agentOptions.model, 'main')
 })
 
+function coordinatorModel(root, ctx, initial) {
+  const changes = []
+  const state = { pending: null, lastUsed: null }
+  const session = { append(type, selection) {
+    assert.equal(type, 'model/selection')
+    changes.push(selection)
+    state.pending = selection
+  } }
+  root.model = load ? new (load('@deepseek-ai/dsh-agent').AgentModel)(() => state, session, initial)
+    : { current: () => state.pending ?? initial, select: value => session.append('model/selection', value) }
+  ctx.llm.resolveModelInfo = async (provider, model) => {
+    assert.equal(provider, initial.provider)
+    assert.equal(model, initial.model)
+    return { reasoning: { efforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }] } }
+  }
+  return changes
+}
+const effort = reasoning_effort => ({ action: 'effort', reasoning_effort, reason: 'Dispatch phase' })
+
+test('coordinator adjusts only its own effort, preserves worker defaults and restores the opening selection after replay', async t => {
+  const { root, ctx, other, child, started, events } = await setup(t)
+  const initial = { provider: 'p', model: 'main', reasoningEffort: 'high' }
+  const changes = coordinatorModel(root, ctx, initial)
+  await root.run('on')
+  assert.deepEqual((await root.call({ action: 'status' })).reasoning_efforts, ['low', 'medium', 'high'])
+  await root.call(effort('low'))
+  await root.call(effort('low'))
+  assert.equal(changes.length, 1)
+  assert.match((await root.run('board')).text, /Dispatch phase/)
+  await root.run('on Another title')
+  await root.call({ action: 'add', name: 'dev', brief: 'Work' })
+  assert.deepEqual(started[0].agentOptions, initial)
+  await assert.rejects(child(0).call(effort('high')), /Only the coordinator/)
+  await root.call(effort('medium'))
+  const spec = createSwarmProjection(z)
+  root.session.state = events.filter(e => e.id === root.id).reduce(spec.apply, spec.init())
+  assert.equal(root.session.state.coordinator.original.reasoningEffort, 'high')
+  assert.equal((await root.run('off')).kind, 'success')
+  assert.deepEqual(changes, [{ ...initial, reasoningEffort: 'low' }, { ...initial, reasoningEffort: 'medium' }, initial])
+  assert.equal(root.session.state.coordinator, null)
+  assert.deepEqual(other.model.current(), { provider: 'p', model: 'main' })
+})
+
+test('kickoff and stop restore implicit adapter defaults without pinning an effort', async t => {
+  const { root, ctx, started } = await setup(t)
+  const initial = { provider: 'p', model: 'main' }
+  coordinatorModel(root, ctx, initial)
+  await root.run('Review the API')
+  await root.call(effort('high'))
+  await root.call({ action: 'add', name: 'dev', brief: 'Work' })
+  assert.ok(Object.hasOwn(started[0].agentOptions, 'reasoningEffort'))
+  assert.equal(started[0].agentOptions.reasoningEffort, undefined)
+  await root.run('stop')
+  assert.deepEqual(root.model.current(), initial)
+})
+
+test('unsupported effort, model overrides and pre-upgrade teams cannot change coordinator selection', async t => {
+  const { root, ctx } = await setup(t)
+  const changes = coordinatorModel(root, ctx, { provider: 'p', model: 'main' })
+  root.session.append(SWARM_EVENTS.config, { enabled: true })
+  await root.run('on')
+  await assert.rejects(root.call(effort('high')), /baseline/)
+  await root.run('off')
+  await root.run('on')
+  await assert.rejects(root.call({ ...effort('high'), model: 'p/new' }), /Omit name/)
+  await assert.rejects(root.call({ action: 'model', name: 'coordinator', model: 'p/new' }), /root model/)
+  await assert.rejects(root.call(effort('unknown')), /Unsupported/)
+  ctx.llm.resolveModelInfo = async () => ({})
+  await assert.rejects(root.call(effort('high')), /Unsupported/)
+  await root.run('off')
+  assert.deepEqual(changes, [])
+})
+
+test('manual model and effort changes win, including a selection made during validation', async t => {
+  const { root, ctx } = await setup(t)
+  const initial = { provider: 'p', model: 'main', reasoningEffort: 'high' }
+  coordinatorModel(root, ctx, initial)
+  await root.run('on')
+  await root.call(effort('low'))
+  const manual = { ...initial, reasoningEffort: 'medium' }
+  root.model.select(manual)
+  await assert.rejects(root.call(effort('high')), /selection changed/)
+  await root.run('off')
+  assert.deepEqual(root.model.current(), manual)
+  await root.run('on')
+  await root.call(effort('high'))
+  const replacement = { provider: 'other', model: 'new' }
+  ctx.llm.resolveCallConfig = async () => root.model.select(replacement)
+  await assert.rejects(root.call(effort('low')), /during validation/)
+  await root.run('off')
+  assert.deepEqual(root.model.current(), replacement)
+})
+
+test('a late validation cannot change a team that was closed and reopened', async t => {
+  const { root, ctx } = await setup(t)
+  const changes = coordinatorModel(root, ctx, { provider: 'p', model: 'main' })
+  await root.run('on')
+  ctx.llm.resolveCallConfig = async () => { await root.run('off'); await root.run('on') }
+  await assert.rejects(root.call(effort('low')), /during validation/)
+  assert.deepEqual(changes, [])
+})
+
 test('event replay retains business roles and bounds history', () => {
   const projection = createSwarmProjection(z)
   let state = projection.init()

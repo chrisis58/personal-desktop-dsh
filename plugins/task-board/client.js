@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
       preview: ['预览', 'Preview'], showSource: ['显示 Markdown 原文', 'Show Markdown source'],
       showPreview: ['显示 Markdown 预览', 'Show Markdown preview'],
       readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
-      discussions: ['提案讨论', 'Discussions'], swarmRunning: ['执行中', 'working'],
+      swarmRunning: ['执行中', 'working'],
       planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
       implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
@@ -879,24 +879,13 @@ window.__ModuleLoader__.load({
         const uninitialized = sources.length && sources.every(item => !item.initialized && !item.error)
         const visible = scoped.filter(item => inTab(item, tab)
           && [item.title, item.changeId, item.summary, item.description].join(' ').toLowerCase().includes(needle))
-        const columns = [...lanes]
         if (tab === 'change') {
-          const linked = new Set(tasks.flatMap(task => task.sessionIds))
           const teams = new Map()
-          groups.discussions = []
           for (const { id, workspaceId, swarm } of planners) {
             const row = model.rows.get(id)
             if (!row || row.workspaceId !== workspaceId || (scope && scope !== workspaceId)) continue
             if (swarm) teams.set(id, swarm)
-            if (linked.has(id) || row.state !== 'active') continue
-            const title = row.title || t('untitled')
-            if (!title.toLowerCase().includes(needle)) continue
-            groups.discussions.push(h('button', { type: 'button', key: id, className: 'tb-card',
-              onClick: () => model.open(id) }, h('small', null, names.get(workspaceId)),
-            h('strong', null, title), h('small', null, 'Spec Planner'),
-            swarm && h(SwarmStatus, { teams: [swarm] })))
           }
-          if (groups.discussions.length) columns.unshift('discussions')
           for (const item of visible) {
             groups[phaseOf(item.progress)].push(h(Card, { key: item.id, task: item, rows: model.rows,
               teams: item.sessionIds.map(id => teams.get(id)).filter(Boolean),
@@ -927,13 +916,13 @@ window.__ModuleLoader__.load({
             problems.map(item => names.get(item.workspaceId)).join('、')),
           !page && alert,
           !ready ? !error && h('p', null, t('loading')) :
-            !visible.length && !groups.discussions?.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle || tab !== 'change' ? 'noMatches' : 'empty')),
+            !visible.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle || tab !== 'change' ? 'noMatches' : 'empty')),
               !needle && tab === 'change' && h('p', null, t(!spaces.length ? 'unavailable' : uninitialized ? 'initialize' : 'hint'))) :
               tab !== 'change' ? h('div', { className: 'tb-records' }, visible.map(item =>
                 h('button', { type: 'button', key: item.id, onClick: () => detail(item.id) },
                   h('small', null, names.get(item.workspaceId) || t('missing')), h('strong', null, item.title),
                   h('span', null, t(tab === 'archive' ? 'files' : 'bind'))))) :
-              h('div', { className: 'tb-lanes' }, columns.map(key =>
+              h('div', { className: 'tb-lanes' }, lanes.map(key =>
                 h('section', { key, 'data-phase': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
                   h('div', { className: 'tb-cards' }, groups[key])))),
           page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') : t(page.mode) },

@@ -264,6 +264,79 @@ export async function apply(ctx, config = {}) {
   const readState = (session) => projectionHandle.stateOf(session);
   const bridge = integration(ctx, readState);
 
+  function enable(agent, state, title) {
+    const route = !state.enabled && agent.model?.current();
+    recordEvent(agent.session, SWARM_EVENTS.config, {
+      enabled: true, title,
+      ...(route ? { coordinator: { revision: randomUUID(), original: normalizeRoute(route), applied: null } } : {}),
+    });
+  }
+
+  // Model.select is session-scoped and takes effect on the next step. Treat
+  // any intervening user selection as authoritative, including on /swarm off.
+  function ownsSelection(agent, snapshot) {
+    if (!snapshot) return false;
+    const { original, applied } = snapshot;
+    return sameSelection(agent.model.current(), applied === null ? original : { ...original, reasoningEffort: applied });
+  }
+
+  async function effortOptions(agent, snapshot, signal) {
+    if (!ownsSelection(agent, snapshot)) return [];
+    const { provider, model } = snapshot.original;
+    try {
+      const info = await ctx.llm.resolveModelInfo(provider, model, signal);
+      return info.reasoning?.efforts.map(item => item.id) ?? [];
+    } catch {
+      signal?.throwIfAborted();
+      return [];
+    }
+  }
+
+  async function adjustEffort(agent, snapshot, args, signal) {
+    const effort = args.reasoning_effort?.trim();
+    const reason = args.reason?.trim();
+    if (args.model !== undefined || args.name !== undefined || !effort || !reason || reason.length > 240) {
+      throw new Error('Use effort with reasoning_effort and a short reason (1-240 characters). Omit name and model.');
+    }
+    if (!ownsSelection(agent, snapshot)) throw new Error('No active Swarm baseline or user selection changed. Keep current settings.');
+    if (!(await effortOptions(agent, snapshot, signal)).includes(effort)) {
+      throw new Error('Unsupported reasoning_effort. See swarm status for the current model.');
+    }
+    const next = { ...snapshot.original, reasoningEffort: effort };
+    await ctx.llm.resolveCallConfig(next, signal);
+    signal.throwIfAborted();
+    if (disposed || ctx.agents.get(agent.id) !== agent ||
+        readState(agent.session).coordinator?.revision !== snapshot.revision || !ownsSelection(agent, snapshot)) {
+      throw new Error('Swarm or model selection changed during validation. Refresh status.');
+    }
+    const previous = agent.model.current();
+    if (sameSelection(previous, next)) {
+      return { ok: true, action: 'effort', summary: 'Coordinator already uses ' + effort };
+    }
+    agent.model.select(next);
+    try {
+      recordEvent(agent.session, SWARM_EVENTS.config, {
+        coordinator: { ...snapshot, revision: randomUUID(), applied: effort },
+      });
+    } catch (error) {
+      agent.model.select(previous);
+      throw error;
+    }
+    const summary = 'Coordinator reasoning: ' + (previous.reasoningEffort ?? 'default') + ' → ' + effort + ' · ' + reason;
+    recordEvent(agent.session, SWARM_EVENTS.post, {
+      id: 'post-' + randomUUID().slice(0, 8), from: 'coordinator', to: [], kind: 'status', body: summary, ts: Date.now(),
+    });
+    return { ok: true, action: 'effort', reasoning_effort: effort, summary };
+  }
+
+  function restoreEffort(agent) {
+    const snapshot = readState(agent.session).coordinator;
+    if (!snapshot?.applied) return '';
+    if (!ownsSelection(agent, snapshot)) return 'Kept the manual model selection.';
+    if (!sameSelection(agent.model.current(), snapshot.original)) agent.model.select(snapshot.original);
+    return 'Coordinator reasoning restored to ' + (snapshot.original.reasoningEffort ?? 'default') + '.';
+  }
+
   function getHostMaxActiveSubagents() {
     const direct = ctx.subagents?.maxActiveSubagents;
     const cap = typeof direct === 'number' ? direct : ctx.subagents?.config?.maxActiveSubagents?.get?.();
@@ -674,7 +747,7 @@ export async function apply(ctx, config = {}) {
       action: {
         type: 'string',
         required: true,
-        enum: ['status', 'board', 'models', 'add', 'model', 'kill', 'land', 'title'],
+        enum: ['status', 'board', 'models', 'add', 'model', 'effort', 'kill', 'land', 'title'],
         description: 'Operation to perform on the Swarm.',
       },
       name: {
@@ -689,7 +762,8 @@ export async function apply(ctx, config = {}) {
         type: 'string',
         description: 'Route string like provider/model or provider/model@effort (for add or model).',
       },
-      reasoning_effort: { type: 'string', description: 'Optional effort override for add.' },
+      reasoning_effort: { type: 'string', description: 'Optional Worker override for add. Required for effort to adjust the coordinator on the same model.' },
+      reason: { type: 'string', description: 'For effort, briefly explain the phase change in the user’s language (1-240 characters).' },
       workspace: {
         type: 'string',
         enum: ['inherit', 'worktree', 'share', 'branch'],
@@ -766,7 +840,14 @@ export async function apply(ctx, config = {}) {
         throw new Error(`Read-only Swarm ${callerRole} "@${callerName}" cannot execute swarm(action="${args.action}").`);
       }
 
+      if (args.action === 'effort') {
+        if (!isCoordinator) throw new Error('Only the coordinator may adjust its reasoning effort.');
+        return adjustEffort(root, state.coordinator, args, exec.signal);
+      }
+
       if (args.action === 'status') {
+        const efforts = isCoordinator ? await effortOptions(root, state.coordinator, exec.signal) : [];
+        const current = root.model?.current?.();
         const configuredMaxWorkers = state.maxWorkers;
         const hostMaxActiveSubagents = getHostMaxActiveSubagents();
         const effectiveMaxWorkers = Math.min(configuredMaxWorkers, hostMaxActiveSubagents);
@@ -788,6 +869,7 @@ export async function apply(ctx, config = {}) {
         const summary = [
           `Swarm${state.title ? ` (${state.title})` : ''}: ${roster.length} member(s), ${state.totalPosts} post(s), ${capSummary}, defaultWorktree=${state.defaultWorktree}`,
           roles.length ? `Role Library: ${roles.join(', ')}` : 'Basic modes: worker, verifier, monitor',
+          'Coordinator: ' + formatRoute(current) + ' · reasoning options: ' + (efforts.join(', ') || 'fixed'),
           ...roster.map((m) => `- @${m.name} ${m.roleName || m.role} [${m.state}${m.role !== 'worker' ? `/${m.role}` : ''}] parent=@${m.parent} model=${m.model} workspace=${m.workspace}`),
         ].join('\n');
         return {
@@ -801,6 +883,7 @@ export async function apply(ctx, config = {}) {
           effectiveMaxWorkers,
           totalPosts: state.totalPosts,
           available_roles: roles,
+          reasoning_efforts: efforts,
           members: roster,
           summary,
         };
@@ -935,7 +1018,9 @@ export async function apply(ctx, config = {}) {
         inFlightSpawns.set(root.id, reservedSet);
 
         try {
-          let route = caller.model?.current?.() ? normalizeRoute(caller.model.current()) : null;
+          // A temporary reduction for dispatch must not lower new workers' effort.
+          const baseline = ownsSelection(caller, state.coordinator) ? state.coordinator.original : caller.model?.current?.();
+          let route = baseline ? normalizeRoute(baseline) : null;
           if (typeof args.model === 'string' && args.model.trim()) {
             route = await validateRoute(
               ctx.llm,
@@ -995,7 +1080,8 @@ export async function apply(ctx, config = {}) {
                       swarmTitle: state.title,
                     }),
                   }],
-                  ...(route ? { agentOptions: route } : {}),
+                  // Explicit undefined clears native same-model parent inheritance.
+                  ...(route ? { agentOptions: { ...route, reasoningEffort: route.reasoningEffort } } : {}),
                   signal: exec.signal,
                   delivery: 'parent',
                 });
@@ -1365,7 +1451,8 @@ export async function apply(ctx, config = {}) {
         const hostMax = getHostMaxActiveSubagents();
 
         if (sub === 'status' || sub === 'help') {
-          return { kind: 'success', text: formatSwarmStatus(state, hostMax) };
+          const effort = state.enabled ? '\nCoordinator: ' + formatRoute(agent.model?.current?.()) : '';
+          return { kind: 'success', text: formatSwarmStatus(state, hostMax) + effort };
         }
 
         if (sub === 'on' || sub === 'start') {
@@ -1375,12 +1462,7 @@ export async function apply(ctx, config = {}) {
           const maxWorkers = state.maxWorkers;
 
           const wasEnabled = state.enabled;
-          recordEvent(agent.session, SWARM_EVENTS.config, {
-            enabled: true,
-            title,
-            defaultWorktree,
-            maxWorkers,
-          });
+          enable(agent, state, title);
           if (!wasEnabled) {
             recordEvent(agent.session, SWARM_EVENTS.post, {
               id: `post-${randomUUID().slice(0, 8)}`,
@@ -1427,11 +1509,13 @@ export async function apply(ctx, config = {}) {
               }
             }
           }
+          const restored = restoreEffort(agent);
           recordEvent(agent.session, SWARM_EVENTS.config, { enabled: false });
           return {
             kind: 'success',
             text: [
               `Swarm disabled. Stopped ${active.length} active worker(s).`,
+              ...(restored ? [restored] : []),
               ...(preservedDirty.length > 0 ? [`Preserved uncommitted worktree(s): ${preservedDirty.join('; ')}`] : []),
               ...(preservedUnmerged.length > 0 ? [`Preserved unmerged worktree(s) (land before deleting): ${preservedUnmerged.join('; ')}`] : []),
             ].join('\n'),
@@ -1572,16 +1656,9 @@ export async function apply(ctx, config = {}) {
 
         if (tokens.length > 0 && !RESERVED_SWARM_SUBCOMMANDS.has(sub) && !sub.startsWith('-')) {
           const taskGoal = rawInput.trim();
-          const defaultWorktree = state.defaultWorktree;
-          const maxWorkers = state.maxWorkers;
           const title = state.title || clipSwarmTitle(taskGoal, 35);
 
-          recordEvent(agent.session, SWARM_EVENTS.config, {
-            enabled: true,
-            title,
-            defaultWorktree,
-            maxWorkers,
-          });
+          enable(agent, state, title);
           recordEvent(agent.session, SWARM_EVENTS.post, {
             id: `post-${randomUUID().slice(0, 8)}`,
             from: 'coordinator',

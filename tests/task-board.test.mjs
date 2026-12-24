@@ -481,6 +481,33 @@ function checkPanelSources(workspace, overrides = {}) {
     main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves }
 }
 
+test('only disk changes populate lanes even with an older host returning unlinked Planner sessions', () => {
+  const discussion = { id: 'talk', workspaceId: 'w', title: 'Discussion only', state: 'active' }
+  const tasks = [
+    { id: 'old', kind: 'archive', title: 'Old', workspaceId: 'w', sessionIds: [] },
+    { id: 'missing', kind: 'missing', title: 'Missing', workspaceId: 'w', sessionIds: [] },
+  ]
+  let tab = 'change'
+  const { main, api } = checkPanelSources(observable({ phase: 'ready', items: [] }), {
+    useSyncExternalStore(_, read) {
+      const value = read()
+      return value?.tasks ? { ...value, loaded: true, tasks, tab, planners: [discussion] } : value
+    },
+  })
+  api.useCatalog = () => ({ ready: true, rows: new Map([['talk', discussion]]), workspaces: [] })
+  const find = cls => main().children.find(item => item?.props?.className === cls)
+  assert.ok(find('tb-empty'))
+  tasks.push({ id: 'disk', changeId: 'demo', title: 'Demo', kind: 'change', workspaceId: 'w',
+    progress: { done: 1, total: 2 }, sessionIds: [] })
+  const lanes = find('tb-lanes').children[0]
+  assert.deepEqual(lanes.map(lane => lane.props.key), ['planning', 'ready', 'implementing', 'toArchive'])
+  assert.deepEqual(lanes.flatMap(lane => lane.children[1].children[0].map(card => card.props.key)), ['disk'])
+  tab = 'archive'
+  assert.deepEqual(find('tb-records').children[0].map(record => record.props.key), ['old'])
+  tab = 'legacy'
+  assert.deepEqual(find('tb-records').children[0].map(record => record.props.key), ['missing'])
+})
+
 test('the board only checks on mount and installs on an explicit click', async t => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (_, options) => {

@@ -295,6 +295,11 @@ export function createSwarmProjection(zod) {
 
   const swarmStateSchema = zod.object({
     enabled: zod.boolean(),
+    coordinator: zod.object({
+      revision: zod.string(),
+      original: routeSchema,
+      applied: zod.string().nullable(),
+    }).strict().nullable().optional(),
     title: zod.string(),
     defaultWorktree: zod.boolean(),
     maxWorkers: zod.number().int().min(1).max(16),
@@ -310,6 +315,7 @@ export function createSwarmProjection(zod) {
     stateSchema: swarmStateSchema,
     init: () => ({
       enabled: false,
+      coordinator: null,
       title: '',
       defaultWorktree: false,
       maxWorkers: 8,
@@ -325,6 +331,8 @@ export function createSwarmProjection(zod) {
           return {
             ...state,
             enabled: data.enabled !== undefined ? Boolean(data.enabled) : state.enabled,
+            // Earlier sessions have no baseline. Never infer one from a later step.
+            coordinator: data.enabled === false ? null : (data.coordinator ?? state.coordinator ?? null),
             title: data.title !== undefined ? String(data.title) : state.title,
             defaultWorktree: data.defaultWorktree !== undefined ? Boolean(data.defaultWorktree) : state.defaultWorktree,
             maxWorkers: Number.isInteger(data.maxWorkers) && data.maxWorkers >= 1 && data.maxWorkers <= 16

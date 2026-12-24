@@ -1,6 +1,6 @@
 {
   "name": "@local/swarm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Opt-in native Swarm teams with a shared board, Role Library roles and OpenSpec Change context.",
