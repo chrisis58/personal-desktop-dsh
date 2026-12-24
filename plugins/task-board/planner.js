@@ -1,0 +1,130 @@
+// Loaded only by the spec-planner preset. The board service persists all edits.
+export const inject = ['tools', 'specBoard', 'sessionController', 'workspaceRegistry', 'agents']
+
+const string = description => ({ type: 'string', description })
+const change = string('Active OpenSpec directory name in this workspace, e.g. add-import.')
+const session = string('Ordinary session ID. Omit for this Planner.')
+const role = string('Role in this change, such as Planner, Developer or Reviewer. Up to 48 characters.')
+const instructions = string('Member-specific instructions visible to the Planner, up to 2000 characters. Omit to preserve.')
+const definitions = [
+  ['spec_assign', 'Link yourself or an existing session to a change and set its role. Keeps existing contacts.',
+    { change_id: change, session_id: session, role, instructions }, ['role']],
+  ['spec_spawn', 'Create and link an idle ordinary session. Returns its ID. Sends no message.',
+    { change_id: change, role, instructions, preset: string('Agent preset ID. Defaults to standard.'),
+      title: string('Session title. Defaults to the change ID and role.') }, ['role']],
+  ['spec_contact', 'Replace one member’s outgoing directory. This does not send messages or set up the reverse direction.',
+    { change_id: change, session_id: session, contacts: { type: 'array', items: { type: 'string' },
+      description: 'Other linked session IDs. Use [] to clear.' } }, ['contacts']],
+  ['spec_context', 'Read the team, session activity, roles, instructions, contacts and shared prompt, or update the prompt.',
+    { change_id: change, shared_prompt: string('Optional shared instructions, up to 4000 characters. Empty clears it.') }, []],
+]
+
+function validate(args, properties, required) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Expected an argument object')
+  for (const key of required) {
+    if (!Object.hasOwn(args, key)) throw new Error('Missing ' + key)
+  }
+  for (const [key, value] of Object.entries(args)) {
+    if (!Object.hasOwn(properties, key)) throw new Error('Unknown argument ' + key)
+    if (key === 'contacts') {
+      if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && id.trim())) {
+        throw new Error('contacts must be an array of session IDs')
+      }
+    } else if (typeof value !== 'string' || (!['instructions', 'shared_prompt'].includes(key) && !value.trim())) {
+      throw new Error('Invalid ' + key)
+    }
+  }
+  if (args.role?.length > 48 || /[\x00-\x1f]/.test(args.role ?? '') || args.instructions?.length > 2000
+    || args.shared_prompt?.length > 4000) throw new Error('Invalid role or instructions exceed the allowed length')
+}
+
+function team(ctx, task, caller, available) {
+  const members = new Map(task.members.map(member => [member.sessionId, member]))
+  return {
+    change_id: task.changeId, caller_session_id: caller, shared_prompt: task.sharedPrompt,
+    members: task.sessionIds.map(id => {
+      const member = members.get(id)
+      const status = !available.has(id) ? 'unavailable' : ctx.agents.get(id)?.status ?? 'offline'
+      return { session_id: id, status, role: member?.role || '', instructions: member?.instructions || '',
+        contacts: (member?.contacts || []).filter(target => available.has(target)) }
+    }),
+  }
+}
+
+async function collaborate(ctx, run, name, args, { agent, signal }) {
+  signal.throwIfAborted()
+  const registry = ctx.workspaceRegistry
+  const caller = agent?.id
+  const workspace = caller && registry.list().find(item =>
+    item.getSessionHeaders().some(header => header.id === caller && header.origin !== 'subagent'))
+  if (!workspace || registry.archivedSessionIds.includes(caller)) throw new Error('Use a live ordinary workspace session')
+  const { tasks } = await run()
+  const task = tasks.find(item => item.kind === 'change' && item.workspaceId === workspace.id
+    && item.changeId === args.change_id)
+  if (!task) throw new Error('Active change not found in this workspace. Check openspec/changes/ and the change ID.')
+  const available = new Set(workspace.getSessionHeaders().filter(header =>
+    header.origin !== 'subagent' && !registry.archivedSessionIds.includes(header.id)).map(header => header.id))
+  signal.throwIfAborted()
+  let id = args.session_id ?? caller
+  const spawning = name === 'spec_spawn'
+  const context = name === 'spec_context'
+  if (context && args.shared_prompt === undefined) return team(ctx, task, caller, available)
+  if (spawning) {
+    if (task.sessionIds.length >= 500) throw new Error('Member limit reached')
+    const created = await ctx.sessionController.create({ workspaceId: workspace.id, agentPreset: args.preset ?? 'standard' })
+    id = created.sessionId
+  } else if (!available.has(id)) throw new Error('Session is unavailable or outside this workspace')
+
+  // Once create succeeds, finish linking even if the call was cancelled. A
+  // partial failure must identify the existing session so it can be reused.
+  try {
+    if (context) task.sharedPrompt = args.shared_prompt
+    else {
+      const existing = task.members.find(member => member.sessionId === id)
+      const member = { sessionId: id, contacts: [], instructions: '', role: '', ...existing }
+      if (name === 'spec_contact') {
+        if (!task.sessionIds.includes(id) || args.contacts.some(target =>
+          target === id || !available.has(target) || !task.sessionIds.includes(target))) {
+          throw new Error('Both sides must be distinct, available members of this change')
+        }
+        member.contacts = [...new Set(args.contacts)]
+      } else {
+        member.role = args.role.trim()
+        if (args.instructions !== undefined) member.instructions = args.instructions
+        if (!task.sessionIds.includes(id)) task.sessionIds = [...task.sessionIds, id]
+      }
+      task.members = [...task.members.filter(item => item.sessionId !== id), member]
+    }
+    const saved = await run({ action: 'save', task })
+    if (saved.status !== 200) throw new Error('Change or membership changed. Refresh with spec_context.')
+  } catch (error) {
+    if (spawning) throw new Error('Session ' + id + ' was created. Check spec_context and use spec_assign to recover. ' + error.message)
+    throw error
+  }
+  if (context) return team(ctx, task, caller, available)
+  const result = { change_id: task.changeId, session_id: id }
+  if (spawning) {
+    const title = args.title ?? (task.changeId + ' · ' + args.role)
+    try {
+      await ctx.sessionController.rename({ sessionId: id, title })
+    } catch {
+      result.warning = 'Session linked, but the title could not be set. Do not recreate it.'
+    }
+  }
+  return result
+}
+
+export function apply(ctx) {
+  for (const [name, description, properties, extra] of definitions) {
+    const required = ['change_id', ...extra]
+    ctx.tools.register({
+      name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
+      output: { schema: { type: 'object', properties: {}, additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      async execute(args, exec) {
+        validate(args, properties, required)
+        return ctx.specBoard.transact(run => collaborate(ctx, run, name, args, exec))
+      },
+    })
+  }
+}

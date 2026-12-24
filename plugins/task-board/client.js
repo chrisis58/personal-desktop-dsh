@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const PANEL = 'local-task-board'
     const lanes = ['planning', 'ready', 'implementing', 'toArchive']
     const labels = {
-      title: ['任务看板', 'Task board'], all: ['全部任务', 'All tasks'],
+      title: ['规格看板', 'Spec Board'], all: ['全部工作区', 'All workspaces'],
       workspace: ['工作区', 'Workspace'], active: ['活跃', 'Active'], working: ['进行中', 'Working'],
       snoozed: ['稍后提醒', 'Snoozed'], settled: ['已收尾', 'Settled'], archived: ['已归档', 'Archived'],
       auto: ['自动收尾', 'Auto-settled'], missing: ['暂不可用', 'Unavailable'],
@@ -14,8 +14,10 @@ window.__ModuleLoader__.load({
       description: ['本地备注', 'Private notes'], save: ['保存', 'Save'], cancel: ['取消', 'Cancel'],
       slug: ['变更 ID', 'Change ID'], goal: ['变更原因', 'Why'], change: ['变更', 'Changes'],
       archive: ['归档记录', 'Archives'], legacy: ['待迁移', 'To migrate'], bind: ['绑定变更', 'Bind change'],
-      explore: ['探索需求', 'Explore'], direct: ['直接创建', 'Create directly'], openDraft: ['打开会话草稿', 'Open draft'],
-      exploreHelp: ['在工作区打开一份未发送的 OpenSpec 探索草稿。正式创建 Change 后才会出现在看板。', 'Prepare an unsent OpenSpec exploration. A card appears only after a Change exists.'],
+      explore: ['探索需求', 'Explore'], direct: ['直接创建', 'Create directly'],
+      openDraft: ['打开规划草稿', 'Open planner draft'], planner: ['新建规划会话', 'New planner session'],
+      exploreHelp: ['用 Spec Planner 讨论提案。草稿不会自动发送，创建 OpenSpec 变更后才会出现卡片。', 'Discuss the proposal with Spec Planner. The draft is unsent. A card appears once the OpenSpec change exists.'],
+      requirement: ['需求描述', 'Request'], draftError: ['规划草稿未能打开，需求已保留。请检查 Spec Planner 是否可用。', 'Could not open the draft. Your request is preserved. Check that Spec Planner is available.'],
       explorePrompt: ['请按 OpenSpec explore 工作流探索以下需求。先分析代码、澄清范围和验收标准，等我确认后再创建 Change，暂不修改文件。', 'Use OpenSpec explore to investigate the following request. Clarify scope and acceptance criteria. Wait for confirmation before creating a change or editing files.'],
       slugHint: ['以小写字母开头，用短横线分词，如 add-excel-import', 'Lowercase kebab-case, e.g. add-excel-import'],
       writes: ['仅新建 spec-driven 变更目录、.openspec.yaml 和 proposal.md 草稿。缺少的 OpenSpec 基础目录会一并创建。', 'Creates a spec-driven change with .openspec.yaml and a proposal.md draft, including missing OpenSpec directories.'],
@@ -42,28 +44,28 @@ window.__ModuleLoader__.load({
       empty: ['暂无 OpenSpec 变更', 'No OpenSpec changes'],
       hint: ['从新建变更开始，或在项目的 openspec/changes 中创建 Change。', 'Create a change here or in the project’s openspec/changes folder.'],
       menu: ['关联 OpenSpec 变更…', 'Link to OpenSpec change…'], link: ['关联 OpenSpec 变更', 'Link to OpenSpec change'],
-      linked: ['已关联', 'Linked'], sessions: ['任务成员', 'Task members'],
+      linked: ['已关联', 'Linked'], sessions: ['协作成员', 'Members'],
       shared: ['共享提示词', 'Shared prompt'], sharedHint: ['写给所有关联会话。原有备注不会共享。', 'For all linked sessions. Notes stay private.'],
       sharedOn: ['将共享提示词传给新成员', 'New members receive the shared prompt'],
       member: ['成员设置', 'Member settings'], role: ['角色', 'Role'], custom: ['输入角色或选择下方常用角色', 'Enter a role or pick a suggestion'],
       noRole: ['未设角色', 'No role'], contacts: ['通讯录', 'Contacts'],
       contactHint: ['只给当前成员提供所选会话的角色和 ID。双向联系需分别勾选。', 'Only this member receives the selected roles and IDs. Configure the reverse direction separately.'],
       noContacts: ['再关联一个会话即可添加联系人。', 'Link another session to add a contact.'],
-      instructions: ['成员协作指令', 'Member instructions'],
+      instructions: ['成员协作指令（Planner 可查看）', 'Member instructions (visible to Planner)'],
       example: ['例如，完成开发和测试后，请向 Reviewer 发送审查请求，附修改范围和测试结果。', 'For example, after tests pass, send Reviewer a review request with the changes and test results.'],
       delivery: ['下一次模型请求时生效。保存不会发信。请启用 DSH 的 session_send_message 并明确指示何时发给谁。通讯录不限制工具权限。', 'Applies on the next model request. Saving sends nothing. Enable DSH session_send_message and explicitly say who to contact and when. Contacts do not restrict tool access.'],
       more: ['关联已有会话', 'Link existing session'], unlink: ['解除关联', 'Unlink'],
       start: ['新建关联会话', 'New linked session'], untitled: ['未命名会话', 'Untitled session'],
-      none: ['尚未关联会话', 'No sessions linked'], find: ['搜索任务', 'Search tasks'],
+      none: ['尚未关联会话', 'No sessions linked'], find: ['搜索变更', 'Search changes'],
       search: ['搜索此工作区的会话', 'Search sessions in this workspace'],
       noMatches: ['没有匹配项', 'No matches'], back: ['返回', 'Back'],
       noChoices: ['暂无可关联的变更，可在此新建。', 'No eligible changes. Create one here.'],
       loading: ['正在加载…', 'Loading…'], saving: ['正在保存…', 'Saving…'],
       outdated: ['请将 thread-shelves 更新到 1.1.1 或更高版本并重新加载 DSH。', 'Update thread-shelves to 1.1.1 or later and reload DSH.'],
-      error: ['未能读取或保存任务，请重试。', 'Could not load or save tasks. Please retry.'],
+      error: ['未能读取或保存看板数据，请重试。', 'Could not load or save board data. Please retry.'],
       createError: ['无法创建会话，请检查工作区。', 'Could not create a session. Check the workspace.'],
       linkError: ['已创建会话，但关联未保存。请刷新后重新关联。', 'Session created, but linking failed. Refresh and link it again.'],
-      conflict: ['任务已在其他窗口更改，请刷新后重试。', 'This task changed elsewhere. Refresh and try again.'],
+      conflict: ['协作信息已更新，请刷新后重试。', 'Collaboration settings have changed. Refresh and try again.'],
       reload: ['刷新', 'Refresh'], settle: ['收尾', 'Settle'], wake: ['唤醒', 'Wake'], unsettle: ['重新激活', 'Reactivate'],
       discard: ['放弃更改并刷新', 'Discard changes and refresh'],
       unavailable: ['会话或工作区暂不可用，已有记录会保留。', 'Session or workspace unavailable. Existing records are kept.'],
@@ -283,8 +285,10 @@ window.__ModuleLoader__.load({
         let id
         try {
           if (createSession) {
-            id = await ctx.sessions.create({ workspaceId: task.workspaceId })
+            const planner = createSession === 'spec-planner'
+            id = await ctx.sessions.create({ workspaceId: task.workspaceId, ...(planner ? { agentPreset: 'spec-planner' } : {}) })
             task = link(task, id)
+            if (planner) task = withMember(task, { ...memberOf(task, id), role: 'Planner' })
           }
           const result = await send({ action, task })
           view.set({ tasks: result.tasks, projects: result.projects || [], loaded: true, busy: false })
@@ -296,13 +300,35 @@ window.__ModuleLoader__.load({
         }
         if (id) ctx.uiWorkspace.openSession(id)
       }
-      return { view, refresh, save }
+      async function explore(workspaceId, prompt, close) {
+        if (view.get().busy) return
+        generation++
+        view.set({ busy: true, error: '' })
+        try {
+          // startSession can reuse a blank session already bound to another change.
+          const input = ctx.get('conversation')?.input
+          if (!input) throw new Error('Conversation input unavailable')
+          const id = await ctx.sessions.create({ workspaceId, agentPreset: 'spec-planner' })
+          const ref = ctx.sessions.retain(id, { source: 'controllerOperation', facets: { conversation: true } })
+          try {
+            if (input.requestDraftInitialization(ref.binding, { prompt, whenDraftExists: 'keep' }) !== 'applied') {
+              throw new Error('Draft not applied')
+            }
+            ctx.uiWorkspace.openSession(id)
+          } finally { ref.release() }
+          view.set({ busy: false })
+          close()
+        } catch {
+          view.set({ busy: false, error: 'draftError' })
+        }
+      }
+      return { view, refresh, save, explore }
     }
 
     function install(ctx) {
       ctx.effect(() => ctx.locale.register(PANEL, { zh: dictionary(0), en: dictionary(1) }), 'task-board: labels')
       const t = ctx.locale.bind(PANEL)
-      const { view, refresh, save } = controller(ctx)
+      const { view, refresh, save, explore: openPlanner } = controller(ctx)
       const useView = () => useSyncExternalStore(view.subscribe, view.get)
       const button = (label, onClick, className = '', disabled = false) =>
         h('button', { type: 'button', className, onClick, disabled }, label)
@@ -420,10 +446,7 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           if (!valid) return
           if (explore) {
-            ctx.uiWorkspace.startSession(workspaceId, {
-              prompt: [t('explorePrompt'), goal].filter(Boolean).join('\n\n'), whenDraftExists: 'keep',
-            })
-            close()
+            openPlanner(workspaceId, [t('explorePrompt'), goal].filter(Boolean).join('\n\n'), close)
           } else submit({ ...draft, workspaceId, changeId, title, goal })
         } },
         !locked && h('div', { className: 'tb-switch' }, [false, true].map(mode =>
@@ -434,7 +457,7 @@ window.__ModuleLoader__.load({
           placeholder: 'add-excel-import', onChange: e => setId(e.target.value) }), h('small', null, t('slugHint'))),
         !explore && h('label', null, t('name'), h('input', { required: true, maxLength: 160, value: title,
           onChange: e => setTitle(e.target.value) })),
-        h('label', null, t('goal'), h('textarea', { rows: 3, maxLength: 8000, value: goal,
+        h('label', null, t(explore ? 'requirement' : 'goal'), h('textarea', { rows: 3, maxLength: 8000, value: goal,
           onChange: e => setGoal(e.target.value) })),
         h('p', null, t(explore ? 'exploreHelp' : 'writes')),
         h('footer', null, button(t('cancel'), close),
@@ -575,7 +598,9 @@ window.__ModuleLoader__.load({
                   button(t('unlink'), () => update(unlink(task, id)))))
             })),
           h('footer', null,
-            button(t('edit'), () => go('edit')), button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
+            button(t('edit'), () => go('edit')),
+            button(t('planner'), () => save('save', task, close, 'spec-planner'), '', !available),
+            button(t('start'), () => save('save', task, close, true), 'tb-primary', !available)))
       }
 
       function Activity({ task, rows }) {

@@ -266,7 +266,7 @@ test('dialog and cards have a solid fallback if the host changes its theme varia
   }
 })
 
-test('installed DSH defines the Task Board colors in both light and dark themes',
+test('installed DSH defines the Spec Board colors in both light and dark themes',
   { skip: !process.env.DSH_INSTALL_DIR }, async () => {
     const theme = await readFile(join(process.env.DSH_INSTALL_DIR,
       '../dsh-client-ui-theme/src/styles/design-platform.css'), 'utf8')
@@ -338,6 +338,57 @@ test('installed DSH menu registry resolves, selects once and withdraws the task 
     assert.deepEqual(next.source.getSnapshot(), [])
     next.dispose()
   })
+
+test('exploration prepares a fresh Planner draft, releases the reference and never overwrites a draft', async () => {
+  const events = []
+  let result = 'applied'
+  const { explore, view } = plugin.__test.controller({
+    get: name => {
+      assert.equal(name, 'conversation')
+      return { input: { requestDraftInitialization(binding, options) {
+        assert.equal(binding.sessionId, 'new')
+        assert.deepEqual(options, { prompt: 'Discuss CSV', whenDraftExists: 'keep' })
+        events.push('draft')
+        return result
+      } } }
+    },
+    sessions: {
+      create(options) {
+        assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-planner' })
+        return 'new'
+      },
+      retain(id) { return { binding: { sessionId: id }, release: () => events.push('release') } },
+    },
+    uiWorkspace: { openSession: id => events.push(id) },
+  }, assert.fail)
+  await explore('w', 'Discuss CSV', () => events.push('close'))
+  assert.deepEqual(events, ['draft', 'new', 'release', 'close'])
+  result = 'preserved'
+  await explore('w', 'Discuss CSV', assert.fail)
+  assert.equal(view.get().error, 'draftError')
+  assert.equal(view.get().busy, false)
+  assert.deepEqual(events.slice(4), ['draft', 'release'])
+})
+
+test('create a Planner on an existing change, link its role and preserve other assignments', async () => {
+  let saved, opened
+  const { save } = plugin.__test.controller({
+    sessions: { create(options) {
+      assert.deepEqual(options, { workspaceId: 'w', agentPreset: 'spec-planner' })
+      return 'new-planner'
+    } },
+    uiWorkspace: { openSession: id => { opened = id } },
+  }, async input => {
+    saved = input.task
+    return { tasks: [saved], id: saved.id }
+  })
+  await save('save', collaboration, () => {}, 'spec-planner')
+  assert.equal(opened, 'new-planner')
+  assert.equal(saved.members.at(-1).role, 'Planner')
+  assert.equal(saved.members.at(-1).sessionId, opened)
+  assert.deepEqual(saved.members.slice(0, -1), collaboration.members)
+  assert.equal(saved.sharedPrompt, collaboration.sharedPrompt)
+})
 
 test('new linked session uses the exact created id and only opens after the save', async () => {
   const events = []
@@ -591,7 +642,7 @@ test('old links stay quiet, member edits survive reopening, unlink and delete wi
 function route(storageDomain, systemPrompt, workspaceRegistry) {
   let handler, provider
   const dispose = []
-  const ready = apply({ storageDomain, workspaceRegistry,
+  const ready = apply({ storageDomain, workspaceRegistry, provide() {},
     systemPrompt: systemPrompt ?? { context(source) { provider = source } },
     connection: { fetch: { register: route => { handler = route.fetch; return () => {} } } },
     effect(fn) { dispose.push(fn()) },
@@ -647,8 +698,8 @@ test('installed DSH refreshes literal task context and its native tool delivers 
       const snapshot = renderContextSnapshot(initial)
       assert.match(snapshot, /Keep {{order}} literal/)
       assert.doesNotMatch(snapshot, /private notes/)
-      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble({ session: { id: 'other' } })), /Task Board/)
-      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble()), /Task Board/)
+      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble({ session: { id: 'other' } })), /Spec Board/)
+      assert.doesNotMatch(renderContextSnapshot(await prompt.assemble()), /Spec Board/)
       const [details] = JSON.parse(snapshot.trim().split('\n').at(-1))
       assert.equal(details.openspec.path, 'openspec/changes/add-import/')
       const inbox = []
@@ -674,7 +725,7 @@ test('installed DSH refreshes literal task context and its native tool delivers 
       assert.doesNotMatch(refreshed, /Developer|review|{{order}}/)
       assert.equal((await api.call({ action: 'delete', task: updated })).status, 400)
       await api.call({ action: 'save', task: plugin.__test.unlink(updated, 'dev') })
-      assert.doesNotMatch(renderContextSnapshot(prompt.refreshContext(initial, input)), /Task Board/)
+      assert.doesNotMatch(renderContextSnapshot(prompt.refreshContext(initial, input)), /Spec Board/)
     } finally {
       await api.close()
     }

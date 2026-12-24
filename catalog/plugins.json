@@ -108,10 +108,10 @@
     {
       "name": "@local/task-board",
       "category": "workflow",
-      "title": { "en": "Task board", "zh": "任务看板" },
+      "title": { "en": "Spec Board", "zh": "规格看板" },
       "description": {
-        "en": "Group OpenSpec changes by checklist progress and see session activity, roles, contacts and shared prompts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
-        "zh": "按 OpenSpec 清单进度分列，在卡片上查看会话动态，支持角色、定向通讯录和共享提示词。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
+        "en": "Track OpenSpec changes and use Spec Planner to discuss proposals, create sessions and manage contacts. Requires sidebar-compact and thread-shelves 1.1.1 or newer.",
+        "zh": "按 OpenSpec 变更跟踪进度，使用 Spec Planner 讨论提案、创建协作会话并配置通讯录。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。"
       }
     },
     {
