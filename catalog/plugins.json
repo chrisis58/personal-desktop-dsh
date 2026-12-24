@@ -106,6 +106,15 @@
       }
     },
     {
+      "name": "@local/auto-review-model",
+      "category": "workflow",
+      "title": { "en": "Auto-review model", "zh": "自动审查模型" },
+      "description": {
+        "en": "Choose a separate reviewer. By default only openai-codex reviews go to DeepSeek Flash, including relevant session context and tool arguments.",
+        "zh": "单独选择审查模型。默认仅将 openai-codex 审查交给 DeepSeek Flash，包含相关会话内容及工具参数。"
+      }
+    },
+    {
       "name": "@local/role-library",
       "category": "workflow",
       "title": { "en": "Role Library", "zh": "角色库" },

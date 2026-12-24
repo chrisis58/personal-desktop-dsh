@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Auto-review model",
+    "description": "Select a reviewer in plugin settings. By default, only openai-codex reviews go to DeepSeek Flash. The reviewer receives relevant session context and tool arguments. Requires built-in Auto review."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "自动审查模型",
+    "description": "在插件设置中为内置自动授权审查选择模型。默认仅将 openai-codex 的审查交给 DeepSeek Flash。审查服务商会收到相关会话内容和工具参数。"
+  }
+}
