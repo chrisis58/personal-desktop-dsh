@@ -113,14 +113,15 @@ async function fixture(t, description = 'private note', register = true) {
     let choice = defaults
     const model = { current: () => choice, select(value) { choice = value; changes.push({ id, value }) } }
     const session = { id, permission: services.permissionPresets.defaultPreset }
-    const agent = { id, session, model, status, ctx: { preset, skills: {
+    const skills = {
       registerProvider(factory) {
         assert.equal(agent.provider, undefined)
         const control = new AbortController()
         agent.provider = factory({ signal: control.signal, invalidate() { agent.changed = true } })
         return () => { control.abort(); delete agent.provider }
       },
-    } } }
+    }
+    const agent = { id, session, model, status, ctx: { preset, get: name => name === 'skills' ? skills : undefined } }
     agents.set(id, agent)
     events['agent/created']?.({ agent })
     return agent
@@ -283,12 +284,13 @@ test('a Host restart restores linked Workers and drops scopes on agent disposal 
   await call('assign', { role: 'Developer', session_id: 'existing' })
   const live = ctx.agents.get('existing')
   const attached = new Set()
-  const agent = { id: live.id, ctx: { preset: 'standard', skills: {
+  const skills = {
     registerProvider(fn) {
       attached.add(fn)
       return () => attached.delete(fn)
     },
-  } } }
+  }
+  const agent = { id: live.id, ctx: { preset: 'standard', get: name => name === 'skills' ? skills : undefined } }
   const events = {}, disposers = []
   const restarted = { ...ctx, agents: { list: () => [agent], get: () => agent },
     effect(fn) { disposers.push(fn()) }, on(name, fn) { events[name] = fn } }
@@ -310,12 +312,17 @@ test('installed DSH isolates Worker skills, prioritizes local skills and refresh
     const { SkillRegistry } = require('@deepseek-ai/dsh-skill')
     const { createScope, bindScopeParent } = require('@deepseek-ai/dsh-scope')
     const ctx = new Context()
-    new SkillRegistry(ctx)
+    // In Desktop the registry and the agent loop are sibling plugins.
+    // Providing skills on the root would hide undeclared service access in the loop.
+    const registry = ctx.plugin(SkillRegistry)
+    await registry.await()
+    const loop = ctx.plugin(() => {})
+    await loop.await()
     const parent = {}, scopes = []
     const agents = ['dev', 'review', 'other'].map(id => {
       const agent = { id }
       bindScopeParent(agent, parent)
-      const scope = createScope(ctx, agent)
+      const scope = createScope(loop.ctx, agent)
       scopes.push(scope)
       agent.ctx = scope.ctx
       return agent
@@ -348,9 +355,10 @@ test('installed DSH isolates Worker skills, prioritizes local skills and refresh
       assert.equal(await ctx.skills.get(apply, { scope: review }), undefined)
       for (const scope of [other, parent, undefined]) assert.deepEqual(await list(scope), [])
       const project = { ...entries[0], provider: 'project', rank: 100, source: 'project-dsh' }
-      review.ctx.skills.registerProvider(() => ({ name: 'project', list: async () => [project],
+      review.ctx.get('skills').registerProvider(() => ({ name: 'project', list: async () => [project],
         get: async entry => ({ ...entry, content: 'Project' }) }))
       assert.equal((await ctx.skills.get(explore, { scope: review })).content, 'Project')
+      assert.equal((await ctx.skills.get(verify, { scope: review })).content, 'CLI')
       roles.dev = ['Reviewer', 'developer']
       sync()
       assert.deepEqual(await list(dev), [apply, explore, verify])
@@ -367,6 +375,8 @@ test('installed DSH isolates Worker skills, prioritizes local skills and refresh
       release()
       for (const fn of cleanup.reverse()) await fn()
       for (const scope of scopes) await scope.dispose()
+      await loop.dispose()
+      await registry.dispose()
     }
   })
 

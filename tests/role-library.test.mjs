@@ -35,10 +35,11 @@ test('role registration preserves local edits, rejects stale saves and never pub
 })
 
 test('standalone roles and integrations release only their own assignments and restore after restart', async () => {
-  const agent = { id: 'a', ctx: { skills: { registerProvider(factory) {
+  const skills = { registerProvider(factory) {
     agent.provider = factory({ invalidate() {}, signal: new AbortController().signal })
     return () => { delete agent.provider }
-  } } } }
+  } }
+  const agent = { id: 'a', ctx: { get: name => name === 'skills' ? skills : undefined } }
   const table = storage()
   for (const restarting of [false, true]) {
     const cleanup = []
@@ -67,6 +68,31 @@ test('standalone roles and integrations release only their own assignments and r
     assert.equal(agent.provider, undefined)
     for (const fn of cleanup.reverse()) await fn()
   }
+})
+
+test('a missing skill service identifies the Worker and retries on its next step', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  let skills, mounted = false
+  const agent = { id: 'review-session', ctx: { get: name => name === 'skills' ? skills : undefined } }
+  const handlers = {}
+  const ctx = {
+    agents: { list: () => [agent] }, workspaceRegistry: { archivedSessionIds: [] },
+    systemPrompt: { context() {} }, on(name, fn) { handlers[name] = fn }, effect(fn) { t.after(fn()) },
+  }
+  const { api } = library.createLibrary(ctx, storage(), {})
+  await api.registerRoles('board', [role])
+  api.registerSkillSet('sample', 'CSV', () => ({ list: () => [] }))
+  api.assign('board', () => [{ role: role.name }])
+  assert.equal(warn.mock.callCount(), 1)
+  const [, id, error] = warn.mock.calls[0].arguments
+  assert.equal(id, agent.id)
+  assert.match(error.message, /Skill registry unavailable/)
+
+  skills = { registerProvider() { mounted = true; return () => { mounted = false } } }
+  assert.equal(await handlers['agent/pre-step']({ agent }, () => 'continued'), 'continued')
+  assert.equal(mounted, true)
+  handlers['agent/disposed']({ agent })
+  assert.equal(mounted, false)
 })
 
 test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {

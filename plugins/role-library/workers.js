@@ -78,12 +78,16 @@ export function installWorkers(ctx, assignments, sets, parentOf) {
         }
         return
       }
+      // The agent loop doesn't inject skills. Resolve it on the agent context
+      // so the provider remains scoped to this session.
+      const skills = agent.ctx.get('skills')
+      if (!skills) throw new Error('Skill registry unavailable in the agent scope')
       const worker = { agent, allowed, key }
-      worker.dispose = agent.ctx.skills.registerProvider(control => provider(agent, worker, control))
+      worker.dispose = skills.registerProvider(control => provider(agent, worker, control))
       workers.set(agent.id, worker)
     } catch (error) {
       remove(agent)
-      console.warn('Role Library: Worker unavailable', error)
+      console.warn('Role Library: failed to mount Worker skills for session', agent.id, error)
     }
   }
 
