@@ -3,6 +3,8 @@ name: spec-team-planning
 description: 为已有 OpenSpec Change 设计分工、任务依赖、验收标准和通讯方向。适用于讨论如何组队或调整职责，提案探索用 openspec-explore。
 ---
 
+若用户已开启 `/swarm`，先用 `spec_assign` 将自己作为 Planner 关联到单个 Change，用 `spec_context` 确认 swarm 和共享提示词。当前 Planner 直接担任协调者，先检查已有成员。按互不重叠的文件与依赖拆分，默认少量并发，优先复用成员，不创建第二层协调者。只精确替换各自负责的 tasks.md 条目。 以下独立会话流程仅用于未开启 Swarm 的情况。
+
 # 规划协作
 
 确认工作区和未归档的 Change ID。阅读 `openspec/changes/<id>/` 下的 proposal、相关 specs、design 和 tasks.md。用 `spec_context({change_id})` 查看已有分工。若缺少可执行清单，先说明缺口，按项目的 OpenSpec 流程补齐后再分配。

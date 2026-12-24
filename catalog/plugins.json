@@ -124,6 +124,15 @@
       }
     },
     {
+      "name": "@local/swarm",
+      "category": "workflow",
+      "title": { "en": "Swarm", "zh": "Swarm" },
+      "description": {
+        "en": "Coordinate native subagents with /swarm, a shared board, Role Library roles and Spec Board changes.",
+        "zh": "使用 /swarm 协调原生子代理，共享消息板，接入角色库和规格看板。"
+      }
+    },
+    {
       "name": "@local/task-board",
       "category": "workflow",
       "title": { "en": "Spec Board", "zh": "规格看板" },

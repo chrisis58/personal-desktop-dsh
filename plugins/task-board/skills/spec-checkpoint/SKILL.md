@@ -3,6 +3,8 @@ name: spec-checkpoint
 description: 只读汇总 OpenSpec Change 进度、成员动态、阻塞项和验收准备情况。适用于询问进展、检查交付证据或判断能否归档。
 ---
 
+若用户已开启 `/swarm`，只读检查当前 Planner 关联的 Change，用 `spec_context` 确认 swarm 和共享提示词。用 swarm 的 status 和 board 对照 tasks.md 核对进度，明确阻塞、下一步和负责人。等待时结束本轮，不轮询。验收和归档仍由用户决定。 以下独立会话流程仅用于未开启 Swarm 的情况。
+
 # 核对进度
 
 确认 Change ID。需要定位时用 `openspec list --json`。按需使用 `openspec show <id> --type change --json` 和 `openspec status --change <id> --json` 核对需求和制品状态。CLI 不可用时，直接读取 `openspec/changes/<id>/` 并注明未做的校验。

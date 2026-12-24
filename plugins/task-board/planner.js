@@ -49,9 +49,11 @@ function validate(args, properties, required) {
 
 function team(ctx, task, caller, available, catalog) {
   const members = new Map(task.members.map(member => [member.sessionId, member]))
+  const swarm = ctx.get?.('localSwarm')?.summary(caller)
   return {
     change_id: task.changeId, caller_session_id: caller, shared_prompt: task.sharedPrompt,
     caller_permission: currentPermission(ctx, ctx.agents.get(caller)?.session),
+    ...(swarm && { swarm }),
     available_roles: ctx.specBoard.listRoles(),
     role_models: ctx.specBoard.roleModels(), ...catalog,
     members: task.sessionIds.map(id => {

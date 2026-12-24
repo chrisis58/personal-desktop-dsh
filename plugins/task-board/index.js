@@ -175,6 +175,15 @@ export function createBoard(table) {
       for (const task of bySession.get(id)?.values() ?? []) if (task.changeId) ids.add(task.workspaceId)
       return ids
     },
+    swarmContext(id, registry) {
+      const links = [...memberships(bySession.get(id), id, registry, live)]
+        .filter(({ change, member }) => change && member?.role.toLowerCase() === 'planner')
+      if (links.length > 1) return { ambiguous: true }
+      if (!links.length) return
+      const [{ task, change }] = links
+      return { change_id: task.changeId, path: 'openspec/changes/' + task.changeId + '/',
+        progress: change.progress, shared_prompt: task.sharedPrompt }
+    },
     assignments: (id, registry) => [...memberships(bySession.get(id), id, registry, live)]
       .filter(link => link.change && link.member?.role)
       .map(({ task, member }) => ({ context: task.changeId, role: member.role })),
@@ -348,7 +357,8 @@ export async function apply(ctx) {
   const roles = connectRoles(ctx, cli, () => active)
   // Detect external OpenSpec archives even when the board is closed.
   ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
-    const linked = messages.length && active?.linkedWorkspaces(agent.id)
+    const parent = agent.session?.header?.origin === 'subagent' && ctx.get?.('localSwarm')?.parent(agent.id)
+    const linked = messages.length && active?.linkedWorkspaces(parent || agent.id)
     if (!closed && linked?.size) {
       try { await (await opening).catalog.refreshWorkspaces(linked) }
       catch (error) { console.warn('Spec Board: Change refresh unavailable', error) }
@@ -365,6 +375,7 @@ export async function apply(ctx) {
   })
   // The preset owns tool registration. The Host owns one store across all presets.
   ctx.provide('specBoard', {
+    swarmContext: id => active?.swarmContext(id, ctx.workspaceRegistry),
     skillProvider: cli.provider,
     listRoles: roles.names,
     roleModels: roles.models,
@@ -409,7 +420,21 @@ export async function apply(ctx) {
         }
         if (input?.action === 'registerRoles') await roles.register()
         const result = await catalog.request(input?.action === 'registerRoles' ? undefined : input)
-        if (result.tasks) result.roleLibrary = roles.status()
+        if (result.tasks) {
+          result.roleLibrary = roles.status()
+          result.planners = []
+          const swarm = ctx.get?.('localSwarm')
+          const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
+          for (const workspace of ctx.workspaceRegistry.list()) {
+            for (const header of workspace.getSessionHeaders?.() ?? []) {
+              if (header.origin === 'subagent' || archived.has(header.id)) continue
+              const agent = ctx.agents.get?.(header.id)
+              const preset = (agent && ctx.agentPresets.composedPreset(agent.ctx)) ?? header.agentPreset
+              if (preset !== 'spec-planner') continue
+              result.planners.push({ id: header.id, workspaceId: workspace.id, swarm: swarm?.summary(header.id) })
+            }
+          }
+        }
         return Response.json(result, { status: result.status, headers: { 'Cache-Control': 'no-store' } })
       } catch (error) {
         console.warn('task-board: storage unavailable', error)

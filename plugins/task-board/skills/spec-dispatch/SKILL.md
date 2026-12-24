@@ -3,6 +3,8 @@ name: spec-dispatch
 description: 为一个 OpenSpec Change 关联或创建 DSH 会话、设置共享提示词和定向通讯录，按用户授权派发已明确的工作。
 ---
 
+若用户已开启 `/swarm`，先用 `spec_assign` 将自己作为 Planner 关联到单个 Change，用 `spec_context` 确认 swarm 和共享提示词。通过 swarm 的 status 查询可用角色。用 add 为每位子代理分配 name、role 和 brief，明确负责的文件、任务编号与验证方式。用 swarm_post 点名交接。无需独立会话的权限回读与通讯录配置。 以下独立会话流程仅用于未开启 Swarm 的情况。
+
 # 配置与派发
 
 `spec_spawn` 自动继承当前 Planner 的权限预设，包括完全访问。创建前可用 `spec_context` 核对 `caller_permission`，创建后检查返回的 `permission`。不要传权限参数。一次性授权不会继承。若权限核验失败，停止派发并向用户报告已创建的会话 ID。用 `spec_assign` 关联已有会话不会改变其权限。

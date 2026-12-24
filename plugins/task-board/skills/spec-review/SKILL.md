@@ -3,6 +3,8 @@ name: spec-review
 description: 组织 OpenSpec Change 的独立审查，核对审查证据，整理退回修改和复审。适用于请求审核、收到审查反馈或准备返工。
 ---
 
+若用户已开启 `/swarm`，先用 `spec_assign` 将自己作为 Planner 关联到单个 Change，用 `spec_context` 确认 swarm 和共享提示词。通过 swarm_post 将同一批改动的范围和证据交给 Reviewer，默认使用 verifier 模式。发现问题直接联系作者并同步根会话，避免重复全量审核。 以下独立会话流程仅用于未开启 Swarm 的情况。
+
 # 组织审查
 
 读取当前 Change 的规格、验收条件和 tasks.md，用 `spec_context({change_id})` 核实 Developer、Reviewer 及联系方式。明确本轮任务编号和待审版本，收集实际改动、测试命令、结果与未验证项。缺少证据时指出缺口。

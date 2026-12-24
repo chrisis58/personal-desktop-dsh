@@ -1,0 +1,243 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { apply } from '../plugins/swarm/index.js'
+import { createSwarmProjection, SWARM_EVENTS } from '../plugins/swarm/projections.js'
+import { validateWorkerName } from '../plugins/swarm/swarm-worktree.js'
+
+const load = process.env.DSH_INSTALL_DIR && createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+// Exercise the same plugin with real DSH registries on desktops and minimal
+// contracts on CI. No access to a user profile, model, workspace or live agent.
+const schema = new Proxy(() => schema, { get: () => schema })
+const z = load ? load('zod').z : schema
+async function setup(t, optional = true) {
+  const sessions = new Map(), handlers = {}, contexts = {}, services = {}, cleanups = []
+  const events = [], started = [], sent = [], stopped = [], assigned = []
+  const change = { change_id: 'demo', path: 'openspec/changes/demo/', shared_prompt: 'first', progress: { done: 1, total: 3 } }
+  let resolve, projection, native
+  if (load) {
+    const { Context } = load('@deepseek-ai/cordis')
+    native = new Context()
+    native.provide('systemPrompt', { tools() {} })
+    new (load('@deepseek-ai/dsh-tools').ToolsService)(native)
+    load('@deepseek-ai/dsh-tool-registry-native').apply(native)
+    new (load('@deepseek-ai/dsh-commands').CommandRuntime)(native)
+  }
+  function add(id, preset = 'standard', parent) {
+    const registries = [], commands = []
+    const session = { id, header: { parentSession: parent?.id, agentPreset: preset, origin: parent ? 'subagent' : 'user' },
+      append(type, data) {
+        events.push({ id, type, data })
+        session.state = projection.apply(session.state ?? projection.init(), { type, data })
+        if (load) projection.stateSchema.parse(session.state)
+      } }
+    const agent = { id, session, parent, status: 'idle', model: { current: () => ({ provider: 'p', model: 'main' }), select: assert.fail } }
+    if (native) {
+      const scope = load('@deepseek-ai/dsh-scope').createScope(native, agent)
+      agent.ctx = scope.ctx
+      t.after(() => scope.dispose())
+    } else {
+      agent.ctx = { get: key => ({
+        commands: { register(c) { commands.push(c); return () => commands.pop() } },
+        tools: { include(r) { registries.push(r); return () => registries.pop() } },
+      })[key] }
+    }
+    agent.tools = () => native ? native.tools.getAll(agent) : registries.flatMap(r => r.getAll(agent))
+    agent.command = () => native ? native.commands.view(agent).get('swarm')?.definition : commands[0]
+    agent.run = rawInput => agent.command().handler({ agent, rawInput })
+    agent.call = (args, name = 'swarm') => agent.tools().find(t => t.name === name).execute(args,
+      { agent, signal: new AbortController().signal })
+    sessions.set(id, agent)
+    handlers['agent/created']?.({ agent })
+    return agent
+  }
+  const root = add('planner', 'spec-planner'), other = add('ordinary'), agy = add('agy', 'antigravity')
+  const existing = add('existing', 'standard', root)
+  const ctx = {
+    loader: { async import(id) {
+      if (id === 'zod') return { z }
+      if (id === '@deepseek-ai/dsh-tools') return { defineTool: spec => spec }
+      throw new Error(id)
+    } },
+    sessionProjections: { register(spec) {
+      projection = spec
+      return { stateOf: session => session.state ?? spec.init() }
+    } },
+    agents: { list: () => [...sessions.values()], get: id => sessions.get(id) },
+    agentPresets: { composedPreset: scope => [...sessions.values()].find(a => a.ctx === scope)?.session.header.agentPreset },
+    systemPrompt: { context: c => { contexts.change = c.text }, section: s => { contexts.policy = s.text } },
+    provide(name, service) { services[name] = service },
+    get: name => services[name],
+    effect(f) { cleanups.push(f()) },
+    inject(keys, fn) { if (optional) fn(ctx) },
+    on(key, fn) { handlers[key] = fn },
+    roleLibrary: {
+      listRoles: () => [{ name: 'Reviewer', default_model: { provider: 'p', model: 'review', reasoning_effort: 'high' } }],
+      assign(source, fn) {
+        assert.equal(source, 'local-swarm')
+        resolve = fn
+        return { refresh() {}, dispose() { resolve = undefined } }
+      },
+    },
+    llm: { async resolveCallConfig() {} },
+    subagents: {
+      maxActiveSubagents: 3, rootOf: a => a.parent ?? a,
+      async startActivation(spec) {
+        started.push(spec)
+        assigned.push(resolve?.(spec.childId))
+        if (spec.name === 'bad-2') throw Error('capacity')
+        const child = add(spec.childId, spec.agentPreset, spec.parent)
+        handlers['session/event'](child.session, { type: 'turn/end', data: {} })
+        return { childId: child.id, result: Promise.resolve() }
+      },
+      async sendMessage(...args) { sent.push(args) },
+      interrupt(id) { stopped.push(id) },
+    },
+  }
+  if (optional) services.specBoard = { swarmContext: id => id === root.id ? change : undefined }
+  await apply(ctx)
+  t.after(() => { for (const fn of cleanups.reverse()) fn() })
+  return { root, other, agy, existing, ctx, services, started, sent, stopped, assigned, contexts,
+    events, handlers, change, resolve, child: i => sessions.get(started[i].childId) }
+}
+
+test('opt-in is local to one root, with no tools, intercepts or writes in existing teams', async t => {
+  const { root, other, agy, existing, contexts, handlers, events, started } = await setup(t)
+  assert.deepEqual(events, [])
+  assert.equal(agy.command(), undefined)
+  assert.equal(existing.command(), undefined)
+  assert.deepEqual(root.tools(), [])
+  assert.equal((await root.run(' on Demo')).kind, 'success')
+  assert.equal(started.length, 0)
+  assert.deepEqual(root.tools().map(t => t.name).sort(), ['swarm', 'swarm_post'])
+  for (const agent of [other, agy, existing]) {
+    assert.deepEqual(agent.tools(), [])
+    assert.equal(contexts.policy({ agent }), '')
+    assert.equal(await handlers['tools/pre-execute']({ agent, name: 'spec_spawn' }, () => true), true)
+  }
+  assert.equal((await handlers['tools/pre-execute']({ agent: root, name: 'spec_spawn' }, assert.fail)).kind, 'deny')
+  assert.match((await root.run(' status')).text, /Demo/)
+  assert.equal((await root.run(' config bogus')).kind, 'error')
+  assert.equal((await root.run(' off')).kind, 'success')
+  assert.equal(events.every(e => e.id === root.id), true)
+  assert.deepEqual(root.tools(), [])
+})
+
+test('role exists before activation, shared instructions refresh, notices target only named children', async t => {
+  const { root, services, assigned, started, child, contexts, handlers, change, resolve, sent, stopped } = await setup(t)
+  await root.run('on')
+  const args = { action: 'add', role: 'reviewer', name: 'review', brief: 'Review batch' }
+  await root.call(args)
+  const review = child(0)
+  assert.deepEqual(assigned[0], [{ role: 'Reviewer', context: 'demo' }])
+  assert.deepEqual(resolve(review.id), assigned[0])
+  assert.deepEqual(started[0].agentOptions, { provider: 'p', model: 'review', reasoningEffort: 'high' })
+  assert.equal(started[0].parent, root)
+  assert.equal(started[0].maxDepth, 1)
+  assert.equal(started[0].agentPreset, 'standard')
+  assert.equal(services.localSwarm.parent(review.id), root.id)
+  assert.equal(services.localSwarm.summary(root.id).members[0].state, 'waiting')
+  assert.match(contexts.change(review), /first/)
+  change.shared_prompt = 'second'
+  assert.match(contexts.change(review), /second/)
+  assert.equal((await handlers['tools/pre-execute']({ agent: review, name: 'write_file' }, assert.fail)).kind, 'deny')
+  await assert.rejects(review.call({ ...args, name: 'nested' }))
+  await root.call({ action: 'add', name: 'dev', brief: 'Implement', model: 'p/other@low' })
+  assert.equal(started[1].agentOptions.model, 'other')
+  await child(1).call({ message: '@review ready' }, 'swarm_post')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][1], review.id)
+  assert.equal((await root.call({ action: 'status' })).ok, true)
+  await root.run('kill review')
+  assert.deepEqual(resolve(review.id), [])
+  assert.deepEqual(review.tools(), [])
+  await root.run('off')
+  assert.deepEqual(stopped, [review.id, child(1).id])
+  assert.equal(services.localSwarm.summary(root.id), undefined)
+})
+
+test('standalone teams handle failed batches and cap without leaking assignments', async t => {
+  const { root, other, started, child, stopped, services } = await setup(t, false)
+  await other.run('on')
+  const args = { action: 'add', name: 'bad', brief: 'work' }
+  await assert.rejects(other.call({ ...args, role: 'missing' }), /Unknown Role/)
+  await assert.rejects(other.call({ ...args, n: 4 }), /exceeds cap/)
+  await assert.rejects(other.call({ ...args, n: 2 }), /capacity/)
+  assert.deepEqual(stopped, [started[0].childId])
+  assert.deepEqual(services.localSwarm.summary(other.id).members, [])
+  assert.deepEqual(child(0).tools(), [])
+  assert.equal(root.tools().length, 0)
+  await other.call(args)
+  assert.equal(started[2].agentOptions.model, 'main')
+})
+
+test('event replay retains business roles and bounds history', () => {
+  const projection = createSwarmProjection(z)
+  let state = projection.init()
+  assert.equal(state.enabled, false)
+  const append = (type, data) => { state = projection.apply(state, { type, data }) }
+  append(SWARM_EVENTS.config, { enabled: true })
+  append(SWARM_EVENTS.member, { name: 'dev', roleName: 'Developer', changeId: 'demo' })
+  append(SWARM_EVENTS.member, { name: 'dev', state: 'waiting' })
+  for (let i = 0; i < 130; i++) append(SWARM_EVENTS.post, { body: 'note ' + i, from: 'dev' })
+  assert.equal(state.members.dev.changeId, 'demo')
+  assert.equal(state.members.dev.roleName, 'Developer')
+  assert.equal(state.posts.length, 120)
+  assert.equal(state.totalPosts, 130)
+  for (const name of ['coordinator', '../other', 'all']) assert.throws(() => validateWorkerName(name))
+})
+
+test('dock stays hidden until enabled, opens scoped panel and renders board, roster and graph', async () => {
+  const code = await readFile(new URL('../plugins/swarm/client.js', import.meta.url), 'utf8')
+  const slots = {}, opened = [], calls = []
+  let entry, tab = 'board'
+  const window = { __ModuleLoader__: { load: module => { entry = module } } }
+  new Function('window', code)(window)
+  assert.equal(entry.id, '@local/swarm')
+  const plugin = entry.factory(() => ({
+    createElement(type, props, ...children) {
+      if (typeof type === 'function') return type(props)
+      return { type, props, children }
+    },
+    useRef: current => ({ current }), useEffect() {},
+    useState: init => init === 'board' ? [tab, next => { tab = next }]
+      : [typeof init === 'function' ? init() : init, () => {}],
+  }))
+  const ctx = {
+    slots: { inject: (_, fn) => fn(), register(spec, fn) { slots[spec.name] = fn } },
+    remote: { commands: { async execute(...args) { calls.push(args) } } },
+    sidebarRight: { openTabIn: (...args) => opened.push(args) },
+    sidebarRightTabs: { register() {} },
+    inject: (_, fn) => fn(ctx), effect: fn => fn(), locale: { register() {} },
+  }
+  plugin.apply(ctx)
+  const props = { sessionId: 'p', t: key => key, useProjection: () => undefined }
+  const dock = slots['conversation.input.dock']
+  const panel = slots['sidebar.right.pane.tab']
+  assert.equal(dock(props), null)
+  assert.ok(slots['sidebar.right.pane.tab.title'](props)[0].children[0].props.d.startsWith('M'))
+  props.useProjection = key => {
+    assert.equal(key, 'localSwarm')
+    return { enabled: true, title: 'Demo', totalPosts: 1,
+      members: { dev: { name: 'dev', parent: 'coordinator', roleName: 'Developer', state: 'working' } },
+      posts: [{ id: 'post', from: 'dev', to: ['coordinator'], body: 'report', kind: 'post', ts: 42 }] }
+  }
+  function nodes(tree) {
+    if (!tree || typeof tree !== 'object') return []
+    return Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.children)]
+  }
+  const buttons = nodes(dock(props)).filter(node => node.type === 'button')
+  buttons[0].props.onClick()
+  assert.deepEqual(opened, [['p', 'local-swarm']])
+  const board = panel(props)
+  assert.match(JSON.stringify(board), /report/)
+  for (const key of ['members', 'graph']) {
+    nodes(board).find(node => node.props?.key === key).props.onClick()
+    assert.equal(tab, key)
+    assert.match(JSON.stringify(panel(props)), key === 'members' ? /Developer/ : /local-swarm-graph-stage/)
+  }
+  await buttons[1].props.onClick()
+  assert.deepEqual(calls, [['p', '/swarm off', []]])
+})
