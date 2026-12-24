@@ -69,8 +69,12 @@ test('standalone roles and integrations release only their own assignments and r
 
 test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
-  let factory, menu, selected, cursor, tree
-  let data = { revision: '1', roles: [], collections: [], manual: [] }
+  let factory, menu, selected, cursor, tree, css
+  const collections = [{ id: 'spec-board', label: 'OpenSpec', skills: [
+    { name: 'openspec-explore', description: 'Long skill description '.repeat(32) },
+    { name: 'openspec-verify-change', description: 'Verify' },
+  ] }]
+  const data = { revision: '1', roles: [], collections, manual: [] }
   const calls = []
   async function fetch(url, options) {
     assert.equal(url, '/api/local-role-library/settings')
@@ -87,7 +91,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
   }
   new Function('window', 'document', 'fetch', client)({
     __ModuleLoader__: { load(entry) { factory = entry.factory } },
-  }, { createElement: () => ({}), head: { appendChild() {} } }, fetch)
+  }, { createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch)
   const states = [], slots = new Map()
   const plugin = factory(() => ({
     createElement(type, props, ...children) { return { type, props, children: children.flat(Infinity) } },
@@ -129,10 +133,21 @@ test('role navigation, native session action, keyboard form submit and reload sh
   render()
   find('input').props.onChange({ target: { value: 'QA' } })
   render()
+  const rule = css.match(/\.rl-check > input\[type=checkbox\] \{([^}]+)\}/)?.[1]
+  assert.match(rule, /flex: none/)
+  assert.match(rule, /width: 18px; height: 18px/)
+  const skill = find('span', 'openspec-explore')
+  assert.ok(skill)
+  const row = find('label', skill)
+  assert.equal(row.props.className, 'rl-check')
+  assert.equal(row.children[0].props.type, 'checkbox')
+  row.children[0].props.onChange({ target: { checked: true } })
+  render()
   assert.equal(find('button', 'save').props.type, 'submit')
   find('form').props.onSubmit({ preventDefault() {} })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls[0].role.name, 'QA')
+  assert.deepEqual(calls[0].role.skills, [{ source: 'spec-board', name: 'openspec-explore' }])
   await mount()
   assert.ok(find('h3', 'QA'))
   assert.deepEqual(menu.resolve({ sessionId: 'old' }), [])

@@ -192,7 +192,7 @@ window.__ModuleLoader__.load({
 .rl-root :is(header, nav) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .rl-root :is(h2, h3, h4) { font-weight: 600; margin: 0 auto 0 0; }
 .rl-root h2 { font-size: 19px; } .rl-root h3 { font-size: 15px; }
-.rl-root :is(button, input, textarea) { font: inherit; color: inherit; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 7px 11px; }
+.rl-root :is(button, input:where(:not([type=checkbox])), textarea) { font: inherit; color: inherit; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 7px 11px; }
 .rl-root :is(button, summary, .rl-check) { cursor: pointer; }
 .rl-root :is(button, .rl-check):hover, .rl-root [aria-pressed=true], .rl-root .rl-tag { background: var(--hover); }
 .rl-root button.rl-primary { background: var(--dsw-alias-button-primary-fill, var(--accent)); color: var(--dsw-alias-label-primary-foreground); }
@@ -201,7 +201,12 @@ window.__ModuleLoader__.load({
 .rl-root small, .rl-root p { display: block; font-size: 13px; color: var(--dsw-alias-label-secondary); margin: 6px 0; }
 .rl-root :is(section, label, details) { display: block; margin: 12px 0; }
 .rl-root label > :is(input:not([type=checkbox]), textarea) { width: 100%; display: block; margin-top: 4px; }
-.rl-root label.rl-check { display: flex; gap: 8px; align-items: baseline; border-radius: 8px; padding: 8px; margin: 0; }
+.rl-root label.rl-check { display: flex; gap: 10px; align-items: flex-start; border-radius: 8px; padding: 8px; margin: 0; }
+.rl-root .rl-check > input[type=checkbox] {
+  appearance: auto; flex: none; width: 18px; height: 18px; margin: 1px 0 0; padding: 0;
+  accent-color: var(--accent); cursor: inherit; outline-offset: 2px;
+}
+.rl-root .rl-check > span { flex: 1; }
 .rl-root .rl-tag { display: inline-block; padding: 3px 8px; margin: 4px 6px 0 0; border-radius: 6px; font-size: 12px; }
 .rl-root [role=alert] { color: var(--dsw-alias-state-error-primary); }
 `
