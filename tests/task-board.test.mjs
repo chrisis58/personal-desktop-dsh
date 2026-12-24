@@ -64,6 +64,42 @@ test('commit failure does not poison subsequent requests', async () => {
   assert.equal((await board.write({ action: 'create', task: draft })).status, 200)
 })
 
+test('OpenSpec Markdown separates headings, paragraphs and read-only checklist content', () => {
+  const { documentBlocks, inlineParts } = plugin.__test
+  const text = ['# Tasks', '', '按顺序推进。', '', '## 1. 基线', '',
+    '- [ ] 1.1 设置 `HOME`', '  记录环境', '- [X] 1.2 **检查**', '  * [x] 1.3 复核', '',
+    '## 2. 发布', '1. 打包', '2. 归档'].join('\r\n')
+  const blocks = documentBlocks(text)
+  assert.deepEqual(blocks.map(block => block.tag), ['h1', 'p', 'h2', 'ul', 'h2', 'ol'])
+  assert.equal(blocks[2].text, '1. 基线')
+  const { items } = blocks[3]
+  assert.deepEqual(items.map(item => item.checked), [false, true, true])
+  assert.equal(items[2].indent, 1)
+  assert.deepEqual(inlineParts(items[0].text), ['1.1 设置 ', { tag: 'code', text: 'HOME' }, '\n记录环境'])
+  assert.deepEqual(inlineParts(items[1].text), ['1.2 ', { tag: 'strong', text: '检查' }])
+  assert.equal(blocks[5].start, 1)
+  assert.equal(blocks[5].items[0].checked, undefined)
+  assert.equal(documentBlocks(' \n ').length, 0)
+  const compact = '- [x]已完成\n- [] 待办\n- [X](url)\n- [ ]最后一项'
+  assert.deepEqual(documentBlocks(compact)[0].items.map(item => item.checked), [true, false, undefined, false])
+  assert.deepEqual(progress(compact), { done: 1, total: 3 })
+})
+
+test('document preview keeps code examples and HTML inert and preserves table columns', () => {
+  const { documentBlocks, inlineParts } = plugin.__test
+  const raw = '<img src="https://example.org/pixel"> ![alt](file:///secret)'
+  const blocks = documentBlocks(['```md', '## Example', '  - [ ] sample', '```', '',
+    '> Read these', '> notes', '', '| API | Input |', '| --- | :---: |', '| save | a\\|b |', '',
+    raw, '', '~~~js', '**code**'].join('\n'))
+  assert.deepEqual(blocks.map(block => block.tag), ['pre', 'blockquote', 'table', 'p', 'pre'])
+  assert.equal(blocks[0].text, '## Example\n  - [ ] sample')
+  assert.equal(blocks[1].text, 'Read these\nnotes')
+  assert.deepEqual(blocks[2].rows, [['save', 'a|b']])
+  assert.deepEqual(inlineParts(blocks[3].text), [raw])
+  assert.equal(blocks[4].text, '**code**')
+  assert.deepEqual(inlineParts('`**raw**`'), [{ tag: 'code', text: '**raw**' }])
+})
+
 test('OpenSpec checklist alone determines the phase, including reopened tasks and empty checklists', () => {
   for (const [text, phase] of [
     [undefined, 'planning'], ['## Implementation\nDescribe the plan', 'planning'],

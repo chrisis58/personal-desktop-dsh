@@ -28,6 +28,8 @@ window.__ModuleLoader__.load({
       scanError: ['部分 OpenSpec 目录无法读取，请检查权限、文件大小或目录链接。', 'Some OpenSpec folders could not be read. Check permissions, file sizes and links.'],
       initialize: ['此工作区尚无 openspec/changes。可在项目中运行 openspec init，或直接创建首个变更草稿。', 'No openspec/changes directory. Run openspec init in the project or create a first draft.'],
       files: ['变更文档', 'Documents'], noFiles: ['暂无标准文档', 'No standard documents yet'],
+      preview: ['预览', 'Preview'], source: ['原文', 'Source'], viewMode: ['文档视图', 'Document view'],
+      readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
       planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
       implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
@@ -67,6 +69,102 @@ window.__ModuleLoader__.load({
       unavailable: ['会话或工作区暂不可用，已有记录会保留。', 'Session or workspace unavailable. Existing records are kept.'],
     }
     const dictionary = index => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[index]]))
+    // OpenSpec prose only. Keep document text as data, never HTML or resource URLs.
+    function inlineParts(text) {
+      const parts = []
+      const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g
+      let start = 0
+      for (const match of text.matchAll(pattern)) {
+        if (match.index > start) parts.push(text.slice(start, match.index))
+        const index = match.slice(1).findIndex(value => value !== undefined)
+        parts.push({ tag: ['code', 'strong', 'del', 'em'][index], text: match[index + 1] })
+        start = match.index + match[0].length
+      }
+      if (start < text.length) parts.push(text.slice(start))
+      return parts
+    }
+
+    function documentBlocks(text) {
+      const lines = text.split(/\r\n?|\n/)
+      const blocks = []
+      const cells = line => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/)
+        .map(cell => cell.trim().replace(/\\\|/g, '|'))
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim()
+        if (!line) continue
+        const fence = /^(`{3,}|~{3,})/.exec(line)
+        if (fence) {
+          const start = ++i
+          while (i < lines.length) {
+            const end = lines[i].trim()
+            if (end.startsWith(fence[1]) && /^(`+|~+)$/.test(end)) break
+            i++
+          }
+          blocks.push({ tag: 'pre', text: lines.slice(start, i).join('\n') })
+          continue
+        }
+        const heading = /^(#{1,6})\s+(.+)/.exec(line)
+        if (heading) {
+          blocks.push({ tag: 'h' + heading[1].length, text: heading[2] })
+          continue
+        }
+        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+          blocks.push({ tag: 'hr' })
+          continue
+        }
+        if (line.includes('|') && lines[i + 1]?.includes('|')) {
+          const separator = cells(lines[i + 1])
+          const headers = cells(line)
+          if (headers.length === separator.length && separator.every(cell => /^:?-+:?$/.test(cell))) {
+            const rows = []
+            i++
+            while (lines[i + 1]?.includes('|')) rows.push(cells(lines[++i]))
+            blocks.push({ tag: 'table', headers, rows })
+            continue
+          }
+        }
+        const item = /^([-*+]|(\d{1,9})[.)])(?:\s+|(?=\[))(.+)/.exec(line)
+        const previous = blocks.at(-1)
+        const adjacent = i > 0 && lines[i - 1].trim()
+        if (item) {
+          const tag = item[2] ? 'ol' : 'ul'
+          // Match the checklist syntax accepted by openspec.js, excluding Markdown links.
+          const check = /^\[\s*([^\]\s]?)\s*\](?![([])\s*/.exec(item[3])
+          const indent = Math.min(6, lines[i].search(/\S/) / 2)
+          if (!adjacent || previous?.tag !== tag) blocks.push({ tag, start: item[2] && Number(item[2]), items: [] })
+          const checked = check ? /^x$/i.test(check[1]) : undefined
+          blocks.at(-1).items.push({ indent, checked,
+            text: check && (!check[1] || checked) ? item[3].slice(check[0].length) : item[3] })
+          continue
+        }
+        const quote = line.startsWith('>')
+        const tag = quote ? 'blockquote' : 'p'
+        const content = quote ? line.slice(1).trim() : line
+        if (adjacent && previous?.tag === tag) previous.text += '\n' + content
+        else if (adjacent && previous?.items && !quote && /^\s/.test(lines[i])) previous.items.at(-1).text += '\n' + content
+        else blocks.push({ tag, text: content })
+      }
+      return blocks
+    }
+
+    function markdownBlock(block, key) {
+      const inline = text => inlineParts(text).map((part, i) =>
+        typeof part === 'string' ? part : h(part.tag, { key: i }, part.text))
+      if (block.tag === 'hr') return h('hr', { key })
+      if (block.tag === 'pre') return h('pre', { key }, h('code', null, block.text))
+      if (block.tag === 'table') {
+        const cells = (tag, row) => row.map((cell, i) => h(tag, { key: i }, inline(cell)))
+        return h('div', { className: 'tb-table', key }, h('table', null,
+          h('thead', null, h('tr', null, cells('th', block.headers))),
+          h('tbody', null, block.rows.map((row, i) => h('tr', { key: i }, cells('td', row))))))
+      }
+      if (block.items) return h(block.tag, { key, start: block.start }, block.items.map((item, i) =>
+        h('li', { key: i, style: { marginInlineStart: item.indent + 'em' }, 'data-checked': item.checked },
+          item.checked !== undefined && h('input', { type: 'checkbox', checked: item.checked, disabled: true, 'aria-label': item.text }),
+          inline(item.text))))
+      return h(block.tag, { key }, inline(block.text))
+    }
+
     // Only the Change checklist determines its lane. Archiving is a separate OpenSpec operation.
     function phaseOf({ done, total }) {
       if (!total) return 'planning'
@@ -356,13 +454,35 @@ window.__ModuleLoader__.load({
           return () => { live = false }
         }, [task.workspaceId, task.changeId, task.kind])
         const selected = files?.find(file => file.name === name) || files?.[0]
+        const [raw, setRaw] = useState(false)
+        const reader = useRef(null)
+        const position = useRef(0)
+        function switchMode(mode) {
+          const el = reader.current
+          position.current = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
+          setRaw(mode)
+        }
+        useLayoutEffect(() => {
+          const el = reader.current
+          if (el) el.scrollTop = position.current * (el.scrollHeight - el.clientHeight)
+        }, [raw])
+        const preview = React.useMemo(() => selected && !raw && documentBlocks(selected.text).map(markdownBlock),
+          [selected, raw])
         return h(React.Fragment, null,
           selected ? h(React.Fragment, null,
-            h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => setName(e.target.value) },
-              files.map(file => h('option', { key: file.name, value: file.name }, file.name))),
-            h('pre', { className: 'tb-doc' }, selected.text))
+            h('div', { className: 'tb-switch tb-doc-tools' },
+              h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => setName(e.target.value) },
+                files.map(file => h('option', { key: file.name, value: file.name }, file.name))),
+              h('div', { role: 'group', 'aria-label': t('viewMode') }, [false, true].map(mode =>
+                h('button', { key: String(mode), type: 'button', 'aria-pressed': mode === raw,
+                  onClick: () => switchMode(mode) }, t(mode ? 'source' : 'preview'))))),
+            h('div', { className: 'tb-doc', tabIndex: 0, role: 'region', 'aria-label': selected.name,
+              key: selected.name, ref: reader },
+              !selected.text.trim() ? h('p', null, t('emptyFile')) :
+                raw ? h('pre', { className: 'tb-source' }, selected.text) :
+                  h('article', { className: 'tb-markdown' }, preview)))
             : h('p', null, t(problem ? (Object.hasOwn(labels, problem) ? problem : 'error') : files ? 'noFiles' : 'loading')),
-          h('footer', null, button(t('back'), back)))
+          h('footer', null, selected && h('small', { className: 'tb-readonly' }, t('readOnly')), button(t('back'), back)))
       }
 
       function Progress({ task }) {
@@ -741,7 +861,6 @@ window.__ModuleLoader__.load({
   border-radius: var(--dsw-radius-panel, 28px); box-shadow: var(--dsw-elevation-prominent);
   background: var(--tb-surface); color: var(--tb-text); font: inherit; font-size: 14px; line-height: 22px;
 }
-.tb-modal:has(.tb-doc) { width: min(760px, calc(100vw - 48px)); }
 .tb-modal::backdrop {
   inset: var(--dsh-frame-chrome-top, 0px) 0 0;
   background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur);
@@ -816,7 +935,42 @@ window.__ModuleLoader__.load({
 .tb-progress progress { flex: 1; min-width: 60px; height: 6px; border: 0; appearance: none; }
 .tb-progress progress::-webkit-progress-bar { background: var(--tb-hover); border-radius: 6px; }
 .tb-progress progress::-webkit-progress-value { background: var(--tb-accent); border-radius: 6px; }
-.tb-doc { max-height: 52vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.tb-modal:has(.tb-doc) { width: min(860px, calc(100vw - 48px)); }
+.tb-doc-tools select { flex: 1 1 200px; }
+.tb-doc-tools [role=group] { display: flex; gap: 2px; padding: 2px; background: var(--tb-hover); border-radius: 10px; }
+.tb-doc-tools button { font-size: 13px; padding: 4px 12px; }
+.tb-doc-tools button[aria-pressed=true] { background: var(--tb-surface); }
+.tb-readonly { margin-inline-end: auto; }
+.tb-doc {
+  max-height: min(64dvh, calc(100dvh - 248px)); min-height: 90px; overflow: auto; overscroll-behavior: contain;
+  padding: 8px 12px 8px 4px; user-select: text; cursor: text; overflow-wrap: anywhere; line-height: 1.75;
+}
+.tb-doc :is(code,pre) { font: 13px/1.65 ui-monospace, Consolas, monospace; tab-size: 4; }
+.tb-doc .tb-source { margin: 0; white-space: pre-wrap; }
+.tb-markdown > * { margin: 0 0 12px; }
+.tb-markdown :is(h1,h2,h3,h4,h5,h6) { color: var(--tb-text); font-size: 15px; font-weight: 600; margin: 22px 0 10px; line-height: 1.45; }
+.tb-markdown h1 { font-size: 22px; }
+.tb-markdown h2 { font-size: 17px; border-bottom: 1px solid var(--tb-line); padding-bottom: 6px; }
+.tb-markdown > :first-child { margin-top: 0; }
+.tb-markdown p { color: inherit; white-space: pre-line; }
+.tb-markdown blockquote { border-inline-start: 3px solid var(--tb-line); padding-inline-start: 12px; color: var(--tb-sub); white-space: pre-line; }
+.tb-markdown hr { border: 0; border-top: 1px solid var(--tb-line); }
+.tb-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
+.tb-markdown ul { list-style: disc; }
+.tb-markdown ol { list-style: decimal; }
+.tb-markdown li { margin: 7px 0; white-space: pre-line; }
+.tb-markdown li[data-checked] { position: relative; list-style: none; }
+.tb-markdown li[data-checked=true] { color: var(--tb-sub); }
+.tb-markdown li input[type=checkbox] {
+  position: absolute; inset-inline-start: -1.5em; top: .33em; margin: 0; padding: 0; width: 14px; height: 14px;
+  appearance: auto; accent-color: var(--tb-accent); opacity: 1;
+}
+.tb-markdown :not(pre) > code { border-radius: 5px; background: var(--tb-hover); padding: 2px 4px; }
+.tb-markdown pre { background: var(--tb-hover); padding: 12px; border-radius: 10px; overflow: auto; white-space: pre; }
+.tb-table { overflow: auto; }
+.tb-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tb-table :is(th,td) { min-width: 6em; border: 1px solid var(--tb-line); padding: 5px 10px; text-align: start; }
+.tb-table th { background: var(--tb-hover); }
 .tb-records { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .tb-records button { display: flex; gap: 12px; text-align: start; flex-wrap: wrap; overflow-wrap: anywhere; }
 .tb-records span { margin-left: auto; color: var(--tb-accent); }
@@ -824,7 +978,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves', 'contextMenus'],
       apply: install,
-      __test: { phaseOf, activityOf, link, unlink, withMember, memberOf, controller, CSS },
+      __test: { documentBlocks, inlineParts, phaseOf, activityOf, link, unlink, withMember, memberOf, controller, CSS },
     }
   },
 })
