@@ -727,8 +727,8 @@ test('session metadata shares one read, follows assignments, and never opens the
   assert.equal(row('dev'), null)
   const dispose = subscribe(() => {})
   const panel = registry.entries.get('sidebar.right.pane.tab').fn
-  function progress(sessionId) {
-    const tree = panel({ sessionId, t: key => key, useProjection: () => ({ enabled: true, members: {}, posts: [] }) })
+  function progress(sessionId, title) {
+    const tree = panel({ sessionId, t: key => key, useProjection: () => ({ enabled: true, title, members: {}, posts: [] }) })
     const summary = tree.children.find(n => n?.props?.className === 'spec-swarm-head')
       .children.find(n => typeof n?.type === 'function')
     return summary.type(summary.props)
@@ -753,7 +753,15 @@ test('session metadata shares one read, follows assignments, and never opens the
   await events.get('focus')()
   assert.equal(row('dev').props.title, 'add-import · Import · Manager · 20/69')
   assert.deepEqual(row('dev').children.at(-1).children, ['20/69'])
-  const header = progress('dev')
+  const header = progress('dev', 'Import team')
+  assert.equal(header.children[0].children[0].children[0], 'add-import')
+  assert.equal(header.children[0].children[1].children[0], 'implementing')
+  for (const title of ['add-import', '  add-import  ']) {
+    const compact = progress('dev', title)
+    assert.equal(compact.children.some(n => n?.props?.className === 'tb-swarm-heading'), false)
+    assert.match(compact.children[2].children[0], /^implementing · /)
+    assert.equal(compact.children[1].children[1].children[0], '20/69 · 29%')
+  }
   const button = header.children.find(n => n?.type === 'button')
   assert.equal(button.props['aria-haspopup'], 'dialog')
   assert.equal(button.children[1].children[0], '20/69 · 29%')

@@ -1889,7 +1889,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'spec-swarm-badge' },
                   h('span', { className: 'spec-swarm-dot', 'aria-hidden': true }),
                   swarm?.enabled ? t('on') : t('off'))),
-              swarm?.enabled && SwarmProgress && h(SwarmProgress, { key: sessionId, sessionId, members }),
+              swarm?.enabled && SwarmProgress && h(SwarmProgress, { key: sessionId, sessionId, members, teamTitle: swarm.title }),
               swarm?.defaultWorktree && h('div', { className: 'spec-swarm-stats' },
                 swarm?.defaultWorktree && h('span', { className: 'spec-swarm-chip' }, t('worktree')))),
             h('div', { className: 'spec-swarm-tabs' },
@@ -2577,7 +2577,7 @@ window.__ModuleLoader__.load({
       const metadata = sessionMetaStore()
       if (ctx.inject) specSwarmClient(require, SwarmProgress).apply(ctx)
 
-      function SwarmProgress({ sessionId, members }) {
+      function SwarmProgress({ sessionId, members, teamTitle }) {
         const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
         const { counts, link, phase, remaining, percent } = swarmOverview(links, members)
         const [opened, setOpened] = useState(null)
@@ -2587,10 +2587,12 @@ window.__ModuleLoader__.load({
           paused: 'pausedCount', stopped: 'stoppedCount' })
           .filter(([state]) => counts[state] || state === 'working' || state === 'waiting')
           .map(([state, label]) => counts[state] + ' ' + t(label))
+        const sameTitle = link && teamTitle?.trim() === link.changeId
+        if (sameTitle) stats.unshift(t(phase))
         if (link && percent !== null) stats.push(remaining + ' ' + t('remainingCount'))
         const caption = remaining ? t('openChecklist') : t('allChecked')
         return h('div', { className: 'tb-swarm-summary' },
-          link && h('div', { className: 'tb-swarm-heading' },
+          link && !sameTitle && h('div', { className: 'tb-swarm-heading' },
             h('strong', { title: link.changeId, dir: 'ltr' }, link.changeId),
             h('span', null, t(phase))),
           link && percent !== null && h('button', { type: 'button', className: 'tb-swarm-meter',
