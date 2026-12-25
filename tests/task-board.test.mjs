@@ -643,25 +643,22 @@ function route(storageDomain, systemPrompt, workspaceRegistry) {
   }
 }
 
-test('Swarm shows checklist progress independently of Worker counts and rejects ambiguous bindings', () => {
-  const { swarmOverview } = plugin.__test
-  const members = ['working', 'working', 'waiting', 'stopped', 'paused', 'killed']
-    .map(state => ({ state, changeId: state === 'killed' ? 'old' : 'demo' }))
-  const link = { workspaceId: 'w', changeId: 'demo', progress: { done: 53, total: 69 } }
-  assert.deepEqual(swarmOverview([link], members), {
-    link, counts: { working: 2, waiting: 1, paused: 1, stopped: 1 },
-    phase: 'implementing', percent: 77, remaining: 16,
-  })
+test('session progress requires one current Manager binding, independent of Swarm', () => {
+  const { sessionChange, swarmStats } = plugin.__test
+  const members = ['working', 'working', 'waiting', 'stopped', 'paused', 'killed'].map(state => ({ state }))
+  assert.equal(swarmStats(members, k => k), '2 runningCount · 1 waitingCount · 1 pausedCount · 1 stoppedCount')
+  const link = { workspaceId: 'w', role: 'Manager', changeId: 'demo', progress: { done: 53, total: 69 } }
+  assert.deepEqual(sessionChange([link], 'w'), { link, phase: 'implementing', percent: 77, remaining: 16 })
   for (const [done, total, phase, percent] of [
     [0, 0, 'planning', null], [0, 8, 'ready', 0], [999, 1000, 'implementing', 99], [8, 8, 'toArchive', 100],
   ]) {
-    const summary = swarmOverview([{ ...link, progress: { done, total } }], members)
+    const summary = sessionChange([{ ...link, progress: { done, total } }], 'w')
     assert.equal(summary.phase, phase)
     assert.equal(summary.percent, percent)
   }
-  for (const links of [undefined, [], [link, link], [{ ...link, changeId: 'other' }],
-    [{ ...link, progress: undefined }], [{ ...link, progress: { done: 2, total: 1 } }]]) {
-    assert.equal(swarmOverview(links, members).link, undefined)
+  for (const links of [undefined, [], [link, link], [{ ...link, workspaceId: 'other' }],
+    [{ ...link, role: 'Tester' }], [{ ...link, progress: undefined }], [{ ...link, progress: { done: 2, total: 1 } }]]) {
+    assert.equal(sessionChange(links, 'w'), undefined)
   }
 })
 
@@ -727,19 +724,35 @@ test('session metadata shares one read, follows assignments, and never opens the
   assert.equal(row('dev'), null)
   const dispose = subscribe(() => {})
   const panel = registry.entries.get('sidebar.right.pane.tab').fn
-  function progress(sessionId, title) {
-    const tree = panel({ sessionId, t: key => key, useProjection: () => ({ enabled: true, title, members: {}, posts: [] }) })
-    const summary = tree.children.find(n => n?.props?.className === 'spec-swarm-head')
-      .children.find(n => typeof n?.type === 'function')
-    return summary.type(summary.props)
+  const section = registry.entries.get('conversation.session.panel.section')
+  const phase = registry.entries.get('conversation.session.panel.section.actions')
+  assert.equal(section.options.label(), 'OpenSpec')
+  assert.equal(section.options.order, 210)
+  assert.equal(phase.options.key, section.options.id)
+  function context(sessionId, workspaceId = 'w', archived = false) {
+    const props = { sessionId, useWorkspaces: read => read({
+      items: [{ workspaceId, sessionIds: [sessionId] }], archivedSessionIds: archived ? [sessionId] : [],
+    }) }
+    const body = section.fn(props)
+    const label = phase.fn(props)
+    if (!body) {
+      assert.equal(label, null)
+      return null
+    }
+    return { label: label.children[0], body: body.type(body.props) }
   }
   const shared = subscribe
-  progress('dev')
+  assert.equal(context('dev'), null)
   assert.equal(subscribe, shared)
   const other = subscribe(() => {})
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls, [{ action: 'sessionMeta' }])
   assert.equal(row('dev').props.title, 'add-import · Import · Manager')
+  assert.equal(context('dev').label, 'planning')
+  assert.equal(context('dev').body.children[1], false)
+  assert.equal(context('dev', 'moved'), null)
+  assert.equal(context('dev', 'w', true), null)
+  assert.equal(context('other'), null)
   assert.equal(row('test'), null)
   assert.equal(row('dev', 'moved'), null)
   assert.equal(row('unlinked'), null)
@@ -747,26 +760,28 @@ test('session metadata shares one read, follows assignments, and never opens the
   await events.get('focus')()
   assert.equal(row('dev').props.title, 'add-import · Import · Manager\nsecond · Second · Tester')
   assert.deepEqual(row('dev').children[2].children, ['+1'])
+  assert.equal(context('dev'), null)
   assert.equal(scans, 0)
 
   response = { links: [{ ...first.links[0], progress: { done: 20, total: 69 } }] }
   await events.get('focus')()
   assert.equal(row('dev').props.title, 'add-import · Import · Manager · 20/69')
   assert.deepEqual(row('dev').children.at(-1).children, ['20/69'])
-  const header = progress('dev', 'Import team')
-  assert.equal(header.children[0].children[0].children[0], 'add-import')
-  assert.equal(header.children[0].children[1].children[0], 'implementing')
-  for (const title of ['add-import', '  add-import  ']) {
-    const compact = progress('dev', title)
-    assert.equal(compact.children.some(n => n?.props?.className === 'tb-swarm-heading'), false)
-    assert.match(compact.children[2].children[0], /^implementing · /)
-    assert.equal(compact.children[1].children[1].children[0], '20/69 · 29%')
+  const { label, body } = context('dev')
+  assert.equal(label, 'implementing')
+  const [name, meter] = body.children
+  assert.equal(name.props['aria-haspopup'], 'dialog')
+  assert.equal(name.children[0].children[0], 'add-import')
+  assert.equal(meter.props['aria-haspopup'], 'dialog')
+  assert.equal(meter.children[1].children[0], '20/69 · 29%')
+  assert.equal(meter.children[2].children[0], '49 remainingCount')
+  for (const enabled of [true, false]) {
+    const swarm = panel({ sessionId: 'dev', t: key => key, useProjection: () =>
+      ({ enabled, title: 'Import team', members: { a: { state: 'working' } }, posts: [] }) })
+    assert.doesNotMatch(JSON.stringify(swarm), /add-import|20\/69|tb-context-meter/)
+    if (enabled) assert.match(JSON.stringify(swarm), /1 runningCount/)
+    assert.equal(context('dev').label, 'implementing')
   }
-  const button = header.children.find(n => n?.type === 'button')
-  assert.equal(button.props['aria-haspopup'], 'dialog')
-  assert.equal(button.children[1].children[0], '20/69 · 29%')
-  assert.match(JSON.stringify(header), /49 remainingCount/)
-  assert.doesNotMatch(JSON.stringify(progress('other')), /add-import|20\/69/)
   assert.equal(scans, 0)
 
   const revised = { ...managed.tasks[0], managerId: null }
@@ -778,6 +793,7 @@ test('session metadata shares one read, follows assignments, and never opens the
   browser.hidden = false
   await events.get('visibilitychange')()
   assert.equal(row('dev'), null)
+  assert.equal(context('dev'), null)
   assert.equal(row('review'), null)
   dispose()
   assert.ok(events.has('timer'))

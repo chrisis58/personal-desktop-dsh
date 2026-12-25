@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: '@local/task-board',
   factory(require) {
     // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See spec-swarm/LICENSE.
-    function specSwarmClient(require, SwarmProgress) {
+    function specSwarmClient(require) {
       const { createElement: h, useState, useEffect, useRef } = require('react');
       const swarmStyles = `
 .spec-swarm-ui-dock { box-sizing:border-box; width:calc(100% - var(--dsh-composer-side-clearance, 16px) * 2 - var(--dsh-composer-dock-inset, 8px) * 4); max-width:calc(var(--dsh-composer-card-max-width, 780px) - var(--dsh-composer-dock-inset, 8px) * 4); margin:0 auto; display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--dsw-alias-label-primary); font-size:13px; }
@@ -35,8 +35,13 @@ window.__ModuleLoader__.load({
 .spec-swarm-dock-stats { flex:0 0 auto; white-space:nowrap; font-size:12.5px; color:var(--dsw-alias-label-tertiary); }
 .spec-swarm-dot { width:6px; height:6px; border-radius:50%; flex:none; background:#8b5cf6; }
 .spec-swarm-panel { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsw-alias-label-primary); font-size:13px; background:var(--dsw-alias-bg-base); }
-.spec-swarm-head { padding:12px 14px 10px; border-bottom:1px solid var(--dsw-alias-border-l1); display:flex; flex-direction:column; gap:8px; flex:none; }
-.spec-swarm-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.spec-swarm-head { container-type:inline-size; padding:10px 14px; border-bottom:1px solid var(--dsw-alias-border-l1); display:flex; flex-direction:column; gap:8px; flex:none; }
+.spec-swarm-title-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
+.spec-swarm-title-row > .spec-swarm-title { flex:1; }
+.spec-swarm-title-row > .spec-swarm-badge { order:1; }
+@container (max-width: 440px) {
+  .spec-swarm-title-row > .spec-swarm-stats { order:2; flex-basis:100%; }
+}
 .spec-swarm-title { font-size:14px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .spec-swarm-stats { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:11.5px; color:var(--dsw-alias-label-secondary); }
 .spec-swarm-chip { padding:1px 7px; border-radius:999px; background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.08)); font-variant-numeric:tabular-nums; }
@@ -165,6 +170,7 @@ window.__ModuleLoader__.load({
         error: 'Error',
         running: 'Running…',
         working: 'working',
+        runningCount: 'working', waitingCount: 'waiting', pausedCount: 'paused', stoppedCount: 'stopped',
         members: 'members',
         posts: 'posts',
         board: 'Board',
@@ -236,6 +242,7 @@ window.__ModuleLoader__.load({
         error: '错误',
         running: '执行中…',
         working: '执行中',
+        runningCount: '人执行中', waitingCount: '人等待', pausedCount: '人暂停', stoppedCount: '人已停止',
         members: '成员',
         posts: '消息',
         board: '消息板',
@@ -1886,12 +1893,12 @@ window.__ModuleLoader__.load({
             h('div', { className: 'spec-swarm-head' },
               h('div', { className: 'spec-swarm-title-row' },
                 h('span', { className: 'spec-swarm-title', title: swarm?.title || t('panelTitle') }, swarm?.title || t('panelTitle')),
+                (swarm?.enabled || swarm?.defaultWorktree) && h('div', { className: 'spec-swarm-stats' },
+                  swarm.enabled && swarmStats(members, t),
+                  swarm.defaultWorktree && h('span', { className: 'spec-swarm-chip' }, t('worktree'))),
                 h('span', { className: 'spec-swarm-badge' },
                   h('span', { className: 'spec-swarm-dot', 'aria-hidden': true }),
-                  swarm?.enabled ? t('on') : t('off'))),
-              swarm?.enabled && SwarmProgress && h(SwarmProgress, { key: sessionId, sessionId, members, teamTitle: swarm.title }),
-              swarm?.defaultWorktree && h('div', { className: 'spec-swarm-stats' },
-                swarm?.defaultWorktree && h('span', { className: 'spec-swarm-chip' }, t('worktree')))),
+                  swarm?.enabled ? t('on') : t('off')))),
             h('div', { className: 'spec-swarm-tabs' },
               h('div', { className: 'spec-swarm-tabs-left', role: 'tablist' },
                 ['board', 'members', 'graph'].map((tabKey) => h('button', {
@@ -2138,8 +2145,6 @@ window.__ModuleLoader__.load({
       showPreview: ['显示 Markdown 预览', 'Show Markdown preview'],
       readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
       swarmRunning: ['执行中', 'working'],
-      runningCount: ['人执行中', 'working'], waitingCount: ['人等待', 'waiting'],
-      pausedCount: ['人暂停', 'paused'], stoppedCount: ['人已停止', 'stopped'],
       remainingCount: ['项未完成', 'remaining'],
       openChecklist: ['查看未完成清单', 'View outstanding tasks'],
       allChecked: ['查看清单', 'View checklist'],
@@ -2459,22 +2464,23 @@ window.__ModuleLoader__.load({
       return { subscribe, get: id => index.get(id) }
     }
 
-    function swarmOverview(links, members) {
+    function swarmStats(members, t) {
       const counts = { working: 0, waiting: 0, paused: 0, stopped: 0 }
-      const changes = new Set()
       for (const member of members) {
-        if (!Object.hasOwn(counts, member.state)) continue
-        counts[member.state]++
-        if (member.changeId) changes.add(member.changeId)
+        if (Object.hasOwn(counts, member.state)) counts[member.state]++
       }
-      // Never infer a workspace or a document path from the team title or a former member.
+      return Object.entries({ working: 'runningCount', waiting: 'waitingCount',
+        paused: 'pausedCount', stopped: 'stoppedCount' })
+        .filter(([state]) => counts[state] || state === 'working' || state === 'waiting')
+        .map(([state, label]) => counts[state] + ' ' + t(label)).join(' · ')
+    }
+
+    function sessionChange(links, workspaceId) {
       const link = links?.length === 1 ? links[0] : undefined
-      if (!link?.workspaceId || !link.changeId || (changes.size && (changes.size !== 1 || !changes.has(link.changeId)))) {
-        return { counts }
-      }
+      if (!workspaceId || link?.workspaceId !== workspaceId || !link.changeId || link.role !== 'Manager') return
       const { done, total } = link.progress || {}
-      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done > total) return { counts }
-      return { counts, link, phase: phaseOf(link.progress), remaining: total - done,
+      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done > total) return
+      return { link, phase: phaseOf(link.progress), remaining: total - done,
         percent: total ? Math.min(done === total ? 100 : 99, Math.round(done * 100 / total)) : null }
     }
 
@@ -2575,37 +2581,50 @@ window.__ModuleLoader__.load({
       }
 
       const metadata = sessionMetaStore()
-      if (ctx.inject) specSwarmClient(require, SwarmProgress).apply(ctx)
+      if (ctx.inject) specSwarmClient(require).apply(ctx)
 
-      function SwarmProgress({ sessionId, members, teamTitle }) {
+      // Both the heading and body use the same read as Thread Shelves. The
+      // current session's workspace must agree with the saved Manager binding.
+      function useSessionChange({ sessionId, useWorkspaces }) {
         const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
-        const { counts, link, phase, remaining, percent } = swarmOverview(links, members)
-        const [opened, setOpened] = useState(null)
-        const identity = link && JSON.stringify([link.workspaceId, link.changeId])
-        const close = () => setOpened(null)
-        const stats = Object.entries({ working: 'runningCount', waiting: 'waitingCount',
-          paused: 'pausedCount', stopped: 'stoppedCount' })
-          .filter(([state]) => counts[state] || state === 'working' || state === 'waiting')
-          .map(([state, label]) => counts[state] + ' ' + t(label))
-        const sameTitle = link && teamTitle?.trim() === link.changeId
-        if (sameTitle) stats.unshift(t(phase))
-        if (link && percent !== null) stats.push(remaining + ' ' + t('remainingCount'))
+        const workspaceId = useWorkspaces(snapshot => snapshot.archivedSessionIds?.includes(sessionId)
+          ? undefined : snapshot.items.find(item => item.sessionIds.includes(sessionId))?.workspaceId)
+        return sessionChange(links, workspaceId)
+      }
+
+      function ChangePhase(props) {
+        const change = useSessionChange(props)
+        return change ? h('span', { className: 'tb-context-phase' }, t(change.phase)) : null
+      }
+
+      function ChangeSection(props) {
+        const change = useSessionChange(props)
+        if (!change) return null
+        const { workspaceId, changeId } = change.link
+        return h(ChangeContext, { key: JSON.stringify([props.sessionId, workspaceId, changeId]), ...change })
+      }
+
+      function ChangeContext({ link, remaining, percent }) {
+        const [file, setFile] = useState(null)
+        const close = () => setFile(null)
+        const { done, total } = link.progress
         const caption = remaining ? t('openChecklist') : t('allChecked')
-        return h('div', { className: 'tb-swarm-summary' },
-          link && !sameTitle && h('div', { className: 'tb-swarm-heading' },
-            h('strong', { title: link.changeId, dir: 'ltr' }, link.changeId),
-            h('span', null, t(phase))),
-          link && percent !== null && h('button', { type: 'button', className: 'tb-swarm-meter',
-            title: caption, 'aria-haspopup': 'dialog', 'aria-label': caption + ' · ' + link.progress.done + '/' + link.progress.total,
-            onClick: () => setOpened(identity) },
-            h('progress', { value: link.progress.done, max: link.progress.total, 'aria-label': t('checklist') }),
-            h('span', null, link.progress.done + '/' + link.progress.total + ' · ' + percent + '%'),
+        return h('div', { className: 'tb-context' },
+          h('button', { type: 'button', className: 'tb-context-name', title: link.changeId,
+            'aria-label': t('files') + ' · ' + link.changeId, 'aria-haspopup': 'dialog',
+            onClick: () => setFile('proposal.md') },
+            h('span', { dir: 'ltr' }, link.changeId),
             h('span', { 'aria-hidden': true }, '›')),
-          h('div', { className: 'spec-swarm-stats' }, stats.join(' · ')),
-          link && opened === identity && h('div', { className: 'tb-root' },
+          percent !== null && h('button', { type: 'button', className: 'tb-context-meter',
+            title: caption, 'aria-haspopup': 'dialog', 'aria-label': caption + ' · ' + done + '/' + total,
+            onClick: () => setFile('tasks.md') },
+            h('progress', { value: done, max: total, 'aria-label': t('checklist') }),
+            h('span', null, done + '/' + total + ' · ' + percent + '%'),
+            h('span', { className: 'tb-context-caption' }, remaining ? remaining + ' ' + t('remainingCount') : t('complete'))),
+          file && h('div', { className: 'tb-root' },
             h(Modal, { title: t('files') + ' · ' + link.changeId, close },
               h('div', { className: 'tb-reader' },
-                h(Documents, { task: link, back: close, initialPending: remaining > 0 })))))
+                h(Documents, { task: link, back: close, initialFile: file, initialPending: file === 'tasks.md' && remaining > 0 })))))
       }
 
       function SessionMeta({ sessionId, workspaceId }) {
@@ -2743,9 +2762,9 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function Documents({ task, back, initialPending = false }) {
+      function Documents({ task, back, initialFile = '', initialPending = false }) {
         const [files, setFiles] = useState(null)
-        const [name, setName] = useState('')
+        const [name, setName] = useState(initialFile)
         const [problem, setProblem] = useState('')
         useEffect(() => {
           let live = true
@@ -3107,6 +3126,9 @@ window.__ModuleLoader__.load({
       }
 
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
+      // DSH orders Subagents at 200 and sidechat at 220. User reordering wins.
+      slot({ name: 'conversation.session.panel.section', id: 'spec-board', order: 210, label: () => 'OpenSpec' }, ChangeSection)
+      slot({ name: 'conversation.session.panel.section.actions', key: 'spec-board' }, ChangePhase)
       // A marketplace update can activate one bundle before its companion.
       const ready = typeof ctx.threadShelves.useWorkspaceList === 'function'
         && typeof ctx.threadShelves.useCatalog === 'function'
@@ -3154,20 +3176,22 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
   color: var(--dsw-alias-label-secondary, inherit);
 }
-.tb-swarm-summary > .tb-root { height: 0; }
-.tb-swarm-summary { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-variant-numeric: tabular-nums; }
-.tb-swarm-heading, .tb-swarm-meter { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.tb-swarm-heading strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tb-swarm-heading span { color: var(--dsw-alias-label-secondary); flex: none; }
-.tb-swarm-meter {
-  background: transparent; border: 0; padding: 3px 0; color: inherit; font-family: inherit;
-  cursor: pointer; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums;
+.tb-context-phase, .tb-context-caption { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.tb-context { min-width: 0; font-variant-numeric: tabular-nums; }
+.tb-context > button {
+  display: flex; align-items: center; gap: 4px 8px; width: 100%; box-sizing: border-box;
+  padding: 4px 6px; background: transparent; border: 0; color: inherit; font: inherit;
+  text-align: start; cursor: pointer; border-radius: var(--dsw-radius-sm, 6px);
 }
-.tb-swarm-meter:is(:hover,:focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
-.tb-swarm-meter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); }
-.tb-swarm-meter progress { flex: 1; min-width: 0; height: 6px; appearance: none; border: none; }
-.tb-swarm-meter progress::-webkit-progress-bar { border-radius: 6px; background: var(--dsw-alias-interactive-bg-hover, #8883); }
-.tb-swarm-meter progress::-webkit-progress-value { border-radius: 6px; background: var(--dsw-alias-state-business-primary, #4585ee); }
+.tb-context > button:is(:hover,:focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+.tb-context > button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); }
+.tb-context-name span:first-child { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.tb-context-name span:last-child { color: var(--dsw-alias-label-secondary); }
+.tb-context > .tb-context-meter { display: grid; grid-template-columns: minmax(0,1fr) auto; font-size: 12px; }
+.tb-context-caption { grid-column: 1 / -1; }
+.tb-context-meter progress { width: 100%; min-width: 0; height: 6px; appearance: none; border: none; }
+.tb-context-meter progress::-webkit-progress-bar { border-radius: 6px; background: var(--dsw-alias-interactive-bg-hover, #8883); }
+.tb-context-meter progress::-webkit-progress-value { border-radius: 6px; background: var(--dsw-alias-state-business-primary, #4585ee); }
 .tb-root {
   --tb-text: var(--dsw-alias-label-primary);
   --tb-sub: var(--dsw-alias-label-secondary);
@@ -3440,7 +3464,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
       apply: install,
-      __test: { specSwarmClient, swarmOverview, latestReports, relativeAge, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
+      __test: { specSwarmClient, swarmStats, sessionChange, latestReports, relativeAge, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
     }
   },
 })
