@@ -1976,6 +1976,7 @@ window.__ModuleLoader__.load({
                               }, t('kill')))),
                           h('div', { className: 'spec-swarm-sub' },
                             `${formatShortRoute(m.model)} · ${m.workspace}${m.worktreeBranch ? ` (${m.worktreeBranch})` : ''} · @${m.parent}`),
+                          m.brief && h('div', { className: 'spec-swarm-sub', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, m.brief),
                           renderLiveDisclosure(m.name, latestLiveByAuthor.get(m.name)))),
                         h('div', { key: 'coordinator', className: 'spec-swarm-row' },
                           h('div', { className: 'spec-swarm-row-main' },
@@ -2078,7 +2079,7 @@ window.__ModuleLoader__.load({
       openDraft: ['打开 Spec Manager', 'Open Spec Manager'], manager: ['新建 Spec Manager', 'New manager session'],
       exploreHelp: ['先在管理会话中讨论需求，确认后由 Spec Manager 创建变更。草稿不会自动发送。', 'Discuss the proposal in a new Spec Manager session, then confirm creation. The draft stays unsent.'],
       requirement: ['需求描述', 'Request'], draftError: ['提案草稿未能打开，需求已保留。请检查 Spec Manager 是否可用。', 'Could not open the draft. Your request is preserved. Check that Spec Manager is available.'],
-      explorePrompt: ['请按 OpenSpec explore 工作流探索以下需求。先分析代码、澄清范围和验收标准，等我确认后再创建 Change，暂不修改文件。', 'Use OpenSpec explore to investigate the following request. Clarify scope and acceptance criteria. Wait for confirmation before creating a change or editing files.'],
+      explorePrompt: ['请用 openspec-explore 只读分析以下需求，澄清范围和验收标准。等我确认后再用 openspec-propose 创建 Change。', 'Use openspec-explore for this request and openspec-propose after approval. Clarify scope and acceptance criteria. Wait for confirmation before creating a change or editing files.'],
       slugHint: ['以小写字母开头，用短横线分词，如 add-excel-import', 'Lowercase kebab-case, e.g. add-excel-import'],
       writes: ['仅新建 spec-driven 变更目录、.openspec.yaml 和 proposal.md 草稿。缺少的 OpenSpec 基础目录会一并创建。', 'Creates a spec-driven change with .openspec.yaml and a proposal.md draft, including missing OpenSpec directories.'],
       selectChange: ['选择此工作区中尚未绑定协作信息的变更。原有会话保留在历史记录中。', 'Pick a change in this workspace without an existing binding. Earlier sessions remain in history.'],
@@ -2096,6 +2097,25 @@ window.__ModuleLoader__.load({
       swarmRunning: ['执行中', 'working'],
       planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
       implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
+      specs: ['规格', 'Specs'], items: ['任务', 'Tasks'], left: ['剩余', 'Left'], complete: ['清单已完成', 'Checklist complete'],
+      proposal: ['提案', 'Proposal'], design: ['设计', 'Design'], tasks: ['清单', 'Checklist'],
+      pendingOnly: ['只看未完成', 'Outstanding only'], noPending: ['没有未完成项', 'No outstanding items'],
+      workflow: ['OpenSpec 工作流', 'OpenSpec workflow'], prepare: ['填入草稿', 'Prepare draft'],
+      newDraft: ['新建 Manager 并填入草稿', 'Create manager with draft'],
+      draftHelp: ['只填入空白草稿，发送前可编辑。', 'Only fills an empty draft. Review before sending.'],
+      busyManager: ['Manager 正忙或不可用。可查看下方提示词。', 'Manager busy or unavailable. You can still read the prompt.'],
+      kept: ['未能填入，已保留原有输入。可展开提示词手动复制。', 'Input unchanged. Expand the prompt to copy it manually.'],
+      updatePlan: ['完善规划', 'Refine plan'], startWork: ['开始实施', 'Start implementation'],
+      continueWork: ['继续实施', 'Continue implementation'], verifyWork: ['验证实现', 'Verify implementation'],
+      strictCheck: ['校验规范', 'Validate spec'], syncSpecs: ['同步规格', 'Sync specs'], archiveChange: ['归档变更', 'Archive change'],
+      exploreChange: ['讨论变更', 'Explore change'],
+      exploreChangeHelp: ['只读梳理范围、疑点和验收标准，不修改文件。', 'Explore scope, open questions and acceptance criteria without editing files.'],
+      updatePlanHelp: ['先检查规划产物，澄清缺口，确认后补齐或修订提案、规格、设计和清单，保留已有进度，不实施代码。', 'Inspect artifacts, clarify gaps and confirm before revising the plan. Preserve checklist progress. Do not implement code.'],
+      applyHelp: ['先重读清单和当前进度，按依赖推进未完成项并验证，完成后更新对应勾选，不自动归档。', 'Read the current checklist and progress. Implement and test outstanding items in dependency order. Mark completed tasks. Do not archive.'],
+      verifyWorkHelp: ['只读核对实现、规格、设计和清单，列出证据、差距及未验证项，不修改文件或归档。', 'Review implementation against specs, design and tasks. Report evidence, gaps and unverified items. Do not edit or archive.'],
+      strictCheckHelp: ['只运行下列规范校验并汇报结果，不改文件。', 'Only run this schema validation and report findings without edits.'],
+      syncSpecsHelp: ['先说明增量规格与主规格的差异和冲突，等我确认再同步，不归档。', 'Explain spec deltas and conflicts first. Wait for my confirmation before syncing. Do not archive.'],
+      archiveChangeHelp: ['先汇报未完成项、验证缺口和规格同步状态，等我明确确认后再归档。', 'Report unfinished tasks, verification gaps and spec sync status first. Wait for my explicit confirmation before archiving.'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
       activity: ['会话动态', 'Sessions'], waiting: ['等待处理', 'Waiting for you'],
       attention: ['需要关注', 'Needs attention'], executing: ['执行中', 'Running'],
@@ -2201,6 +2221,31 @@ window.__ModuleLoader__.load({
       return blocks
     }
 
+    // Keep the original Markdown intact. Only the rendered tasks view is filtered.
+    function taskSections(blocks, pendingOnly) {
+      const sections = []
+      let section
+      for (const block of blocks) {
+        const heading = /^h[1-6]$/.test(block.tag)
+        if (!section || heading) {
+          section = { heading: heading ? block : null, blocks: [], done: 0, total: 0, index: sections.length }
+          sections.push(section)
+        }
+        if (heading) continue
+        for (const item of block.items || []) {
+          if (item.checked === undefined) continue
+          section.total++
+          if (item.checked) section.done++
+        }
+        if (!pendingOnly) section.blocks.push(block)
+        else if (block.items) {
+          const items = block.items.filter(item => item.checked === false)
+          if (items.length) section.blocks.push({ ...block, items })
+        }
+      }
+      return pendingOnly ? sections.filter(s => s.total > s.done) : sections
+    }
+
     function markdownBlock(block, key) {
       const inline = text => inlineParts(text).map((part, i) =>
         typeof part === 'string' ? part : h(part.tag, { key: i }, part.text))
@@ -2224,6 +2269,28 @@ window.__ModuleLoader__.load({
       if (!total) return 'planning'
       if (!done) return 'ready'
       return done === total ? 'toArchive' : 'implementing'
+    }
+
+    const workflows = {
+      exploreChange: 'openspec-explore', updatePlan: 'openspec-update-change',
+      startWork: 'openspec-apply-change', continueWork: 'openspec-apply-change',
+      strictCheck: 'openspec', verifyWork: 'openspec-verify-change',
+      syncSpecs: 'openspec-sync-specs', archiveChange: 'openspec-archive-change',
+    }
+    function recommended(progress) {
+      return { planning: 'updatePlan', ready: 'startWork', implementing: 'continueWork',
+        toArchive: 'verifyWork' }[phaseOf(progress)]
+    }
+    function workflowPrompt(key, changeId, t) {
+      const skill = workflows[key]
+      const help = skill === 'openspec-apply-change' ? 'applyHelp' : key + 'Help'
+      return ['Change: ' + changeId, 'Skill: ' + skill, t(help),
+        key === 'strictCheck' && 'openspec validate ' + changeId + ' --strict'].filter(Boolean).join('\n')
+    }
+    function canDraft(task, rows) {
+      if (!task.managerId) return true
+      const row = localRow(task, rows, task.managerId)
+      return !!row && row.canSettle === true && ['active', 'snoozed', 'settled'].includes(row.state)
     }
 
     function localRow(task, rows, id) {
@@ -2360,7 +2427,18 @@ window.__ModuleLoader__.load({
           scanning = false
         }
       }
-      async function save(action, task, after, createSession = false) {
+      function fillDraft(id, prompt) {
+        const input = ctx.get('conversation')?.input
+        if (!input) throw new Error('Conversation input unavailable')
+        const ref = ctx.sessions.retain(id, { source: 'controllerOperation', facets: { conversation: true } })
+        try {
+          if (input.requestDraftInitialization(ref.binding, { prompt, whenDraftExists: 'keep' }) !== 'applied') {
+            throw new Error('Draft not applied')
+          }
+          ctx.uiWorkspace.openSession(id)
+        } finally { ref.release() }
+      }
+      async function save(action, task, after, createSession = false, prompt) {
         if (view.get().busy) return
         generation++
         view.set({ busy: true, error: '' })
@@ -2372,13 +2450,20 @@ window.__ModuleLoader__.load({
           }
           const result = await send({ action, task })
           view.set({ tasks: result.tasks, projects: result.projects || [], managers: result.managers || [], roleLibrary: result.roleLibrary, loaded: true, busy: false })
+          if (prompt && id) {
+            try { fillDraft(id, prompt) } catch {
+              after(result.id, true)
+              view.set({ error: 'kept' })
+              return
+            }
+          }
           after(result.id)
         } catch (error) {
           view.set({ busy: false, error: createSession ? (id ? 'linkError' : 'createError') :
             Object.hasOwn(labels, error.message) ? error.message : 'error' })
           return
         }
-        if (id) ctx.uiWorkspace.openSession(id)
+        if (id && !prompt) ctx.uiWorkspace.openSession(id)
       }
       async function explore(workspaceId, prompt, close) {
         if (view.get().busy) return
@@ -2386,30 +2471,32 @@ window.__ModuleLoader__.load({
         view.set({ busy: true, error: '' })
         try {
           // startSession can reuse a blank session already bound to another change.
-          const input = ctx.get('conversation')?.input
-          if (!input) throw new Error('Conversation input unavailable')
           const id = await ctx.sessions.create({ workspaceId, agentPreset: 'spec-manager' })
-          const ref = ctx.sessions.retain(id, { source: 'controllerOperation', facets: { conversation: true } })
-          try {
-            if (input.requestDraftInitialization(ref.binding, { prompt, whenDraftExists: 'keep' }) !== 'applied') {
-              throw new Error('Draft not applied')
-            }
-            ctx.uiWorkspace.openSession(id)
-          } finally { ref.release() }
+          fillDraft(id, prompt)
           view.set({ busy: false })
           close()
         } catch {
           view.set({ busy: false, error: 'draftError' })
         }
       }
-      return { view, refresh, save, explore }
+      function prepare(task, rows, prompt, after) {
+        if (view.get().busy || !canDraft(task, rows)) return
+        if (!task.managerId) return save('manage', task, after, true, prompt)
+        try {
+          fillDraft(task.managerId, prompt)
+          after(task.id)
+        } catch {
+          view.set({ error: 'kept' })
+        }
+      }
+      return { view, refresh, save, explore, prepare }
     }
 
     function install(ctx) {
       if (ctx.inject) specSwarmClient(require).apply(ctx)
       ctx.effect(() => ctx.locale.register(PANEL, { zh: dictionary(0), en: dictionary(1) }), 'task-board: labels')
       const t = ctx.locale.bind(PANEL)
-      const { view, refresh, save, explore: openManager } = controller(ctx)
+      const { view, refresh, save, prepare, explore: openManager } = controller(ctx)
       const useView = () => useSyncExternalStore(view.subscribe, view.get)
       const button = (label, onClick, className = '', disabled = false) =>
         h('button', { type: 'button', className, onClick, disabled }, label)
@@ -2426,14 +2513,15 @@ window.__ModuleLoader__.load({
         const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
         const matches = links?.filter(link => link.workspaceId === workspaceId)
         if (!matches?.length) return null
-        const { changeId, role } = matches[0]
-        const title = matches.map(link => [link.changeId, link.title !== link.changeId && link.title, link.role]
+        const { changeId, role, progress } = matches[0]
+        const count = p => p?.total ? p.done + '/' + p.total : ''
+        const title = matches.map(link => [link.changeId, link.title !== link.changeId && link.title, link.role, count(link.progress)]
           .filter(Boolean).join(' · ')).join('\n')
         return h('span', { className: 'tb-session-meta', title },
           h(BoardIcon, { size: 12 }),
           h('span', { className: 'tb-session-change', dir: 'ltr' }, changeId),
           matches.length > 1 && h('span', { className: 'tb-session-more' }, '+' + (matches.length - 1)),
-          role && h('span', { className: 'tb-session-role' }, role))
+          role && h('span', { className: 'tb-session-role' }, count(progress) || role))
       }
 
       const { WorkspaceIcon, useWorkspaceNavigation = items => items } = ctx.threadShelves
@@ -2545,6 +2633,17 @@ window.__ModuleLoader__.load({
           h('button', { className: 'tb-primary', type: 'submit', disabled: !valid }, t(explore ? 'openDraft' : 'new'))))
       }
 
+      function TaskPreview({ blocks, pendingOnly }) {
+        const sections = taskSections(blocks, pendingOnly)
+        if (!sections.length) return h('p', null, t('noPending'))
+        return sections.map(({ heading, blocks, done, total, index }) => {
+          const body = blocks.map(markdownBlock)
+          if (!total || !heading) return h(React.Fragment, { key: index }, heading && markdownBlock(heading, 'title'), body)
+          return h('details', { key: index, open: true, className: 'tb-task-section' },
+            h('summary', null, heading.text, h('small', null, done + ' / ' + total)), body)
+        })
+      }
+
       function Documents({ task, back }) {
         const [files, setFiles] = useState(null)
         const [name, setName] = useState('')
@@ -2560,23 +2659,39 @@ window.__ModuleLoader__.load({
         const selected = files?.find(file => file.name === name) || files?.[0]
         const [raw, setRaw] = useState(false)
         const reader = useRef(null)
-        const position = useRef(0)
-        function togglePreview() {
-          const el = reader.current
-          position.current = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
-          setRaw(value => !value)
-        }
+        const [pending, setPending] = useState(false)
+        const positions = useRef(new Map())
+        const isTasks = selected?.name === 'tasks.md'
+        const pendingOnly = !raw && isTasks && pending
+        const positionKey = JSON.stringify([selected?.name, pendingOnly])
         useLayoutEffect(() => {
           const el = reader.current
-          if (el) el.scrollTop = position.current * (el.scrollHeight - el.clientHeight)
-        }, [raw])
-        const preview = React.useMemo(() => selected && !raw && documentBlocks(selected.text).map(markdownBlock),
-          [selected, raw])
+          if (!el) return
+          el.scrollTop = (positions.current.get(positionKey) || 0) * (el.scrollHeight - el.clientHeight)
+        }, [positionKey, raw])
+        function remember() {
+          const el = reader.current
+          positions.current.set(positionKey, el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight))
+        }
+        function switchFile(file) { remember(); setName(file) }
+        function togglePreview() { remember(); setRaw(value => !value) }
+        const preview = React.useMemo(() => {
+          if (!selected || raw) return null
+          const blocks = documentBlocks(selected.text)
+          return isTasks ? h(TaskPreview, { key: String(pendingOnly), blocks, pendingOnly }) : blocks.map(markdownBlock)
+        }, [selected, raw, pendingOnly, isTasks])
+        const navItem = file => h('button', { type: 'button', key: file.name, title: file.name,
+          'aria-current': selected === file ? 'page' : undefined, onClick: () => switchFile(file.name) },
+          file.name.replace(/^specs\/(.+)\/spec\.md$/, '$1'))
+        const specs = files?.filter(file => file.name.startsWith('specs/')) || []
         return h(React.Fragment, null,
           selected ? h(React.Fragment, null,
             h('div', { className: 'tb-doc-tools' },
-              h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => setName(e.target.value) },
+              h('strong', { title: selected.name }, selected.name),
+              h('select', { value: selected.name, 'aria-label': t('files'), onChange: e => switchFile(e.target.value) },
                 files.map(file => h('option', { key: file.name, value: file.name }, file.name))),
+              isTasks && !raw && h('button', { type: 'button', 'aria-pressed': pending,
+                onClick: () => { remember(); setPending(value => !value) } }, t('pendingOnly')),
               h('button', { type: 'button', 'aria-pressed': !raw, onClick: togglePreview,
                 title: t(raw ? 'showPreview' : 'showSource') },
                 h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -2585,22 +2700,55 @@ window.__ModuleLoader__.load({
                   h('circle', { cx: 12, cy: 12, r: 3 }),
                   raw && h('path', { d: 'M3 3L21 21' })),
                 t('preview'))),
-            h('div', { className: 'tb-doc', tabIndex: 0, role: 'region', 'aria-label': selected.name,
-              key: selected.name, ref: reader },
-              !selected.text.trim() ? h('p', null, t('emptyFile')) :
-                raw ? h('pre', { className: 'tb-source' }, selected.text) :
-                  h('article', { className: 'tb-markdown' }, preview)))
+            h('div', { className: 'tb-doc-layout' },
+              h('nav', { 'aria-label': t('files') },
+                files.filter(file => !file.name.startsWith('specs/')).map(navItem),
+                specs.length > 0 && h('small', null, t('specs') + ' · ' + specs.length),
+                specs.map(navItem)),
+              h('div', { className: 'tb-doc', tabIndex: 0, role: 'region', 'aria-label': selected.name,
+                key: selected.name, ref: reader },
+                !selected.text.trim() ? h('p', null, t('emptyFile')) :
+                  raw ? h('pre', { className: 'tb-source' }, selected.text) :
+                    h('article', { className: 'tb-markdown' }, preview))))
             : h('p', null, t(problem ? (Object.hasOwn(labels, problem) ? problem : 'error') : files ? 'noFiles' : 'loading')),
           h('footer', null, selected && h('small', { className: 'tb-readonly' }, t('readOnly')), button(t('back'), back)))
       }
 
       function Progress({ task }) {
-        if (task.kind !== 'change') return null
         const { done, total } = task.progress
-        if (!total) return h('small', null, t('pending'))
-        return h('div', { className: 'tb-progress' },
+        const { artifacts } = task
+        const phase = phaseOf(task.progress)
+        const specs = artifacts?.specs != null ? t('specs') + ' ' + artifacts.specs : ''
+        if (phase === 'planning') {
+          if (!artifacts) return h('small', null, t('pending'))
+          return h('span', { className: 'tb-artifacts' },
+            ['proposal', 'design', 'tasks'].map(key => h('small', { key, 'data-present': artifacts[key] },
+              (artifacts[key] ? '✓ ' : '– ') + t(key))),
+            specs && h('small', null, specs))
+        }
+        if (phase === 'ready') return h('small', null, [t('items') + ' ' + total, specs].filter(Boolean).join(' · '))
+        if (phase === 'toArchive') return h('small', null,
+          [t('complete') + ' ' + done + '/' + total, specs].filter(Boolean).join(' · '))
+        return h('span', { className: 'tb-progress' },
           h('progress', { max: total, value: done, 'aria-label': t('checklist') }),
-          h('small', null, done + '/' + total))
+          h('small', null, done + '/' + total + ' · ' + t('left') + ' ' + (total - done)))
+      }
+
+      function Workflow({ task, rows, close, detail }) {
+        const [choice, setChoice] = useState('')
+        const key = choice || recommended(task.progress)
+        const prompt = workflowPrompt(key, task.changeId, t)
+        const enabled = canDraft(task, rows)
+        return h('section', { className: 'tb-workflow' },
+          h('h4', null, t('workflow')),
+          h('div', null,
+            h('select', { value: key, 'aria-label': t('workflow'), onChange: e => setChoice(e.target.value) },
+              Object.keys(workflows).filter(k => k !== (task.progress.done ? 'startWork' : 'continueWork'))
+                .map(k => h('option', { value: k, key: k }, t(k)))),
+            button(t(task.managerId ? 'prepare' : 'newDraft'), () =>
+              prepare(task, rows, prompt, (id, failed) => failed ? detail(id) : close()), 'tb-primary', !enabled)),
+          h('details', null, h('summary', null, workflows[key] + ' · ' + t(enabled ? 'draftHelp' : 'busyManager')),
+            h('p', { className: 'tb-notes' }, prompt)))
       }
 
       function History({ task, model, close }) {
@@ -2621,12 +2769,13 @@ window.__ModuleLoader__.load({
             h('p', { className: 'tb-notes' }, task.previousPrompt)))
       }
 
-      function Details({ task, model, go, close }) {
+      function Details({ task, model, go, close, detail }) {
         const available = model.workspaces.some(w => w.workspaceId === task.workspaceId)
         return h(React.Fragment, null,
           h('div', { className: 'tb-change-meta' }, h('small', null, task.changeId),
             h('small', null, t(phaseOf(task.progress))), button(t('files'), () => go('files'))),
           h(Progress, { task }),
+          available && h(Workflow, { key: phaseOf(task.progress), task, rows: model.rows, close, detail }),
           task.summary && h('p', { className: 'tb-notes' }, task.summary),
           task.description && h('p', { className: 'tb-notes' }, task.description),
           task.sharedPrompt?.trim() && h('details', { className: 'tb-shared' },
@@ -2675,13 +2824,17 @@ window.__ModuleLoader__.load({
           'Spec Swarm · ' + working + '/' + members.length + ' ' + t('swarmRunning'))
       }
 
-      function Card({ task, rows, name, open, teams = [] }) {
-        return h('button', { className: 'tb-card', type: 'button', onClick: open },
-          h('small', null, name), h('strong', null, task.title),
-          task.changeId && task.changeId !== task.title && h('small', { title: task.changeId }, task.changeId),
-          (task.summary || task.description) && h('span', { className: 'tb-excerpt' }, task.summary || task.description),
-          h(Progress, { task }),
-          h(Activity, { task, rows }), h(SwarmStatus, { teams, changeId: task.changeId }))
+      function Card({ task, rows, name, open, files, openManager, teams = [] }) {
+        const manager = localRow(task, rows, task.managerId)
+        return h('article', { className: 'tb-card' },
+          h('button', { className: 'tb-card-body', type: 'button', onClick: open },
+            h('small', null, name), h('strong', null, task.title),
+            task.changeId !== task.title && h('small', { title: task.changeId }, task.changeId),
+            (task.summary || task.description) && h('span', { className: 'tb-excerpt' }, task.summary || task.description),
+            h(Progress, { task }),
+            h(Activity, { task, rows }), h(SwarmStatus, { teams, changeId: task.changeId })),
+          h('footer', null, button(t('files'), files),
+            manager && manager.state !== 'archived' && button(t('openDraft'), openManager)))
       }
 
       function CliNotice() {
@@ -2787,7 +2940,7 @@ window.__ModuleLoader__.load({
                 setPage({ mode: 'remove', id: task.id, original: task }), 'tb-remove'),
               button(t('createAndBind'), () => setPage({ mode: 'new', draft: task }), 'tb-primary', !available)))
           }
-          return h(Details, { task, model, close,
+          return h(Details, { task, model, close, detail,
             go: mode => setPage({ mode, id: task.id, original: task,
               draft: mode === 'edit' ? task : undefined }) })
         }
@@ -2809,6 +2962,7 @@ window.__ModuleLoader__.load({
           for (const item of visible) {
             groups[phaseOf(item.progress)].push(h(Card, { key: item.id, task: item, rows: model.rows,
               teams: item.sessionIds.map(id => teams.get(id)).filter(Boolean),
+              files: () => setPage({ mode: 'files', id: item.id }), openManager: () => model.open(item.managerId),
               name: names.get(item.workspaceId) || t('missing'), open: () => detail(item.id) }))
           }
         }
@@ -2845,7 +2999,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'tb-lanes' }, lanes.map(key =>
                 h('section', { key, 'data-phase': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
                   h('div', { className: 'tb-cards' }, groups[key])))),
-          page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') : t(page.mode) },
+          page && h(Modal, { key: page.mode, close, title: page.mode === 'detail' ? task?.title || t('missing') :
+            page.mode === 'files' && task ? t('files') + ' · ' + task.changeId : t(page.mode) },
             alert, busy && h('p', { role: 'status' }, t('saving')),
             page.mode === 'files' && ['change', 'archive'].includes(task?.kind)
               ? h('div', { className: 'tb-reader' }, content())
@@ -2973,7 +3128,22 @@ window.__ModuleLoader__.load({
   display: flex; flex-direction: column; align-items: stretch; text-align: start; gap: 6px;
   width: 100%; background: var(--tb-surface); padding: 12px; border-radius: 10px; margin-bottom: 8px;
 }
-.tb-root .tb-card:enabled:hover { border-color: var(--tb-accent); }
+.tb-card { box-sizing: border-box; border: 1px solid var(--tb-line); }
+.tb-root .tb-card:is(:hover,:focus-within) { border-color: var(--tb-accent); }
+.tb-root .tb-card > button.tb-card-body {
+  display: flex; flex-direction: column; gap: 6px; text-align: start; padding: 0; border: 0; background: transparent;
+}
+.tb-card footer, .tb-artifacts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tb-card footer { justify-content: space-between; }
+.tb-root .tb-card footer button { padding: 3px 6px; font-size: 12px; color: var(--tb-sub); }
+.tb-artifacts small { padding: 1px 5px; background: var(--tb-hover); border-radius: 5px; }
+.tb-artifacts small[data-present=true] { color: var(--tb-text); }
+.tb-modal:has(.tb-workflow) { width: min(640px, calc(100vw - 48px)); }
+.tb-workflow { margin: 14px 0; padding: 12px; border-radius: 12px; background: var(--tb-hover); }
+.tb-workflow > div { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.tb-workflow select { flex: 1 1 160px; }
+.tb-workflow summary { cursor: pointer; font-size: 12px; color: var(--tb-sub); }
+.tb-workflow p { user-select: text; }
 .tb-card strong { font-size: 14px; overflow-wrap: anywhere; }
 .tb-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--tb-sub); }
 .tb-card .tb-activity {
@@ -3000,7 +3170,7 @@ window.__ModuleLoader__.load({
 }
 .tb-modal header { margin-bottom: 12px; }
 .tb-modal > header { margin-bottom: 20px; }
-.tb-modal > header h3 { font-size: 16px; font-weight: 500; line-height: 24px; }
+.tb-modal > header h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 500; line-height: 24px; }
 .tb-modal .tb-cross {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 28px; height: 28px; padding: 0; border: 0; color: var(--tb-sub); border-radius: var(--dsw-radius-sm, 8px);
@@ -3078,7 +3248,7 @@ window.__ModuleLoader__.load({
 /* The dialog owns the height budget. Only the middle row scrolls. */
 .tb-modal[open]:has(> .tb-reader) {
   display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
-  width: min(860px, calc(100vw - 48px)); height: min(86dvh, 900px);
+  width: min(1080px, calc(100vw - 48px)); height: min(88dvh, 960px);
 }
 .tb-modal:has(> .tb-reader) > header { flex: none; margin-bottom: 14px; }
 .tb-reader {
@@ -3086,7 +3256,24 @@ window.__ModuleLoader__.load({
   grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .tb-doc-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
-.tb-doc-tools select { flex: 1 1 0; min-width: 0; }
+.tb-modal .tb-doc-tools select { display: none; flex: 1 1 0; min-width: 0; }
+.tb-doc-tools strong { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.tb-doc-layout { min-height: 0; display: grid; grid-template-columns: 190px minmax(0,1fr); gap: 18px; }
+.tb-doc-layout nav {
+  display: flex; flex-direction: column; gap: 4px; border-inline-end: 1px solid var(--tb-line);
+  overflow: auto; padding-inline-end: 10px;
+}
+.tb-doc-layout nav small { padding: 12px 8px 2px; }
+.tb-doc-layout nav button { text-align: start; overflow-wrap: anywhere; border: 0; flex: none; font-size: 13px; }
+.tb-doc-layout nav button[aria-current] { background: var(--tb-hover); font-weight: 600; }
+.tb-task-section summary { cursor: pointer; font-size: 16px; font-weight: 600; padding: 8px 0; }
+.tb-task-section summary small { margin-inline-start: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 760px) {
+  .tb-doc-layout { grid-template-columns: minmax(0,1fr); }
+  .tb-doc-layout nav, .tb-doc-tools strong { display: none; }
+  .tb-modal .tb-doc-tools select { display: block; }
+  .tb-doc-tools { flex-wrap: wrap; }
+}
 .tb-doc-tools button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
   height: 32px; padding: 0 10px; font-size: 13px; color: var(--tb-sub);
@@ -3140,7 +3327,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
       apply: install,
-      __test: { specSwarmClient, creationModes, documentBlocks, inlineParts, phaseOf, activityOf, controller, CSS },
+      __test: { specSwarmClient, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
     }
   },
 })

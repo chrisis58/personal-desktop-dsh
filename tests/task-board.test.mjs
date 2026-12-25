@@ -84,6 +84,19 @@ test('OpenSpec Markdown separates headings, paragraphs and read-only checklist c
   assert.deepEqual(progress(compact), { done: 1, total: 3 })
 })
 
+test('task preview filters only pending items with original section counts and no Markdown mutation', () => {
+  const { documentBlocks, taskSections } = plugin.__test
+  const blocks = documentBlocks('# Tasks\n## One\n- [x] Done\n- [ ] Pending\n- note\n## Two\n- [X] Checked\n~~~\n- [ ] example\n~~~')
+  const before = structuredClone(blocks)
+  const [section, other] = taskSections(blocks, true)
+  assert.equal(other, undefined)
+  assert.equal(section.heading.text, 'One')
+  assert.deepEqual([section.done, section.total], [1, 2])
+  assert.deepEqual(section.blocks[0].items.map(i => i.text), ['Pending'])
+  assert.equal(taskSections(blocks, false).length, 3)
+  assert.deepEqual(blocks, before)
+})
+
 test('document preview keeps code examples and HTML inert and preserves table columns', () => {
   const { documentBlocks, inlineParts } = plugin.__test
   const raw = '<img src="https://example.org/pixel"> ![alt](file:///secret)'
@@ -302,6 +315,64 @@ test('exploration prepares a fresh Manager draft, releases the reference and nev
   assert.equal(view.get().error, 'draftError')
   assert.equal(view.get().busy, false)
   assert.deepEqual(events.slice(4), ['draft', 'release'])
+})
+
+test('workflow recommendations and prompts cover planning, implementation, validation and archive', () => {
+  const { recommended, workflowPrompt } = plugin.__test
+  const prompt = key => workflowPrompt(key, 'sample-change', key => key)
+  assert.deepEqual([[0, 0], [0, 2], [1, 2], [2, 2]].map(([done, total]) => recommended({ done, total })),
+    ['updatePlan', 'startWork', 'continueWork', 'verifyWork'])
+  assert.match(prompt('updatePlan'), /openspec-update-change/)
+  assert.match(prompt('startWork'), /openspec-apply-change/)
+  assert.match(prompt('verifyWork'), /openspec-verify-change/)
+  assert.match(prompt('strictCheck'), /openspec validate sample-change --strict/)
+  assert.match(prompt('syncSpecs'), /openspec-sync-specs/)
+  assert.match(prompt('archiveChange'), /openspec-archive-change/)
+})
+
+test('workflow drafts never send, replace existing input or touch a busy, missing or moved Manager', async () => {
+  const events = []
+  let outcome = 'preserved'
+  const { prepare, view } = plugin.__test.controller({
+    get: () => ({ input: { requestDraftInitialization(binding, options) {
+      assert.equal(binding.id, 'm')
+      assert.deepEqual(options, { prompt: 'Verify', whenDraftExists: 'keep' })
+      events.push('draft')
+      return outcome
+    } } }),
+    sessions: { retain: id => ({ binding: { id }, release: () => events.push('release') }) },
+    uiWorkspace: { openSession: id => events.push(id) },
+  }, assert.fail)
+  const task = { ...draft, managerId: 'm' }
+  const run = row => prepare(task, new Map([['m', row]]), 'Verify', () => events.push('close'))
+  for (const state of ['working', 'active', 'snoozed', 'archived']) {
+    await run({ workspaceId: 'w', state, canSettle: state === 'archived' })
+  }
+  await run(undefined)
+  await run({ workspaceId: 'other', state: 'active', canSettle: true })
+  assert.deepEqual(events, [])
+  const idle = { workspaceId: 'w', state: 'active', canSettle: true }
+  await run(idle)
+  assert.equal(view.get().error, 'kept')
+  assert.deepEqual(events, ['draft', 'release'])
+  outcome = 'applied'
+  await run(idle)
+  assert.deepEqual(events.slice(2), ['draft', 'm', 'release', 'close'])
+})
+
+test('a fresh workflow drafts only after the Manager binding succeeds', async () => {
+  const events = []
+  const { prepare } = plugin.__test.controller({
+    get: () => ({ input: { requestDraftInitialization() { events.push('draft'); return 'applied' } } }),
+    sessions: { create: () => 'new', retain: () => ({ binding: {}, release() {} }) },
+    uiWorkspace: { openSession: id => events.push(id) },
+  }, async input => {
+    events.push(input.action)
+    assert.equal(input.task.managerId, 'new')
+    return { tasks: [input.task], id: 'bound' }
+  })
+  await prepare(draft, new Map(), 'Explore', id => events.push(id))
+  assert.deepEqual(events, ['manage', 'draft', 'new', 'bound'])
 })
 
 test('create a Manager on an existing change, link its role and preserve other assignments', async () => {
@@ -585,7 +656,7 @@ test('session metadata shares one read, follows assignments, and never opens the
   workspace.list = function () { scans++; return original.call(this) }
   const load = async () => (await api.call({ action: 'sessionMeta' })).json()
   const first = await load()
-  assert.deepEqual(first.links[0], { sessionId: 'dev', workspaceId: 'w', changeId: 'add-import', title: 'Import', role: 'Manager' })
+  assert.deepEqual(first.links[0], { sessionId: 'dev', workspaceId: 'w', changeId: 'add-import', title: 'Import', role: 'Manager', progress: { done: 0, total: 0 } })
   assert.equal(first.links.length, 1)
   assert.equal(scans, 0)
   assert.doesNotMatch(JSON.stringify(first), /contacts|instructions|sharedPrompt|description/)
@@ -627,12 +698,17 @@ test('session metadata shares one read, follows assignments, and never opens the
   assert.deepEqual(row('dev').children[2].children, ['+1'])
   assert.equal(scans, 0)
 
+  response = { links: [{ ...first.links[0], progress: { done: 20, total: 69 } }] }
+  await events.get('focus')()
+  assert.equal(row('dev').props.title, 'add-import · Import · Manager · 20/69')
+  assert.deepEqual(row('dev').children.at(-1).children, ['20/69'])
+
   const revised = { ...managed.tasks[0], managerId: null }
   assert.equal((await api.call({ action: 'manage', task: revised })).status, 200)
   response = await load()
   browser.hidden = true
   await events.get('timer')()
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
   browser.hidden = false
   await events.get('visibilitychange')()
   assert.equal(row('dev'), null)

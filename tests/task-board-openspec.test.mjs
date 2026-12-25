@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, mkdir, writeFile, readFile, rename, symlink, rea
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBoard, createCatalog } from '../plugins/task-board/index.js'
-import { progress } from '../plugins/task-board/openspec.js'
+import { progress, discover } from '../plugins/task-board/openspec.js'
 
 const draft = { workspaceId: 'a', title: 'Import', changeId: 'add-import', goal: 'Support CSV' }
 const settings = { sessionIds: ['dev', 'review'], sharedPrompt: 'Run tests', description: 'Private',
@@ -57,6 +57,8 @@ test('external changes refresh independently by workspace, including checklists 
   assert.equal(a.changeId, b.changeId)
   assert.notEqual(a.id, b.id)
   assert.deepEqual(a.progress, { done: 1, total: 2 })
+  assert.deepEqual(a.artifacts, { proposal: true, design: false, tasks: true, specs: 1 })
+  assert.deepEqual(b.artifacts, { proposal: true, design: false, tasks: false, specs: 0 })
   assert.deepEqual(b.progress, { done: 0, total: 0 })
   assert.equal(table.size, 0)
   const { files } = await request({ action: 'documents', ...draft })
@@ -64,6 +66,15 @@ test('external changes refresh independently by workspace, including checklists 
   await writeFile(join(dir, 'tasks.md'), '- [x] First\n- [x] Second')
   const [updated] = (await request()).tasks
   assert.deepEqual(updated.progress, { done: 2, total: 2 })
+  const workspace = { path: join(root, 'a') }
+  const light = await discover(workspace, { includeArtifacts: false })
+  assert.equal(light.active[0].artifacts, undefined)
+  assert.deepEqual(light.active[0].progress, updated.progress)
+  await writeFile(join(dir, 'design.md'), '# Design')
+  await mkdir(join(dir, 'specs', 'nested', 'feature'), { recursive: true })
+  await writeFile(join(dir, 'specs', 'nested', 'feature', 'spec.md'), '# New spec')
+  assert.deepEqual((await discover(workspace)).active[0].artifacts,
+    { proposal: true, design: true, tasks: true, specs: 2 })
   assert.equal(updated.kind, 'change')
   assert.equal(updated.state, undefined)
   assert.deepEqual(progress('1. [x] One\n+ [ ] Two\n- [x](link)'), { done: 1, total: 2 })

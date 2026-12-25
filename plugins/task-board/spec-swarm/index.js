@@ -368,6 +368,11 @@ export async function apply(ctx, config = {}) {
       const stillActive = activeMembers(latest);
       if (stillActive.length === 0 || stillActive.some((m) => m.state === 'working')) return;
 
+      // A tool awaiting user approval is still part of a running DSH turn.
+      // Check live agents as well as the projection, which can trail a turn boundary.
+      const busy = agent => agent && (agent.status !== 'idle' ||
+        agent.inbox?.nextTurn.length || agent.inbox?.nextStep.length);
+      if (busy(rootAgent) || stillActive.some(member => busy(ctx.agents.get(member.sessionId)))) return;
       if (!bridge.change(rootAgent.id) || bridge.finished(rootAgent.id)) return;
       const summaryNames = stillActive.map((m) => `@${m.name}[${m.state}]`).join(', ');
       recordEvent(rootAgent.session, SWARM_EVENTS.post, {
@@ -689,7 +694,14 @@ export async function apply(ctx, config = {}) {
 
   ctx.on('session/event', (session, event) => {
     if (event?.type !== 'turn/start' && event?.type !== 'turn/end') return;
-    if (session?.header?.origin !== 'subagent') return;
+    if (isRootSession(session)) {
+      const root = ctx.agents.get(session?.id);
+      if (!disposed && root && bridge.eligible(root)) {
+        if (event.type === 'turn/start') clearStallTimer(root.id);
+        else scheduleStallCheck(root);
+      }
+      return;
+    }
     queueMicrotask(() => {
       if (disposed) return;
       const agent = ctx.agents.get(session.id);

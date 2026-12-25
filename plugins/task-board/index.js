@@ -125,7 +125,7 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
     sessionMeta() {
       return list().filter(task => task.managerId && live.has(task.id))
         .map(({ id, workspaceId, changeId, managerId }) => ({
-          sessionId: managerId, workspaceId, changeId, title: live.get(id).title, role: 'Manager',
+          sessionId: managerId, workspaceId, changeId, title: live.get(id).title, progress: live.get(id).progress, role: 'Manager',
         }))
     },
     linkedWorkspaces(id) {
@@ -160,7 +160,8 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
       if (workspaces && !workspaces.has(workspaceId)) continue
       const local = saved.filter(task => task.workspaceId === workspaceId)
       let scan
-      try { scan = await discover(workspace) } catch {
+      // Agent pre-step refreshes only need the current binding and checklist.
+      try { scan = await discover(workspace, { includeArtifacts: !workspaces }) } catch {
         projects.push({ workspaceId, error: true })
         continue
       }

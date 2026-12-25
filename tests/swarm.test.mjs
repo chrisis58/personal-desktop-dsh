@@ -102,10 +102,64 @@ async function setup(t, optional = true) {
   }
   services.specBoard = { swarmContext: id => id === root.id ? change : undefined }
   await apply(ctx)
-  t.after(() => { for (const fn of cleanups.reverse()) fn() })
+  const unload = () => { for (const fn of cleanups.splice(0).reverse()) fn() }
+  t.after(unload)
   return { root, other, agy, existing, ctx, services, started, sent, stopped, assigned, contexts,
-    events, handlers, change, resolve, child: i => sessions.get(started[i].childId) }
+    events, handlers, change, resolve, unload, child: i => sessions.get(started[i].childId) }
 }
+
+test('stall timer waits for real Manager idle and ignores running or queued work', async t => {
+  const { root, child, handlers, events } = await setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  root.status = 'running'
+  await root.call({ action: 'add', name: 'dev', brief: 'Draft' })
+  const alerts = () => events.filter(e => e.data.body?.startsWith('Spec Swarm idle alert:')).length
+  const turn = type => handlers['session/event'](root.session, { type, data: {} })
+  const tick = () => t.mock.timers.tick(120_000)
+  tick()
+  assert.equal(alerts(), 0)
+  root.status = 'idle'
+  turn('turn/end')
+  root.inbox = { nextTurn: [{}], nextStep: [] }
+  tick()
+  assert.equal(alerts(), 0)
+  root.inbox.nextTurn = []
+  turn('turn/end')
+  child(0).status = 'running'
+  tick()
+  assert.equal(alerts(), 0)
+  child(0).status = 'idle'
+  turn('turn/end')
+  turn('turn/start')
+  tick()
+  assert.equal(alerts(), 0)
+  turn('turn/end')
+  tick()
+  assert.equal(alerts(), 1)
+})
+
+test('remount restores projected membership and tools without cancelling the team or sending messages', async t => {
+  const { ctx, root, child, unload, stopped, sent, events, services } = await setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await root.call({ action: 'add', name: 'review', role: 'reviewer', brief: 'Review' })
+  const reviewer = child(0)
+  root.status = reviewer.status = 'running'
+  const before = events.length
+  const state = root.session.state
+  unload()
+  assert.deepEqual(root.tools(), [])
+  assert.deepEqual(reviewer.tools(), [])
+  assert.equal(root.command(), undefined)
+  t.mock.timers.tick(120_000)
+  await apply(ctx)
+  assert.equal(root.tools().length, 2)
+  assert.equal(reviewer.tools().length, 2)
+  assert.equal(services.specSwarm.parent(reviewer.id), root.id)
+  assert.equal(root.session.state, state)
+  assert.equal(events.length, before)
+  assert.deepEqual(stopped, [])
+  assert.deepEqual(sent, [])
+})
 
 test('Spec Swarm is scoped to Manager, with no tools, intercepts or writes in existing teams', async t => {
   const { root, other, agy, existing, contexts, handlers, events, started } = await setup(t)

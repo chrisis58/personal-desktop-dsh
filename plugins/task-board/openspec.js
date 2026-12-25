@@ -69,19 +69,51 @@ export function progress(text = '') {
   return { done, total }
 }
 
-async function summary(root, name) {
+// Share the reader's traversal limits. Polling needs names only, never spec contents.
+async function visitSpecs(dir, visit) {
+  let visited = 0
+  async function walk(folder, prefix, depth) {
+    if (!folder) return
+    if (++visited > 128 || depth > 12) fail('oversize')
+    const entries = await readdir(folder, { withFileTypes: true })
+    if (entries.some(e => e.name === 'spec.md')) await visit(folder, prefix)
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.')) {
+        await walk(await directory(folder, entry.name), prefix + entry.name + '/', depth + 1)
+      }
+    }
+  }
+  await walk(await directory(dir, 'specs'), 'specs/', 0)
+}
+
+async function summary(root, name, includeArtifacts) {
   const dir = await directory(root, name)
   if (!dir) return
   const proposal = await read(dir, 'proposal.md')
   const tasks = await read(dir, 'tasks.md')
-  if (proposal === undefined && tasks === undefined && !(await stat(join(dir, '.openspec.yaml')))
-    && !(await stat(join(dir, 'design.md'))) && !(await stat(join(dir, 'specs')))) return
+  const needsMarker = proposal === undefined && tasks === undefined
+  const design = (includeArtifacts || needsMarker) && await stat(join(dir, 'design.md'))
+  if (needsMarker && !(await stat(join(dir, '.openspec.yaml'))) && !design && !(await stat(join(dir, 'specs')))) return
   const title = proposal?.match(/^#[ \t]+(.+)$/m)?.[1].trim().replace(/^Change:\s*/i, '') || name
   const intro = proposal?.split(/\r?\n/).find(line => line.trim() && !/^\s*(?:#|<!--|---)/.test(line))
-  return { title: title.slice(0, 160), summary: intro?.trim().slice(0, 240) || '', progress: progress(tasks) }
+  const result = { title: title.slice(0, 160), summary: intro?.trim().slice(0, 240) || '', progress: progress(tasks) }
+  if (!includeArtifacts) return result
+  const artifacts = { proposal: proposal !== undefined, design: !!design?.isFile() && design.nlink === 1,
+    tasks: tasks !== undefined, specs: 0 }
+  try {
+    await visitSpecs(dir, async folder => {
+      const file = await stat(join(folder, 'spec.md'))
+      if (!file?.isFile() || file.nlink !== 1) fail('unsafe')
+      artifacts.specs++
+    })
+  } catch {
+    // A broken or unusually large spec tree must not hide an otherwise readable Change.
+    artifacts.specs = null
+  }
+  return { ...result, artifacts }
 }
 
-export async function discover(workspace) {
+export async function discover(workspace, { includeArtifacts = true } = {}) {
   const root = await changeRoot(workspace)
   const result = { active: [], archives: [], initialized: !!root, warnings: [] }
   if (!root) return result
@@ -97,7 +129,7 @@ export async function discover(workspace) {
     if (entry.isSymbolicLink()) { result.warnings.push(entry.name); continue }
     if (!entry.isDirectory()) continue
     try {
-      const data = await summary(root, entry.name)
+      const data = await summary(root, entry.name, includeArtifacts)
       if (data) result.active.push({ changeId: entry.name, ...data })
     } catch {
       result.warnings.push(entry.name)
@@ -114,7 +146,7 @@ export async function documents(workspace, changeId, archived) {
   const dir = parent && await directory(parent, changeId)
   if (!dir) fail('unavailable')
   const files = []
-  let size = 0, visited = 0
+  let size = 0
   async function append(folder, name, prefix = '') {
     const text = await read(folder, name)
     if (text === undefined) return
@@ -122,18 +154,8 @@ export async function documents(workspace, changeId, archived) {
     if (size > 2 * 1024 * 1024) fail('oversize')
     files.push({ name: prefix + name, text })
   }
-  async function specs(folder, prefix, depth) {
-    if (!folder) return
-    if (++visited > 128 || depth > 12) fail('oversize')
-    await append(folder, 'spec.md', prefix)
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.')) {
-        await specs(await directory(folder, entry.name), prefix + entry.name + '/', depth + 1)
-      }
-    }
-  }
   for (const file of ['tasks.md', 'proposal.md', 'design.md']) await append(dir, file)
-  await specs(await directory(dir, 'specs'), 'specs/', 0)
+  await visitSpecs(dir, (folder, prefix) => append(folder, 'spec.md', prefix))
   return files
 }
 
