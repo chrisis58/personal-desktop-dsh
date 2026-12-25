@@ -547,12 +547,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjYwIiBoZWlnaHQ9IjYwIiByeD0iMTYiIGZpbGw9IiMxNTU5NTIiLz4KICA8cGF0aCBmaWxsPSIjZTlmZmY0IiBkPSJNMTMgMTVoMTB2MzFIMTN6TTI3IDE1aDEwdjE5SDI3ek00MSAxNWgxMHYxMUg0MXoiLz4KICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNhM2VkYmEiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJtMzQgNDQgNSA1IDEyLTEzIi8+Cjwvc3ZnPgo=",
       "versions": [
         {
-          "version": "1.4.1",
-          "publishTimestamp": 1798134612,
+          "version": "1.4.2",
+          "publishTimestamp": 1798183319,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "3688305369d1f430d51945832c18819a83266de7",
+            "commit": "cd6199f27bc98dfe66c6af7cc955d465b51abfb7",
             "path": "plugins/task-board"
           },
           "engines": {
