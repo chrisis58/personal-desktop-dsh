@@ -105,12 +105,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkNvbXBhY3Qgc2lkZWJhciBuYXZpZ2F0aW9uIj4KICA8cmVjdCB4PSI3LjUiIHk9IjYiIHdpZHRoPSIyMSIgaGVpZ2h0PSIyNCIgcng9IjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzRmOGNmZiIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPHJlY3QgeD0iMTEiIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMTciIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMjMiIHk9IjEwIiB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iMS4zIiBmaWxsPSIjNGY4Y2ZmIi8+CiAgPHJlY3QgeD0iMTEiIHk9IjE5IiB3aWR0aD0iMTMiIGhlaWdodD0iMi40IiByeD0iMS4yIiBmaWxsPSIjOGI5MDk4Ii8+CiAgPHJlY3QgeD0iMTEiIHk9IjI0IiB3aWR0aD0iOCIgaGVpZ2h0PSIyLjQiIHJ4PSIxLjIiIGZpbGw9IiM4YjkwOTgiLz4KPC9zdmc+Cg==",
       "versions": [
         {
-          "version": "1.4.6",
-          "publishTimestamp": 1798042179,
+          "version": "1.4.7",
+          "publishTimestamp": 1798177155,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "23d18d6a0159a5591b4dea5675ec4e6f14ea178e",
+            "commit": "c2eb6ec0cb3c32319b7627fbf5fbd085ec73b2c6",
             "path": "plugins/sidebar-compact"
           }
         }
