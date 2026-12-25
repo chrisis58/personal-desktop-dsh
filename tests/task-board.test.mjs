@@ -643,6 +643,44 @@ function route(storageDomain, systemPrompt, workspaceRegistry) {
   }
 }
 
+test('Swarm shows checklist progress independently of Worker counts and rejects ambiguous bindings', () => {
+  const { swarmOverview } = plugin.__test
+  const members = ['working', 'working', 'waiting', 'stopped', 'paused', 'killed']
+    .map(state => ({ state, changeId: state === 'killed' ? 'old' : 'demo' }))
+  const link = { workspaceId: 'w', changeId: 'demo', progress: { done: 53, total: 69 } }
+  assert.deepEqual(swarmOverview([link], members), {
+    link, counts: { working: 2, waiting: 1, paused: 1, stopped: 1 },
+    phase: 'implementing', percent: 77, remaining: 16,
+  })
+  for (const [done, total, phase, percent] of [
+    [0, 0, 'planning', null], [0, 8, 'ready', 0], [999, 1000, 'implementing', 99], [8, 8, 'toArchive', 100],
+  ]) {
+    const summary = swarmOverview([{ ...link, progress: { done, total } }], members)
+    assert.equal(summary.phase, phase)
+    assert.equal(summary.percent, percent)
+  }
+  for (const links of [undefined, [], [link, link], [{ ...link, changeId: 'other' }],
+    [{ ...link, progress: undefined }], [{ ...link, progress: { done: 2, total: 1 } }]]) {
+    assert.equal(swarmOverview(links, members).link, undefined)
+  }
+})
+
+test('member reports ignore automatic notices, reset on reassignment and use independent timestamps', () => {
+  const { latestReports, relativeAge } = plugin.__test
+  const report = { from: 'dev', kind: 'post', body: 'Implemented', ts: 120000 }
+  const posts = [report, { from: 'old', kind: 'post', body: 'Previous team' },
+    { from: 'coordinator', kind: 'brief', to: ['old'], body: 'New role' },
+    { from: 'dev', kind: 'status', body: 'Changed model' }, { from: 'dev', kind: 'system' }]
+  assert.deepEqual([...latestReports(posts, 128)], [['dev', { post: report, seq: 124 }]])
+  const now = 864000000
+  const age = ts => relativeAge(ts, now, { format: (value, unit) => [value, unit] }, 'just now')
+  for (const ts of [undefined, NaN, 0, now + 120000]) assert.equal(age(ts), '')
+  assert.equal(age(now), 'just now')
+  assert.deepEqual(age(now - 120000), [-2, 'minute'])
+  assert.deepEqual(age(now - 3600000), [-1, 'hour'])
+  assert.deepEqual(age(now - 86400000), [-1, 'day'])
+})
+
 test('session metadata shares one read, follows assignments, and never opens the board or scans per row', async t => {
   const workspace = await project(t)
   const table = makeTable()
@@ -679,12 +717,25 @@ test('session metadata shares one read, follows assignments, and never opens the
   factory(() => ({
     createElement: (type, props, ...children) => ({ type, props, children }),
     useSyncExternalStore(fn, read) { subscribe = fn; return read() },
-  })).apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} } })
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect() {},
+  })).apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} },
+    inject(_, fn) { fn(this) }, sidebarRightTabs: { register() {} } })
   const entry = registry.entries.get('threadShelves.sessionMeta')
   assert.equal(entry.options.id, 'spec-board')
   const row = (sessionId, workspaceId = 'w') => entry.fn({ sessionId, workspaceId })
   assert.equal(row('dev'), null)
   const dispose = subscribe(() => {})
+  const panel = registry.entries.get('sidebar.right.pane.tab').fn
+  function progress(sessionId) {
+    const tree = panel({ sessionId, t: key => key, useProjection: () => ({ enabled: true, members: {}, posts: [] }) })
+    const summary = tree.children.find(n => n?.props?.className === 'spec-swarm-head')
+      .children.find(n => typeof n?.type === 'function')
+    return summary.type(summary.props)
+  }
+  const shared = subscribe
+  progress('dev')
+  assert.equal(subscribe, shared)
   const other = subscribe(() => {})
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls, [{ action: 'sessionMeta' }])
@@ -702,6 +753,13 @@ test('session metadata shares one read, follows assignments, and never opens the
   await events.get('focus')()
   assert.equal(row('dev').props.title, 'add-import · Import · Manager · 20/69')
   assert.deepEqual(row('dev').children.at(-1).children, ['20/69'])
+  const header = progress('dev')
+  const button = header.children.find(n => n?.type === 'button')
+  assert.equal(button.props['aria-haspopup'], 'dialog')
+  assert.equal(button.children[1].children[0], '20/69 · 29%')
+  assert.match(JSON.stringify(header), /49 remainingCount/)
+  assert.doesNotMatch(JSON.stringify(progress('other')), /add-import|20\/69/)
+  assert.equal(scans, 0)
 
   const revised = { ...managed.tasks[0], managerId: null }
   assert.equal((await api.call({ action: 'manage', task: revised })).status, 200)

@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: '@local/task-board',
   factory(require) {
     // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See spec-swarm/LICENSE.
-    function specSwarmClient(require) {
+    function specSwarmClient(require, SwarmProgress) {
       const { createElement: h, useState, useEffect, useRef } = require('react');
       const swarmStyles = `
 .spec-swarm-ui-dock { box-sizing:border-box; width:calc(100% - var(--dsh-composer-side-clearance, 16px) * 2 - var(--dsh-composer-dock-inset, 8px) * 4); max-width:calc(var(--dsh-composer-card-max-width, 780px) - var(--dsh-composer-dock-inset, 8px) * 4); margin:0 auto; display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--dsw-alias-label-primary); font-size:13px; }
@@ -80,10 +80,14 @@ window.__ModuleLoader__.load({
 .spec-swarm-row { display:flex; flex-direction:column; gap:5px; padding:9px 4px; border-bottom:1px solid var(--dsw-alias-border-l1); min-width:0; }
 .spec-swarm-row:last-child { border-bottom:none; }
 .spec-swarm-row-main { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
-.spec-swarm-row-left { display:flex; align-items:center; gap:7px; min-width:0; flex:1; }
+.spec-swarm-row-left { display:flex; flex-wrap:wrap; align-items:center; gap:7px; min-width:0; flex:1; }
 .spec-swarm-row-actions { display:inline-flex; align-items:center; gap:6px; flex:none; }
 .spec-swarm-sub { font-size:11.5px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; padding-left:14px; }
-.spec-swarm-live-btn { align-self:flex-start; margin-left:14px; border:1px solid var(--dsw-alias-border-l1); border-radius:999px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11px; padding:2px 8px; cursor:pointer; display:inline-flex; align-items:center; gap:4px; max-width:calc(100% - 14px); }
+.spec-swarm-report { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.spec-swarm-report-preview { grid-column:1/-1; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:12px; line-height:1.55; color:var(--dsw-alias-label-primary); }
+.spec-swarm-live-btn[aria-expanded=true] .spec-swarm-report-preview { display:none; }
+.spec-swarm-updated { font-size:11px; color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
+.spec-swarm-live-btn { margin-left:14px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11.5px; padding:6px 8px; cursor:pointer; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; text-align:start; }
 .spec-swarm-live-btn:hover { background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.08)); color:var(--dsw-alias-label-primary); }
 .spec-swarm-live-box { margin-left:14px; padding:6px 8px; border-left:2px solid #8b5cf6; background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.05)); border-radius:0 6px 6px 0; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--dsw-alias-label-primary); user-select:text; }
 .spec-swarm-kill-btn { border:1px solid transparent; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11.5px; padding:2px 7px; cursor:pointer; }
@@ -178,8 +182,9 @@ window.__ModuleLoader__.load({
         sortOldest: 'Oldest',
         sortToOldestTip: 'Newest first — click to sort oldest first',
         sortToNewestTip: 'Oldest first — click to sort newest first',
-        latestInput: 'Latest update',
-        noLiveInput: 'No live updates yet',
+        latestInput: 'Latest report',
+        noLiveInput: 'No recent report',
+        updated: 'Updated', timeLocale: 'en', justNow: 'just now',
         kindSystem: 'System',
         kindBrief: 'Brief',
         kindPost: 'Post',
@@ -248,8 +253,9 @@ window.__ModuleLoader__.load({
         sortOldest: '从旧到新',
         sortToOldestTip: '当前从新到旧，点击切换为从旧到新',
         sortToNewestTip: '当前从旧到新，点击切换为从新到旧',
-        latestInput: '最新动态',
-        noLiveInput: '暂无动态输入',
+        latestInput: '最近汇报',
+        noLiveInput: '暂无近期汇报',
+        updated: '更新于', timeLocale: 'zh', justNow: '刚刚',
         kindSystem: '系统',
         kindBrief: '指派',
         kindPost: '汇报',
@@ -1797,12 +1803,16 @@ window.__ModuleLoader__.load({
           const members = Object.values(swarm?.members ?? {});
           const posts = Array.isArray(swarm?.posts) ? swarm.posts : [];
 
-          const latestLiveByAuthor = new Map();
-          for (const [idx, p] of posts.entries()) {
-            if (!p || p.kind === 'brief' || p.kind === 'system') continue;
-            latestLiveByAuthor.set(p.from, { post: p, seq: (swarm.totalPosts - posts.length) + idx + 1 });
-          }
-
+          // Refresh relative times locally, without asking workers for status.
+          const [now, setNow] = useState(() => Date.now());
+          useEffect(() => {
+            if (activeTab !== 'members') return;
+            const tick = () => setNow(Date.now());
+            tick();
+            const timer = window.setInterval(tick, 30000);
+            return () => window.clearInterval(timer);
+          }, [activeTab]);
+          const latestLiveByAuthor = latestReports(posts, swarm?.totalPosts);
           const orderedMembers = [...members].reverse();
           const indexedPosts = posts.map((post, idx) => ({ post, seq: (swarm.totalPosts - posts.length) + idx + 1 }));
           const orderedPosts = boardSort === 'asc' ? indexedPosts : [...indexedPosts].reverse();
@@ -1842,21 +1852,28 @@ window.__ModuleLoader__.load({
             setExpandedMembers((prev) => ({ ...(prev || {}), [memberName]: !(prev && prev[memberName]) }));
           };
 
+          const relative = activeTab === 'members'
+            ? new Intl.RelativeTimeFormat(t('timeLocale') === 'zh' ? 'zh' : 'en', { style: 'short' }) : null;
+          const time = (ts, updated = false) => {
+            const text = relativeAge(ts, now, relative, t('justNow'));
+            return text && h('time', { className: 'spec-swarm-updated',
+              dateTime: new Date(ts).toISOString(), title: new Date(ts).toLocaleString() },
+              updated ? t('updated') + ' ' + text : text);
+          };
           const renderLiveDisclosure = (key, liveInfo) => {
-            if (!liveInfo) return null;
+            if (!liveInfo) return h('div', { className: 'spec-swarm-sub' }, t('noLiveInput'));
             const isOpen = !!(expandedMembers && expandedMembers[key]);
             const preview = getPostPreview(liveInfo.post.body);
-            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+            return h('div', { className: 'spec-swarm-report' },
               h('button', {
                 type: 'button',
                 className: 'spec-swarm-live-btn',
                 'aria-expanded': isOpen ? 'true' : 'false',
                 onClick: () => toggleMemberLive(key),
               },
-              h('span', null, isOpen ? '▾' : '▸'),
-              h('span', { style: { fontWeight: 600 } }, `#${liveInfo.seq}`),
-              h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                `${t('latestInput')}: ${preview}`)),
+              h('span', null, (isOpen ? '▾ ' : '▸ ') + t('latestInput') + ' #' + liveInfo.seq),
+              time(liveInfo.post.ts),
+              h('span', { className: 'spec-swarm-report-preview' }, preview)),
               isOpen && h('div', { className: 'spec-swarm-live-box' }, liveInfo.post.body));
           };
 
@@ -1872,6 +1889,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'spec-swarm-badge' },
                   h('span', { className: 'spec-swarm-dot', 'aria-hidden': true }),
                   swarm?.enabled ? t('on') : t('off'))),
+              swarm?.enabled && SwarmProgress && h(SwarmProgress, { key: sessionId, sessionId, members }),
               swarm?.defaultWorktree && h('div', { className: 'spec-swarm-stats' },
                 swarm?.defaultWorktree && h('span', { className: 'spec-swarm-chip' }, t('worktree')))),
             h('div', { className: 'spec-swarm-tabs' },
@@ -1963,7 +1981,6 @@ window.__ModuleLoader__.load({
                             h('span', { className: 'spec-swarm-row-left' },
                               h('span', { className: 'spec-swarm-state-dot', 'data-state': m.state }),
                               h('span', { className: 'spec-swarm-author' }, `@${m.name}`),
-                              h('span', { className: 'spec-swarm-ui-pill' }, getMemberStateLabel(m.state, t)),
                               m.roleName && h('span', { className: 'spec-swarm-ui-pill' }, m.roleName),
                               m.role && m.role !== 'worker' && h('span', { className: 'spec-swarm-ui-pill' },
                                 m.role === 'verifier' ? t('roleVerifier') : t('roleMonitor'))),
@@ -1977,6 +1994,9 @@ window.__ModuleLoader__.load({
                           h('div', { className: 'spec-swarm-sub' },
                             `${formatShortRoute(m.model)} · ${m.workspace}${m.worktreeBranch ? ` (${m.worktreeBranch})` : ''} · @${m.parent}`),
                           m.brief && h('div', { className: 'spec-swarm-sub', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, m.brief),
+                          h('div', { className: 'spec-swarm-sub spec-swarm-stats' },
+                            h('span', { className: 'spec-swarm-ui-pill' }, getMemberStateLabel(m.state, t)),
+                            time(m.updatedAt, true)),
                           renderLiveDisclosure(m.name, latestLiveByAuthor.get(m.name)))),
                         h('div', { key: 'coordinator', className: 'spec-swarm-row' },
                           h('div', { className: 'spec-swarm-row-main' },
@@ -2041,6 +2061,29 @@ window.__ModuleLoader__.load({
       };
     }
 
+    // The projection retains a bounded message history. A new brief may reuse
+    // the name of a former worker, so don't attribute the former report to it.
+    function latestReports(posts, total = posts.length) {
+      const reports = new Map()
+      for (const [idx, post] of posts.entries()) {
+        if (post?.kind === 'brief') {
+          for (const name of post.to || []) reports.delete(name)
+        } else if (post?.kind === 'post' && post.body?.trim()) {
+          reports.set(post.from, { post, seq: total - posts.length + idx + 1 })
+        }
+      }
+      return reports
+    }
+
+    function relativeAge(ts, now, formatter, justNow) {
+      if (!Number.isFinite(ts) || ts <= 0 || ts > now + 60000) return ''
+      const minutes = Math.floor((now - ts) / 60000)
+      if (minutes < 1) return justNow
+      if (minutes < 60) return formatter.format(-minutes, 'minute')
+      if (minutes < 1440) return formatter.format(-Math.floor(minutes / 60), 'hour')
+      return formatter.format(-Math.floor(minutes / 1440), 'day')
+    }
+
     const React = require('react')
     const { createElement: h, useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } = React
     const PANEL = 'local-task-board'
@@ -2095,6 +2138,11 @@ window.__ModuleLoader__.load({
       showPreview: ['显示 Markdown 预览', 'Show Markdown preview'],
       readOnly: ['只读', 'Read only'], emptyFile: ['文档内容为空', 'This document is empty'],
       swarmRunning: ['执行中', 'working'],
+      runningCount: ['人执行中', 'working'], waitingCount: ['人等待', 'waiting'],
+      pausedCount: ['人暂停', 'paused'], stoppedCount: ['人已停止', 'stopped'],
+      remainingCount: ['项未完成', 'remaining'],
+      openChecklist: ['查看未完成清单', 'View outstanding tasks'],
+      allChecked: ['查看清单', 'View checklist'],
       planning: ['规划中', 'Planning'], ready: ['待实施', 'Ready to start'],
       implementing: ['实施中', 'Implementing'], toArchive: ['待归档', 'Ready to archive'],
       specs: ['规格', 'Specs'], items: ['任务', 'Tasks'], left: ['剩余', 'Left'], complete: ['清单已完成', 'Checklist complete'],
@@ -2411,6 +2459,25 @@ window.__ModuleLoader__.load({
       return { subscribe, get: id => index.get(id) }
     }
 
+    function swarmOverview(links, members) {
+      const counts = { working: 0, waiting: 0, paused: 0, stopped: 0 }
+      const changes = new Set()
+      for (const member of members) {
+        if (!Object.hasOwn(counts, member.state)) continue
+        counts[member.state]++
+        if (member.changeId) changes.add(member.changeId)
+      }
+      // Never infer a workspace or a document path from the team title or a former member.
+      const link = links?.length === 1 ? links[0] : undefined
+      if (!link?.workspaceId || !link.changeId || (changes.size && (changes.size !== 1 || !changes.has(link.changeId)))) {
+        return { counts }
+      }
+      const { done, total } = link.progress || {}
+      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done > total) return { counts }
+      return { counts, link, phase: phaseOf(link.progress), remaining: total - done,
+        percent: total ? Math.min(done === total ? 100 : 99, Math.round(done * 100 / total)) : null }
+    }
+
     function controller(ctx, send = request) {
       const view = createView()
       let generation = 0, scanning = false
@@ -2493,7 +2560,6 @@ window.__ModuleLoader__.load({
     }
 
     function install(ctx) {
-      if (ctx.inject) specSwarmClient(require).apply(ctx)
       ctx.effect(() => ctx.locale.register(PANEL, { zh: dictionary(0), en: dictionary(1) }), 'task-board: labels')
       const t = ctx.locale.bind(PANEL)
       const { view, refresh, save, prepare, explore: openManager } = controller(ctx)
@@ -2509,6 +2575,37 @@ window.__ModuleLoader__.load({
       }
 
       const metadata = sessionMetaStore()
+      if (ctx.inject) specSwarmClient(require, SwarmProgress).apply(ctx)
+
+      function SwarmProgress({ sessionId, members }) {
+        const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
+        const { counts, link, phase, remaining, percent } = swarmOverview(links, members)
+        const [opened, setOpened] = useState(null)
+        const identity = link && JSON.stringify([link.workspaceId, link.changeId])
+        const close = () => setOpened(null)
+        const stats = Object.entries({ working: 'runningCount', waiting: 'waitingCount',
+          paused: 'pausedCount', stopped: 'stoppedCount' })
+          .filter(([state]) => counts[state] || state === 'working' || state === 'waiting')
+          .map(([state, label]) => counts[state] + ' ' + t(label))
+        if (link && percent !== null) stats.push(remaining + ' ' + t('remainingCount'))
+        const caption = remaining ? t('openChecklist') : t('allChecked')
+        return h('div', { className: 'tb-swarm-summary' },
+          link && h('div', { className: 'tb-swarm-heading' },
+            h('strong', { title: link.changeId, dir: 'ltr' }, link.changeId),
+            h('span', null, t(phase))),
+          link && percent !== null && h('button', { type: 'button', className: 'tb-swarm-meter',
+            title: caption, 'aria-haspopup': 'dialog', 'aria-label': caption + ' · ' + link.progress.done + '/' + link.progress.total,
+            onClick: () => setOpened(identity) },
+            h('progress', { value: link.progress.done, max: link.progress.total, 'aria-label': t('checklist') }),
+            h('span', null, link.progress.done + '/' + link.progress.total + ' · ' + percent + '%'),
+            h('span', { 'aria-hidden': true }, '›')),
+          h('div', { className: 'spec-swarm-stats' }, stats.join(' · ')),
+          link && opened === identity && h('div', { className: 'tb-root' },
+            h(Modal, { title: t('files') + ' · ' + link.changeId, close },
+              h('div', { className: 'tb-reader' },
+                h(Documents, { task: link, back: close, initialPending: remaining > 0 })))))
+      }
+
       function SessionMeta({ sessionId, workspaceId }) {
         const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId))
         const matches = links?.filter(link => link.workspaceId === workspaceId)
@@ -2644,7 +2741,7 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function Documents({ task, back }) {
+      function Documents({ task, back, initialPending = false }) {
         const [files, setFiles] = useState(null)
         const [name, setName] = useState('')
         const [problem, setProblem] = useState('')
@@ -2659,7 +2756,7 @@ window.__ModuleLoader__.load({
         const selected = files?.find(file => file.name === name) || files?.[0]
         const [raw, setRaw] = useState(false)
         const reader = useRef(null)
-        const [pending, setPending] = useState(false)
+        const [pending, setPending] = useState(initialPending)
         const positions = useRef(new Map())
         const isTasks = selected?.name === 'tasks.md'
         const pendingOnly = !raw && isTasks && pending
@@ -3055,6 +3152,20 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
   color: var(--dsw-alias-label-secondary, inherit);
 }
+.tb-swarm-summary > .tb-root { height: 0; }
+.tb-swarm-summary { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-variant-numeric: tabular-nums; }
+.tb-swarm-heading, .tb-swarm-meter { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.tb-swarm-heading strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-swarm-heading span { color: var(--dsw-alias-label-secondary); flex: none; }
+.tb-swarm-meter {
+  background: transparent; border: 0; padding: 3px 0; color: inherit; font-family: inherit;
+  cursor: pointer; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tb-swarm-meter:is(:hover,:focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+.tb-swarm-meter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); }
+.tb-swarm-meter progress { flex: 1; min-width: 0; height: 6px; appearance: none; border: none; }
+.tb-swarm-meter progress::-webkit-progress-bar { border-radius: 6px; background: var(--dsw-alias-interactive-bg-hover, #8883); }
+.tb-swarm-meter progress::-webkit-progress-value { border-radius: 6px; background: var(--dsw-alias-state-business-primary, #4585ee); }
 .tb-root {
   --tb-text: var(--dsw-alias-label-primary);
   --tb-sub: var(--dsw-alias-label-secondary);
@@ -3327,7 +3438,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
       apply: install,
-      __test: { specSwarmClient, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
+      __test: { specSwarmClient, swarmOverview, latestReports, relativeAge, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
     }
   },
 })
