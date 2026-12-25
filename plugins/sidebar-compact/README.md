@@ -9,7 +9,8 @@ click away in icon form.
   expanded column; collapsing still hands over to the shell's own 56px rail.
 - **Windows desktop shell:** the entries live in a permanent 56px rail outside
   the frame, beside the window caption, and stay there whether the sidebar is
-  collapsed or not.
+  collapsed or not. A fullscreen right panel stops at the session column's
+  right edge, or at the icon rail when the column is collapsed.
 
 ## How it is built
 

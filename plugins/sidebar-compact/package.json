@@ -1,6 +1,6 @@
 {
   "name": "@local/sidebar-compact",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "private": true,
   "type": "module",
   "description": "Compact sidebar navigation: hides the New session bar and joins the panel rows into one icon-only row.",

@@ -222,9 +222,17 @@ html:not([data-windows-titlebar]) [data-sidebar-scrollport] > nav {
  * ------------------------------------------------------------------ */
 /* Keep the mounted-rail guard at zero specificity so Mica can clear this fill. */
 html[data-windows-titlebar]:where(:has([data-sidebar-rail])) #root {
+  --sidebar-compact-rail-width: 56px;
   box-sizing: border-box;
-  padding-left: 56px;
+  padding-left: var(--sidebar-compact-rail-width);
   background: var(--dsw-specific-sidebar-fill);
+}
+
+/* DSH anchors the fullscreen panel to the right and sizes it from the
+   viewport. Its sidebar width covers only the column inside the frame. */
+html[data-windows-titlebar]:has([data-sidebar-rail]) #root
+[data-rightbar-col] [data-sidebar-right-panel='fullscreen'] {
+  max-width: calc(100vw - var(--sidebar-compact-rail-width) - var(--dsh-windows-sidebar-width, 0px));
 }
 
 /* Use the destination width for the transcript while the shell eases its
@@ -234,7 +242,7 @@ html[data-windows-titlebar]:where(:has([data-sidebar-rail])) #root {
   html[data-windows-titlebar]:has([data-sidebar-rail])
   [data-animating][data-rightbar-collapsed]:not([data-sidebar-drawer]):not([data-dragging])
   [data-slot="main.conversation"] [data-conversation-content]:not([data-conversation-variant="embedded"]) {
-    --dsh-conversation-column-width: calc(100dvw - 56px - var(--dsh-windows-sidebar-width)) !important;
+    --dsh-conversation-column-width: calc(100dvw - var(--sidebar-compact-rail-width) - var(--dsh-windows-sidebar-width)) !important;
     width: var(--dsh-conversation-column-width);
     align-self: center;
   }
@@ -244,7 +252,7 @@ html[data-windows-titlebar]:has([data-sidebar-rail]) #root::before {
   content: '';
   position: fixed;
   inset: 0 auto auto 0;
-  width: 56px;
+  width: var(--sidebar-compact-rail-width);
   height: var(--dsh-windows-titlebar-height, 40px);
   -webkit-app-region: drag;
 }
@@ -312,7 +320,7 @@ html[data-windows-titlebar]:has([data-sidebar-rail]) [data-sidebar-scrollport] >
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 56px;
+  width: var(--sidebar-compact-rail-width);
   padding: 8px 0;
   box-sizing: border-box;
   /* The strip paints the surface it sits next to: the sidebar's fill while the
