@@ -62,8 +62,35 @@ function parseRole({ name, role_prompt, skills, default_model }) {
     ...(default_model == null ? {} : { default_model: parseModel(default_model) }) }
 }
 
-function parseState({ roles, directories, manual, registrations, revision }) {
+const icons = new Set([
+  'custom', 'planner', 'developer', 'reviewer', 'tester', 'designer', 'architect',
+  'layers-outline', 'globe-outline', 'browse-outline', 'deliver-doc', 'context-injection-outline',
+  'paper-plane-outline', 'folder-open-outline', 'followsystem-outline', 'database-outline', 'goal-outline',
+  'inspect-outline', 'shield-outline', 'drag-handle-outline', 'workspace-tree-outline',
+])
+const colors = new Set(['foreground', 'blue', 'violet', 'pink', 'red', 'orange', 'amber', 'green', 'teal', 'slate'])
+
+function appearance(value) {
+  const result = {}
+  if (icons.has(value?.icon)) result.icon = value.icon
+  if (colors.has(value?.color)) result.color = value.color
+  return result
+}
+
+// Store only the user's choices, separately from Worker roles and provider
+// defaults. A plugin may disappear and return with a new directory or defaults.
+function setAppearance(draft, kind, id, value) {
+  const style = appearance(value)
+  const styles = (draft.styles ?? []).filter(item => item.kind !== kind || item.id !== id)
+  if (style.icon || style.color) styles.push({ kind, id, ...style })
+  draft.styles = styles
+}
+
+function parseState({ roles, directories, manual, registrations, revision, styles }) {
   return {
+    ...(styles?.length ? { styles: styles.map(item => ({
+      kind: text(item.kind), id: text(item.id), ...appearance(item),
+    })) } : {}),
     roles: roles.map(parseRole),
     directories: directories.map(dir => {
       if (!isAbsolute(dir.path)) throw new TypeError('Absolute path required')
@@ -186,7 +213,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   }
   directories()
 
-  function mutate(change, revision) {
+  function mutate(change, revision, { appearanceOnly = false } = {}) {
     const pending = tail.then(async () => {
       if (closed) throw new Error('Closed')
       if (revision !== undefined && revision !== state.revision) throw new Error('conflict')
@@ -195,8 +222,10 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
       const next = parseState({ ...draft, revision: randomUUID() })
       await table.put('global', next)
       state = next
-      directories()
-      sync(true)
+      if (!appearanceOnly) {
+        directories()
+        sync(true)
+      }
     })
     tail = pending.catch(() => {})
     return pending
@@ -213,9 +242,10 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
         if (!draft.registrations.includes(source)) draft.registrations.push(source)
       })
     },
-    registerSkillSet(id, label, factory) {
+    registerSkillSet(id, label, factory, defaults) {
       if (id.startsWith('dir-')) throw new Error('Reserved source ID')
       const set = mount(id, label, factory)
+      set.defaultAppearance = appearance(defaults)
       sync(true)
       return () => {
         if (sets.get(id) !== set) return
@@ -242,7 +272,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   async function view() {
     const snapshot = state
     const all = [...snapshot.directories, ...[...sets.values()].filter(set => !set.id.startsWith('dir-'))
-      .map(({ id, label }) => ({ id, label, enabled: true }))]
+      .map(({ id, label, defaultAppearance }) => ({ id, label, enabled: true, defaultAppearance }))]
     const collections = await Promise.all(all.map(async dir => {
       const set = sets.get(dir.id)
       if (!set) return { ...dir, skills: [] }
@@ -261,7 +291,12 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
       if (!input.revision) throw new Error('conflict')
       await mutate(async draft => {
         const { action, id } = input
-        if (action === 'saveRole') {
+        if (action === 'saveAppearance') {
+          const found = input.kind === 'role' ? draft.roles.some(role => role.name === id) :
+            input.kind === 'set' && (sets.has(id) || draft.directories.some(dir => dir.id === id))
+          if (!found) throw new Error('conflict')
+          setAppearance(draft, input.kind, id, input.appearance)
+        } else if (action === 'saveRole') {
           const role = parseRole(input.role)
           const index = draft.roles.findIndex(r => key(r.name) === key(role.name))
           if (index >= 0 && !input.edit) throw new Error('duplicate')
@@ -277,7 +312,9 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
           }
           if (index < 0) draft.roles.push(role)
           else draft.roles[index] = role
+          if (input.appearance !== undefined) setAppearance(draft, 'role', role.name, input.appearance)
         } else if (action === 'removeRole') {
+          setAppearance(draft, 'role', id, null)
           draft.roles = draft.roles.filter(r => r.name !== id)
           draft.manual = draft.manual.filter(entry => entry.role !== id)
         } else if (action === 'addDirectory') {
@@ -285,17 +322,21 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
           const path = resolve(input.path)
           if (!(await stat(path).catch(() => null))?.isDirectory()) throw new Error('directory')
           if (draft.directories.some(dir => dir.path === path)) throw new Error('duplicate')
-          draft.directories.push({ id: 'dir-' + randomUUID(), label: input.label, path, enabled: true })
+          const directoryId = 'dir-' + randomUUID()
+          draft.directories.push({ id: directoryId, label: input.label, path, enabled: true })
+          if (input.appearance) setAppearance(draft, 'set', directoryId, input.appearance)
         } else if (action === 'toggleDirectory') {
           const dir = draft.directories.find(item => item.id === id)
           dir.enabled = !dir.enabled
         } else if (action === 'removeDirectory') {
+          if (!draft.directories.some(dir => dir.id === id)) throw new Error('conflict')
+          setAppearance(draft, 'set', id, null)
           draft.directories = draft.directories.filter(item => item.id !== id)
         } else if (action === 'assign') {
           draft.manual = draft.manual.filter(entry => entry.id !== id)
           if (input.role) draft.manual.push({ id, role: roleFor(input.role).name })
         } else throw new Error('Unknown action')
-      }, input.revision)
+      }, input.revision, { appearanceOnly: input.action === 'saveAppearance' })
     }
     return view()
   }

@@ -4,9 +4,15 @@
 
 在 **角色** 页按角色或技能名搜索，点击整行可编辑。列表显示提示词摘要、挂载的技能和已指定的模型。编辑时可按技能来源、名称或说明搜索，点击 **只看已选** 核对当前配置。筛选不会改变勾选结果。**技能集** 页可按目录名、路径或技能名搜索，展开技能清单可查看关联角色。
 
-在 **技能集** 页可直接复制目录的绝对路径。展开 **技能详情** 可查看说明、关联角色和每个文件的路径。插件提供的技能集只读，文件分散在多个目录时分别显示路径，插件没有返回本地路径时会明确提示。
+在 **技能集** 页可直接复制目录的绝对路径。展开 **技能详情** 可查看说明、关联角色和每个文件的路径。插件提供的技能内容只读，文件分散在多个目录时分别显示路径，插件没有返回本地路径时会明确提示。
 
 Spec Board 通过 OpenSpec CLI 在系统临时目录中生成技能。重新生成后路径可能变化，点 **刷新技能** 可查看当前目录。无需把临时目录再添加到角色库。
+
+## 图标与颜色
+
+点击角色或技能集左侧的图标，选择图标和颜色后点 **保存**。可以用方向键切换选项，在列表中按 Esc 取消预览。新建或编辑角色、添加本地目录时也能设置外观。
+
+图标和颜色分别保存。未指定的部分沿用插件默认值，插件没有指定时使用紫色图层，本地目录使用橙色文件夹。常用角色按名称匹配默认图标，其他角色使用成员图标。选择 **跟随主题** 会使用当前主题的前景色。点击 **恢复默认** 并保存可清除个人选择。
 
 ## 给会话挂载技能
 
@@ -41,7 +47,12 @@ Spec Swarm 创建子代理时优先使用本次派发指定的模型，其次使
 | `listRoles()` | 获取角色定义副本。每项包含 `name`、`role_prompt`、`skills: [{ source, name }]`。可选的 `default_model` 包含 `provider`、`model` 和可选的 `reasoning_effort`，这些配置不注入角色提示词。 |
 | `registerRoles(source, roles)` | 由用户触发，异步补充缺失角色，按名称忽略大小写匹配。 |
 | `hasRegistration(source)` | 判断是否完成过注册。 |
-| `registerSkillSet(id, label, factory)` | 提供 DSH 技能来源。factory 接收 signal 和 invalidate，返回带 list 和 get 的 provider。注册返回释放函数。 |
+| `registerSkillSet(id, label, factory, defaults?)` | 提供 DSH 技能来源。factory 接收 signal 和 invalidate，返回带 list 和 get 的 provider。可选的第四个参数设置默认图标和颜色。注册返回释放函数。 |
 | `assign(source, resolveRoles)` | 注册动态分配。resolveRoles(sessionId) 同步返回当前有效的 `[{ role, context }]`。源插件持久化关联，提交更改后调用返回句柄的 refresh()，卸载时调用 dispose()。 |
 
-插件使用 `local_role_library` 存储角色、技能目录、手动分配和注册记录。外部插件保存自己的业务数据。角色库独立处理会话的启动、恢复、技能目录失效和清理。
+例如，`library.registerSkillSet('docs', 'Docs', provider, { icon: 'deliver-doc', color: 'teal' })` 为技能集指定青色文档图标。两个字段均可省略，未知值会回退到内置默认值。保持来源 ID 稳定，插件重新加载后仍可使用个人选择。
+
+- 图标沿用 Thread Shelves 的 `layers-outline`、`globe-outline`、`browse-outline`、`deliver-doc`、`context-injection-outline`、`paper-plane-outline`、`folder-open-outline`、`followsystem-outline`、`database-outline`、`goal-outline`、`inspect-outline`、`shield-outline`、`drag-handle-outline` 和 `workspace-tree-outline`，并支持 `custom`、`planner`、`developer`、`reviewer`、`tester`、`designer` 和 `architect`。
+- 颜色支持 `foreground`、`blue`、`violet`、`pink`、`red`、`orange`、`amber`、`green`、`teal` 和 `slate`。
+
+插件使用 `local_role_library` 存储角色、技能目录、外观选择、手动分配和注册记录。外部插件保存自己的业务数据。角色库独立处理会话的启动、恢复、技能目录失效和清理。

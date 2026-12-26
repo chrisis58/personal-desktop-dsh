@@ -6,6 +6,17 @@ window.__ModuleLoader__.load({
     const PANEL = 'local-role-library'
     const labels = {
       title: ['角色库', 'Role Library'], roles: ['角色', 'Roles'], sets: ['技能集', 'Skill sets'],
+      appearance: ['图标与颜色', 'Icon and color'], icon: ['图标', 'Icon'], color: ['颜色', 'Color'],
+      reset: ['恢复默认', 'Reset to defaults'], foreground: ['跟随主题', 'Theme foreground'],
+      blue: ['蓝色', 'Blue'], violet: ['紫色', 'Violet'], pink: ['粉色', 'Pink'], red: ['红色', 'Red'],
+      orange: ['橙色', 'Orange'], amber: ['琥珀色', 'Amber'], green: ['绿色', 'Green'], teal: ['青色', 'Teal'], slate: ['灰色', 'Slate'],
+      custom: ['成员', 'People'], planner: ['剪贴板', 'Clipboard'], developer: ['代码', 'Code'],
+      reviewer: ['审核', 'Review'], tester: ['烧瓶', 'Flask'], designer: ['画笔', 'Pencil'], architect: ['架构', 'Architecture'],
+      'layers-outline': ['图层', 'Layers'], 'globe-outline': ['地球', 'Globe'], 'browse-outline': ['浏览器', 'Browser'],
+      'deliver-doc': ['文档', 'Document'], 'context-injection-outline': ['上下文', 'Context'], 'paper-plane-outline': ['纸飞机', 'Paper plane'],
+      'folder-open-outline': ['文件夹', 'Folder'], 'followsystem-outline': ['显示器', 'Display'], 'database-outline': ['数据库', 'Database'],
+      'goal-outline': ['目标', 'Target'], 'inspect-outline': ['检查', 'Inspect'], 'shield-outline': ['盾牌', 'Shield'],
+      'drag-handle-outline': ['点阵', 'Dots'], 'workspace-tree-outline': ['目录树', 'Tree'],
       intro: ['管理角色提示词、默认模型和按需挂载的技能。', 'Manage role prompts, model defaults and optional skills.'],
       findRole: ['搜索角色或技能', 'Search roles or skills'], findSet: ['搜索技能集或目录', 'Search skill sets or directories'],
       noResults: ['没有匹配的结果', 'No matching results'], selected: ['只看已选', 'Selected only'],
@@ -61,16 +72,45 @@ window.__ModuleLoader__.load({
       tester: 'M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M7 15h10',
       designer: 'm4 15 12-12 5 5L9 20l-6 1zM13 6l5 5M4 15l5 5',
       architect: 'M8 3h8v6H8zM2 15h8v6H2zM14 15h8v6h-8zM12 9v3m-6 3v-3h12v3',
+      'globe-outline': 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
+      'browse-outline': 'M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1',
+      'deliver-doc': 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4',
+      'context-injection-outline': 'M8 4H4v16h4M16 4h4v16h-4M8 12h8m-4-4v8',
+      'paper-plane-outline': 'M2 10 22 2l-8 20-3-9-9-3Zm9 3L22 2',
+      'followsystem-outline': 'M2 4h20v13H2zM12 17v4m-5 0h10',
+      'database-outline': 'M4 6a8 3 0 1 0 16 0A8 3 0 1 0 4 6Zm0 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+      'goal-outline': 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 12h.1',
+      'inspect-outline': 'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
+      'shield-outline': 'M12 2 4 5v6q0 6 8 11 8-5 8-11V5zM8 12l3 3 5-6',
+      'drag-handle-outline': 'M8 5h.5M15 5h.5M8 12h.5M15 12h.5M8 19h.5M15 19h.5',
+      'workspace-tree-outline': 'M3 3h7v5H3zM6 8v11h7m-7-7h7m0-3h8v5h-8zm0 8h8v5h-8z',
     }
+    paths['layers-outline'] = paths.layers
+    paths['folder-open-outline'] = paths.folder
     function glyph(name, size = 16) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
         strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: paths[name] }))
     }
-    const roleIcons = new Set(['planner', 'developer', 'reviewer', 'tester', 'designer', 'architect'])
-    function tile(key) {
-      return h('span', { className: 'rl-tile', 'data-kind': key },
-        Object.hasOwn(paths, key) ? glyph(key, 24) : h(Icon, { size: 24 }))
+    // Same IDs and palette as Thread Shelves, without a runtime dependency.
+    const palette = {
+      foreground: 'var(--dsw-alias-label-primary, CanvasText)', blue: '#4f8cff', violet: '#8b7cf6',
+      pink: '#e879b9', red: '#ef6b6b', orange: '#f0973f', amber: '#e0b23c', green: '#4fb477', teal: '#3fb8b0', slate: '#8b9098',
+    }
+    const roleColors = { custom: 'blue', planner: 'violet', developer: 'blue', reviewer: 'teal',
+      tester: 'orange', designer: 'pink', architect: 'teal' }
+    const icons = [...Object.keys(roleColors), ...Object.keys(paths).filter(id => id.endsWith('-outline') || id === 'deliver-doc')]
+    function roleDefaults(name) {
+      const key = name.trim().toLowerCase()
+      const icon = Object.hasOwn(roleColors, key) ? key : 'custom'
+      return { icon, color: roleColors[icon] }
+    }
+    const folderDefaults = { icon: 'folder-open-outline', color: 'orange' }
+    const pluginDefaults = { icon: 'layers-outline', color: 'violet' }
+    const artwork = (icon, size) => icon === 'custom' ? h(Icon, { size }) : glyph(icon, size)
+    function tile({ icon, color }, props) {
+      return h(props ? 'button' : 'span', { className: 'rl-tile', 'data-kind': icon, 'data-color': color,
+        style: { '--ink': palette[color] }, ...props }, artwork(icon, 24))
     }
     function Icon({ size = 21 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -133,6 +173,8 @@ window.__ModuleLoader__.load({
         const tabsId = useId()
         const tabId = tabsId + '-' + tab
         const [draft, setDraft] = useState(null)
+        const [styling, setStyling] = useState(null)
+        const styleTrigger = useRef(null)
         const [query, setQuery] = useState('')
         const [filter, setFilter] = useState('')
         const [selectedOnly, setSelectedOnly] = useState(false)
@@ -148,7 +190,7 @@ window.__ModuleLoader__.load({
           const timer = setTimeout(() => setCopy(null), 2200)
           return () => clearTimeout(timer)
         }, [copy])
-        function open(value) { setPicking(false); setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
+        function open(value) { setStyling(null); setPicking(false); setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
         async function send(body) {
           const refresh = body?.action === 'refresh'
           if (saving || (refresh && pending)) return
@@ -254,6 +296,58 @@ window.__ModuleLoader__.load({
           return sections.length ? sections : h('p', { className: 'rl-empty' },
             t(!groups.length ? 'noSets' : needle || selectedOnly ? 'noResults' : 'none'))
         }
+        function storedStyle(kind, id) {
+          const item = data.styles?.find(entry => entry.kind === kind && entry.id === id)
+          return { ...(item?.icon && { icon: item.icon }), ...(item?.color && { color: item.color }) }
+        }
+        function stylePicker(defaults, value, change, actions) {
+          const style = { ...defaults, ...value }
+          function group(label, options) {
+            function navigate(event) {
+              const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key]
+              if (!step) return
+              event.preventDefault()
+              const index = (options.indexOf(style[label]) + step + options.length) % options.length
+              event.currentTarget.querySelectorAll('button')[index].focus()
+              change({ ...value, [label]: options[index] })
+            }
+            return h('div', { className: 'rl-choices', role: 'radiogroup', 'aria-label': t(label), onKeyDown: navigate },
+              h('small', null, t(label)),
+              options.map(id => h('button', {
+                key: id, type: 'button', title: t(id), 'aria-label': t(id), role: 'radio',
+                'aria-checked': style[label] === id, tabIndex: style[label] === id ? 0 : -1,
+                onClick: () => change({ ...value, [label]: id }),
+              }, label === 'icon' ? artwork(id, 18) :
+                h('span', { className: 'rl-swatch', 'data-color': id, style: { '--swatch': palette[id] } }))))
+          }
+          return h('div', { className: 'rl-appearance', role: 'group', 'aria-label': t('appearance') },
+            h('header', null, h('h3', null, t('appearance')),
+              button('reset', () => change({}), { className: 'rl-link' })),
+            h('div', { className: 'rl-preview' }, tile(style),
+              h('div', { style: { '--ink': palette[style.color] } },
+                group('icon', icons), group('color', Object.keys(palette)))),
+            actions)
+        }
+        function rowStyle(kind, id, label, defaults) {
+          const active = styling?.kind === kind && styling.id === id
+          const value = active ? styling.appearance : storedStyle(kind, id)
+          const title = t('appearance') + ' · ' + label
+          const close = () => { setStyling(null); styleTrigger.current?.focus() }
+          const escape = event => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
+          const trigger = tile({ ...defaults, ...value }, {
+            type: 'button', title, 'aria-label': title, 'aria-expanded': active,
+            onKeyDown: active ? escape : undefined,
+            onClick: active ? close : event => {
+              styleTrigger.current = event.currentTarget
+              setStyling({ kind, id, appearance: value })
+            },
+          })
+          const panel = active && h('div', { className: 'rl-inline-style', onKeyDown: escape },
+            stylePicker(defaults, value, appearance => setStyling({ kind, id, appearance }),
+              h('div', { className: 'rl-actions' }, button('cancel', close),
+                button('save', () => send({ action: 'saveAppearance', ...styling }), { className: 'rl-primary' }))))
+          return { trigger, panel }
+        }
         function editor() {
           const role = draft.role
           const heading = removing ? draft.label : t(role ? draft.edit ? 'edit' : 'add' : 'newSet')
@@ -266,6 +360,7 @@ window.__ModuleLoader__.load({
             removing ? h('p', null, t(action === 'removeRole' ? 'removeRole' : 'keepFiles')) :
               role ? h('div', { className: 'rl-fields' },
                 field('name', { maxLength: 48, value: role.name, disabled: draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
+                stylePicker(roleDefaults(role.name), draft.appearance, appearance => patch({ appearance })),
                 h('div', null,
                   h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.role_prompt, maxLength: 1000,
                     'aria-describedby': 'rl-prompt-hint', onChange: e => updateRole({ role_prompt: e.target.value }) })),
@@ -282,6 +377,7 @@ window.__ModuleLoader__.load({
                     onChange: e => patch({ path: e.target.value }) }),
                   canPick && button('browse', () => { setError(''); setPicking(true) }, { icon: 'folder' })),
                 field('name', { value: draft.label, maxLength: 100, onChange: e => patch({ label: e.target.value }) }),
+                stylePicker(folderDefaults, draft.appearance, appearance => patch({ appearance })),
                 h('p', null, t('hint'))))
         }
         function roleRow(role) {
@@ -290,9 +386,10 @@ window.__ModuleLoader__.load({
             const found = data.collections.some(c => c.id === ref.source && c.skills.some(item => item.name === ref.name))
             return found ? ref.name : ref.name + ' (' + t('missing') + ')'
           })
-          const edit = () => open({ action: 'saveRole', role, edit: true })
-          return h('article', { key: role.name, className: 'rl-row rl-role' },
-            tile(roleIcons.has(role.name.toLowerCase()) ? role.name.toLowerCase() : 'custom'),
+          const edit = () => open({ action: 'saveRole', role, edit: true, appearance: storedStyle('role', role.name) })
+          const style = rowStyle('role', role.name, role.name, roleDefaults(role.name))
+          return h('div', { key: role.name }, h('article', { className: 'rl-row rl-role' },
+            style.trigger,
             h('div', { className: 'rl-main' },
               h('div', { className: 'rl-title' },
                 h('h3', { title: role.name }, role.name),
@@ -303,7 +400,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'rl-icon rl-open', onClick: edit,
               'aria-label': t('edit') + ' ' + role.name,
               title: [role.name, role.role_prompt, model && modelLabel(model), ...skills].filter(Boolean).join('\n') }, glyph('designer')),
-            remove('removeRole', role.name, role.name))
+            remove('removeRole', role.name, role.name)), style.panel)
         }
         function pathLine(path, name) {
           const feedback = copy?.path === path && t(copy.message)
@@ -319,8 +416,9 @@ window.__ModuleLoader__.load({
         function setRow(set) {
           const count = set.skills.length
           const root = set.rootPath || set.path
+          const style = rowStyle('set', set.id, set.label, set.path ? folderDefaults : { ...pluginDefaults, ...set.defaultAppearance })
           return h('article', { key: set.id, className: 'rl-source' },
-            h('div', { className: 'rl-row' }, tile(set.path ? 'folder' : 'layers'),
+            h('div', { className: 'rl-row' }, style.trigger,
               h('div', { className: 'rl-main' },
                 h('div', { className: 'rl-title' }, h('h3', { title: set.label }, set.label),
                   !count && h('small', null, t(set.enabled === false ? 'disabled' : set.unavailable ? 'missing' : 'none'))),
@@ -329,6 +427,7 @@ window.__ModuleLoader__.load({
                 set.temporary && h('small', null, t('temporary'))),
               set.path && button(set.enabled ? 'disable' : 'enable', () => send({ action: 'toggleDirectory', id: set.id })),
               set.path && remove('removeDirectory', set.id, set.label)),
+            style.panel,
             count > 0 && h('details', null, h('summary', null, t('details') + ' · ' + count), set.skills.map(s => {
               const users = data.roles.filter(role => role.skills.some(ref => ref.source === set.id && ref.name === s.name))
               return h('section', { key: s.name }, h('h4', null, s.name),
@@ -370,7 +469,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'rl-toolbar' },
               h(SegmentedTabs, {
                 size: 'sm', className: 'rl-tabs', label: t('title'), value: tab,
-                onChange: value => { if (value !== tab) { setTab(value); setFilter('') } },
+                onChange: value => { if (value !== tab) { setStyling(null); setTab(value); setFilter('') } },
                 items: ['roles', 'sets'].map(value => {
                   const id = tabsId + '-' + value
                   return { value, label: t(value), id, panelId: id + '-panel' }
@@ -488,18 +587,31 @@ window.__ModuleLoader__.load({
   margin-inline: -8px; padding: 8px; border-radius: var(--dsw-radius-xl, 14px);
 }
 .rl-root .rl-tile {
-  --ink: var(--rl-accent);
   display: grid; place-items: center; width: 48px; height: 48px; flex: none;
   border-radius: var(--dsw-radius-lg, 12px);
   color: color-mix(in srgb, var(--ink) 80%, var(--dsw-alias-label-primary));
   border: .5px solid color-mix(in srgb, var(--ink) 18%, transparent);
   background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
-.rl-root .rl-tile:is([data-kind=planner], [data-kind=layers]) { --ink: #9862e8; }
-.rl-root .rl-tile[data-kind=reviewer] { --ink: #18a283; }
-.rl-root .rl-tile:is([data-kind=tester], [data-kind=folder]) { --ink: #dc8c29; }
-.rl-root .rl-tile[data-kind=designer] { --ink: #db619d; }
-.rl-root .rl-tile[data-kind=architect] { --ink: #3a9cbf; }
+.rl-root button.rl-tile { position: relative; z-index: 1; padding: 0; }
+.rl-root button.rl-tile[aria-expanded=true], .rl-root button.rl-tile:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.rl-root .rl-inline-style { margin: 4px 0 16px 62px; }
+.rl-root .rl-appearance { padding: 12px 16px; border: 1px solid var(--rl-line); border-radius: var(--dsw-radius-lg, 12px); }
+.rl-root .rl-preview { display: flex; gap: 16px; align-items: center; margin-top: 8px; }
+.rl-root .rl-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+.rl-root .rl-choices + .rl-choices { margin-top: 6px; }
+.rl-root .rl-choices small { width: 40px; color: var(--rl-muted); }
+.rl-root .rl-choices button {
+  width: 32px; height: 32px; padding: 0; border: 0;
+  color: color-mix(in srgb, var(--ink) 75%, var(--dsw-alias-label-primary));
+}
+.rl-root .rl-choices button[aria-checked=true] { box-shadow: inset 0 0 0 1.5px var(--rl-accent); }
+.rl-root .rl-swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--swatch); }
+.rl-root .rl-swatch[data-color=foreground] {
+  background: linear-gradient(90deg, var(--swatch) 50%, var(--rl-surface) 50%);
+  box-shadow: inset 0 0 0 1px var(--rl-line);
+}
+.rl-root .rl-appearance .rl-actions { justify-content: flex-end; margin-top: 10px; }
 .rl-root .rl-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; flex: 1; }
 .rl-root .rl-main :is(h3, p, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-root .rl-main h3 { flex-shrink: 0; max-width: 100%; }
@@ -569,6 +681,9 @@ window.__ModuleLoader__.load({
 @container role-library (width < 560px) {
   .rl-root .rl-row { gap: 8px; }
   .rl-root .rl-tile { width: 36px; height: 36px; }
+  .rl-root .rl-inline-style { margin-left: 0; }
+  .rl-root .rl-preview { gap: 8px; align-items: start; }
+  .rl-root .rl-choices small { width: 100%; }
   .rl-root .rl-toolbar .rl-search, .rl-root .rl-picker .rl-search { flex-basis: 100%; }
   .rl-root .rl-title { flex-direction: column; align-items: start; gap: 0; }
   .rl-root .rl-title small { max-width: 100%; }

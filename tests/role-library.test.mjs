@@ -121,6 +121,47 @@ test('plugin paths follow each listing without registering directories or exposi
   assert.equal(table.size, 0)
 })
 
+test('stored appearance survives reload, follows changed plugin defaults and never touches Worker assignments', async t => {
+  const table = storage()
+  let scans = 0
+  const ctx = { agents: { list: () => { scans++; return [] } }, systemPrompt: { context() {} }, on() {}, effect(fn) { t.after(fn()) } }
+  const provider = () => ({ list: () => [] })
+  const start = () => library.createLibrary(ctx, table, { FileSystemSkillProvider: class { list() { return [] } } })
+  const first = start()
+  const defaults = { icon: 'deliver-doc', color: 'violet' }
+  const dispose = first.api.registerSkillSet(role.name, 'Plugin', provider, defaults)
+  let state = await first.request({})
+  const save = async (lib, body) => { state = await lib.request({ ...body, revision: state.revision }) }
+  const plugin = { action: 'saveAppearance', kind: 'set', id: role.name }
+  assert.deepEqual(state.collections[0].defaultAppearance, defaults)
+  await save(first, { action: 'saveRole', role, appearance: { icon: 'tester' } })
+  const before = scans
+  await save(first, { ...plugin, appearance: { color: 'green' } })
+  await save(first, { ...plugin, kind: 'role', appearance: { icon: 'designer', color: 'foreground' } })
+  assert.equal(scans, before)
+  assert.deepEqual(first.api.listRoles(), [role])
+  dispose()
+  await assert.rejects(save(first, plugin), /conflict/)
+  const next = start()
+  next.api.registerSkillSet(role.name, 'Reinstalled', provider, { icon: 'shield-outline', color: 'red' })
+  state = await next.request({})
+  assert.deepEqual(state.styles, [
+    { kind: 'set', id: role.name, color: 'green' },
+    { kind: 'role', id: role.name, icon: 'designer', color: 'foreground' },
+  ])
+  assert.deepEqual(state.collections[0].defaultAppearance, { icon: 'shield-outline', color: 'red' })
+  await save(next, { ...plugin, appearance: {} })
+  assert.equal(state.styles.length, 1)
+  await save(next, { action: 'addDirectory', path: tmpdir(), label: 'Local', appearance: { icon: 'goal-outline', color: 'pink' } })
+  const id = state.directories[0].id
+  await save(next, { action: 'toggleDirectory', id })
+  await save(next, { ...plugin, id, appearance: { color: 'blue' } })
+  assert.deepEqual(state.styles.at(-1), { id, kind: 'set', color: 'blue' })
+  await save(next, { action: 'removeDirectory', id })
+  await save(next, { action: 'removeRole', id: role.name })
+  assert.equal(state.styles, undefined)
+})
+
 async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
   let factory, menu, selected, cursor, tree, css
@@ -186,7 +227,7 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
     tree = slots.get('main').component({ renderFactorySlot: (type, props) => ({ type, props, children: [] }) })
   }
   function find(type, label, node = tree) {
-    if (node?.type === type && (!label || node.children.includes(label))) return node
+    if (node?.type === type && (!label || node.children.includes(label) || node.props?.['aria-label'] === label)) return node
     for (const child of node?.children ?? []) {
       if (child == null) continue
       const match = find(type, label, child)
@@ -293,7 +334,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
   find('button', 'cancel').props.onClick()
   render()
   assert.equal(calls.length, 1)
-  const edit = find('button', undefined, find('article'))
+  const edit = find('button', 'edit QA')
   assert.equal(edit.props['aria-label'], 'edit QA')
   edit.props.onClick()
   render()
@@ -313,6 +354,63 @@ test('role navigation, native session action, keyboard form submit and reload sh
   render()
   await find('button', 'QA').props.onClick()
   assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
+})
+
+test('the icon picker previews plugin defaults, supports keyboard selection, cancellation and reset', async () => {
+  const { mount, tabs, render, find, calls, data } = await libraryPanel()
+  data.collections[0].defaultAppearance = { icon: 'deliver-doc', color: 'teal' }
+  data.styles = [{ kind: 'set', id: 'spec-board', color: 'red' }]
+  await mount()
+  tabs().onChange('sets')
+  render()
+  const trigger = () => find('button', 'appearance · OpenSpec').props
+  const click = label => { find('button', label).props.onClick({ currentTarget: { focus() {} } }); render() }
+  assert.equal(trigger()['data-kind'], 'deliver-doc')
+  assert.equal(trigger()['data-color'], 'red')
+  click('appearance · OpenSpec')
+  const radios = label => find('div', label).children.filter(item => item.props?.role === 'radio')
+  assert.equal(radios('icon').length, 21)
+  assert.equal(radios('color').length, 10)
+  assert.equal(radios('color').filter(item => item.props.tabIndex === 0).length, 1)
+  click('shield-outline')
+  click('foreground')
+  assert.equal(trigger()['data-kind'], 'shield-outline')
+  let focus
+  find('div', 'color').props.onKeyDown({ key: 'ArrowRight', preventDefault() {},
+    currentTarget: { querySelectorAll: () => radios('color').map(item => ({ focus: () => { focus = item.props.title } })) } })
+  render()
+  assert.equal(focus, 'blue')
+  assert.equal(trigger()['data-color'], 'blue')
+  trigger().onKeyDown({ key: 'Escape', stopPropagation() {} })
+  render()
+  assert.equal(trigger()['data-color'], 'red')
+  assert.equal(trigger()['aria-expanded'], false)
+  assert.deepEqual(calls, [])
+  click('appearance · OpenSpec')
+  click('reset')
+  assert.equal(trigger()['data-color'], 'teal')
+  await find('button', 'save').props.onClick()
+  assert.deepEqual(calls[0], { action: 'saveAppearance', kind: 'set', id: 'spec-board', appearance: {}, revision: '1' })
+})
+
+test('role and local folder forms preview choices and save them with the form', async () => {
+  for (const type of ['role', 'set']) {
+    const { mount, tabs, render, find, calls } = await libraryPanel()
+    await mount()
+    const click = label => { find('button', label).props.onClick(); render() }
+    if (type === 'set') { tabs().onChange('sets'); render(); click('newSet') }
+    else click('add')
+    const field = key => find('input', undefined, find('label', key)).props
+    field('name').onChange({ target: { value: 'Developer' } })
+    render()
+    assert.equal(find('button', type === 'role' ? 'developer' : 'folder-open-outline').props['aria-checked'], true)
+    if (type === 'set') { field('path').onChange({ target: { value: '/skills' } }); render() }
+    click('globe-outline')
+    click('amber')
+    assert.equal(calls.length, 0)
+    find('form').props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(calls[0].appearance, { icon: 'globe-outline', color: 'amber' })
+  }
 })
 
 test('skill details expose copyable directory and file paths but no plugin management actions', async t => {
