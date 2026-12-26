@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.4.11",
+  "version": "1.4.12",
   "private": true,
   "type": "module",
   "description": "Spec Board for OpenSpec changes with Spec Manager and built-in Spec Swarm.",
