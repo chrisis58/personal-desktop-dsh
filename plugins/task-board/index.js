@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createCli } from './cli.js'
 import { connectRoles } from './roles.js'
-import { archiveSlug, archiveSummaries, boundArchive, changeName, discover, documents, scaffold, sessionProgress } from './openspec.js'
+import { archiveSlug, archiveSummaries, boundArchive, changeName, discover, documents, inspectBinding, scaffold, sessionProgress } from './openspec.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
@@ -342,6 +342,15 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
   // Serialize discovery and first edits as well as updates from different windows.
   let tail = Promise.resolve()
   return {
+    inspectManager(id, workspace, includeArtifacts) {
+      return this.request(async () => {
+        const records = board.list()
+        const record = records.find(item => item.workspaceId === workspace.id && item.managerId === id && item.changeId)
+        if (!record) return { unbound: available(workspace, id, records) }
+        try { return { task: await inspectBinding(workspace, record, includeArtifacts) } }
+        catch { throw new Error('无法读取绑定的 OpenSpec 变更，请检查工作区和变更目录。') }
+      })
+    },
     async sessionPanel(watch) {
       const unbound = [], seen = new Set()
       const records = board.list()
@@ -421,6 +430,12 @@ export async function apply(ctx) {
     isManager: header => active?.isManager(header),
     swarmContext: id => active?.swarmContext(id, ctx.workspaceRegistry),
     skillProvider: cli.provider,
+    validate: cli.validate,
+    async inspectManager(id, workspace, includeArtifacts = false) {
+      const { catalog } = await getBoard()
+      if (closed) throw new Error('Spec Board is closed')
+      return catalog.inspectManager(id, workspace, includeArtifacts)
+    },
     listRoles: roles.names,
     roleModels: roles.models,
     async transact(operation) {

@@ -19,12 +19,23 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 
 ## 通过 Manager 使用工作流
 
-打开详情，在 **OpenSpec 工作流** 中选择动作，展开技能名可预览提示词。点击 **填入草稿** 后自行审阅并发送。若尚未绑定，点击 **新建 Manager 并填入草稿** 会创建并绑定一个会话。运行中、等待交互或不可用的 Manager 禁用填入操作。已有文本或附件会保留。打开文档、切换阶段、刷新看板都不会发送消息或运行工作流。
+在 Spec Manager 输入框键入 `/opsx-` 选择操作。新建变更默认填入 `/opsx-explore`，也可在「新建变更」旁的下拉菜单中选择「直接创建提案」。已有 Change 的详情会按进度推荐下一步，**填入草稿** 和直接输入命令效果一致。若尚未绑定，**新建 Manager 并填入草稿** 会先创建并绑定会话。忙碌中的 Manager 不可填入草稿，已有的文字和附件会保留。
 
-- 新建提案先用 `openspec-explore` 讨论，确认后再用 `openspec-propose`。已有变更可继续讨论或用 `openspec-update-change` 修订规划。
-- 开始实施和继续实施都使用 `openspec-apply-change`。规范校验请 Manager 运行 `openspec validate <change-id> --strict`，验证实现则用 `openspec-verify-change` 核对代码与规划。
-- 同步规格使用 `openspec-sync-specs`，确认差异后再同步。仅同步规格不会触发归档。
-- 最终验收由你决定。清单全勾选只代表待归档。发送「归档变更」草稿或明确要求归档当前 Change 后，Manager 会用 `openspec-archive-change` 检查完成情况和规格同步状态，直接执行归档并报告路径。仅在仍有事项需要决定时追问，例如有未完成的任务或需要选择是否同步规格。Worker 不执行归档。
+| 命令 | 行为 |
+| --- | --- |
+| `/opsx-explore` | 只读讨论需求、范围和验收标准，可在绑定前使用 |
+| `/opsx-propose` | 在未绑定的新会话中，根据已确认的需求创建提案，完成后由 Manager 调用 `spec_bind` 绑定自己 |
+| `/opsx-update` | 修订当前变更的规划文档，保留已有进度 |
+| `/opsx-apply` | 开始或继续实施，沿用 Manager 的独立执行或 Swarm 选择 |
+| `/opsx-verify` | 只读核对实现、规格和清单，报告验证证据及缺口 |
+| `/opsx-sync` | 展示增量规格与主规格的差异，确认后同步 |
+| `/opsx-archive` | 明确发送此请求即授权归档。Manager 检查任务、验证和规格同步状态，解决待决事项后执行归档并报告路径 |
+| `/opsx-status` | 直接读取绑定变更的阶段、清单进度、文档及增量规格数 |
+| `/opsx-validate` | 直接在绑定工作区运行 `openspec validate <change-id> --type change --strict --no-interactive`，显示 CLI 的校验结果 |
+
+前七项只在用户调用时加载对应的 OpenSpec 技能，可以附加说明，例如 `/opsx-apply 只实施第一阶段，安排独立审查`。Manager 保留原有的自然语言技能选择。插件为 Manager 提供的官方模板使用短入口，项目或用户目录中自行安装的技能仍按 DSH 的规则显示，Role Library 的 Worker 技能集保持原样。
+
+最后两项为 DSH 原生命令，无需参数，发送后直接返回结果，不调用模型。所有操作都由用户发送，选择看板动作或打开草稿不会触发执行。已归档的 Change 保留只读文档入口。
 
 ## 从讨论到交付
 

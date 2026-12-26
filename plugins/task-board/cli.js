@@ -4,20 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { binaryPath, installBinary, latestRelease, newer } from './binary.js'
+import { changeName } from './openspec.js'
+import { workflows } from './workflows.js'
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
 const system = windows ? process.env.SystemRoot : '/'
-const workflows = {
-  explore: 'openspec-explore', propose: 'openspec-propose', apply: 'openspec-apply-change',
-  update: 'openspec-update-change', sync: 'openspec-sync-specs', archive: 'openspec-archive-change',
-  verify: 'openspec-verify-change',
-}
 
 // PATH installs may be .cmd shims. Run standalone binaries directly, including
 // when DSH started before the Windows user PATH was updated.
-async function run(command, args, { cwd = system, env, timeout = 6000 } = {}) {
-  const options = { cwd, timeout, windowsHide: true,
+async function run(command, args, { cwd = system, env, timeout = 6000, signal } = {}) {
+  const options = { cwd, timeout, signal, windowsHide: true,
     env: { ...process.env, OPENSPEC_TELEMETRY: '0', CI: '1', ...env } }
   const { stdout } = windows && command === 'openspec'
     ? await exec(join(system, 'System32', 'cmd.exe'), ['/d', '/c', command, ...args], options)
@@ -64,7 +61,7 @@ async function generate(execute, command, version, root) {
     await execute(command, args.map(arg => arg === 'custom' ? 'core' : arg), options)
   }
   const entries = []
-  for (const name of ['openspec', ...Object.values(workflows)]) {
+  for (const name of ['openspec', ...Object.values(workflows).map(flow => flow.skill)]) {
     const dir = join(root, '.agents', 'skills', name)
     const path = join(dir, 'SKILL.md')
     const text = await readFile(path, 'utf8').catch(() => '')
@@ -129,7 +126,23 @@ export function createCli({ execute = run, path = binaryPath, latest = latestRel
     }).finally(() => { installing = undefined })
     return installing
   }
-  function provider({ signal, invalidate }) {
+  async function validate(cwd, id, signal) {
+    if (!changeName(id)) throw new Error('无效的 Change ID。')
+    signal.throwIfAborted()
+    const status = await check()
+    signal.throwIfAborted()
+    if (status.state !== 'ready') throw new Error('OpenSpec CLI 不可用，请在规格看板检查安装。')
+    const args = ['validate', id, '--type', 'change', '--strict', '--no-interactive']
+    try {
+      return await execute(status.standalone ? path : 'openspec', args,
+        { cwd, signal, timeout: 30000, env: { NoDefaultCurrentDirectoryInExePath: '1', NO_COLOR: '1' } })
+    } catch (error) {
+      signal.throwIfAborted()
+      const details = [error.stdout, error.stderr].filter(Boolean).join('\n').trim()
+      throw new Error(details || error.message)
+    }
+  }
+  function provider({ signal, invalidate }, shortcuts = false) {
     listeners.add(invalidate)
     signal.addEventListener('abort', () => listeners.delete(invalidate), { once: true })
     return {
@@ -138,11 +151,14 @@ export function createCli({ execute = run, path = binaryPath, latest = latestRel
         if (host !== undefined || signal.aborted) return []
         const status = checking ? await checking : current ?? await check()
         if (!status.version) return []
-        return generated ??= templates(status).catch(error => {
+        const entries = await (generated ??= templates(status).catch(error => {
           console.warn('Spec Board: OpenSpec skills unavailable', error.message)
           status.skillError = true
           return []
-        })
+        }))
+        // Only the Manager has shortcuts. Role Library shares the original candidates.
+        return shortcuts ? entries.map(item => item.name === 'openspec' ? item :
+          { ...item, invocation: { modelInvocable: true, userInvocable: false } }) : entries
       },
       async get(candidate) {
         const text = await readFile(candidate.path, 'utf8')
@@ -154,5 +170,5 @@ export function createCli({ execute = run, path = binaryPath, latest = latestRel
     await generated
     await Promise.all([...roots].map(root => rm(root, { recursive: true, force: true })))
   }
-  return { request, provider, dispose }
+  return { request, provider, validate, dispose }
 }

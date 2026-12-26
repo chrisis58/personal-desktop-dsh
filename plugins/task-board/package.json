@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.4.12",
+  "version": "1.4.13",
   "private": true,
   "type": "module",
   "description": "Spec Board for OpenSpec changes with Spec Manager and built-in Spec Swarm.",
@@ -13,7 +13,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "manager.js", "models.js", "spec-swarm", "roles.js", "openspec.js", "cli.js", "binary.js", "client.js", "cordis.patch.yml", "skills", "locale/*.json", "icon.svg", "README.md"],
+  "files": ["index.js", "manager.js", "workflows.js", "models.js", "spec-swarm", "roles.js", "openspec.js", "cli.js", "binary.js", "client.js", "cordis.patch.yml", "skills", "locale/*.json", "icon.svg", "README.md"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

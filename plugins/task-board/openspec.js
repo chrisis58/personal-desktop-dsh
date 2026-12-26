@@ -131,8 +131,7 @@ export function boundArchive(history, archiveBase) {
   return baseline ? history[baseline - 1] : ''
 }
 
-// Read only the selected checklist, even after its original slug has been reused.
-export async function sessionProgress(workspace, { changeId, archiveBase }) {
+async function bindingLocation(workspace, { changeId, archiveBase }) {
   if (!changeName(changeId)) fail('invalidChange')
   const root = await changeRoot(workspace)
   if (!root) return null
@@ -140,6 +139,23 @@ export async function sessionProgress(workspace, { changeId, archiveBase }) {
   const history = (await archiveNames(archive)).filter(name => archiveSlug(name) === changeId)
   const archiveName = boundArchive(history, archiveBase)
   if (archiveName === null) return null
+  return { root, archive, archiveName }
+}
+
+// Commands resolve one current binding, independently of the panel's cached progress.
+export async function inspectBinding(workspace, record, includeArtifacts) {
+  const location = await bindingLocation(workspace, record)
+  if (!location || location.archiveName) return
+  const data = await summary(location.root, record.changeId, includeArtifacts)
+  if (data) return { changeId: record.changeId, ...data }
+}
+
+// Read only the selected checklist, even after its original slug has been reused.
+export async function sessionProgress(workspace, record) {
+  const location = await bindingLocation(workspace, record)
+  if (!location) return null
+  const { root, archive, archiveName } = location
+  const { changeId } = record
   const dir = archiveName ? await directory(archive, archiveName) : await directory(root, changeId)
   if (!dir) return null
   try {

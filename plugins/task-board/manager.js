@@ -1,6 +1,7 @@
 import { modelCatalog } from './models.js'
+import { managerWorkspace, registerWorkflows } from './workflows.js'
 
-export const inject = ['tools', 'skills', 'specBoard', 'workspaceRegistry']
+export const inject = ['tools', 'skills', 'commands', 'specBoard', 'workspaceRegistry']
 
 const string = description => ({ type: 'string', description })
 const change = string('Active OpenSpec directory name in this workspace, e.g. add-import.')
@@ -13,11 +14,8 @@ const definitions = [
 ]
 
 async function collaborate(ctx, run, name, args, { agent, signal }, catalog) {
-  const registry = ctx.workspaceRegistry
   const id = agent?.id
-  const workspace = id && registry.list().find(item => item.getSessionHeaders().some(header =>
-    header.id === id && ctx.specBoard.isManager(header)))
-  if (!workspace || registry.archivedSessionIds.includes(id)) throw new Error('Use a live Spec Manager session')
+  const workspace = managerWorkspace(ctx, id)
   const { tasks } = await run()
   let task = tasks.find(item => item.kind === 'change' && item.workspaceId === workspace.id
     && (args.change_id ? item.changeId === args.change_id : item.managerId === id))
@@ -38,7 +36,7 @@ async function collaborate(ctx, run, name, args, { agent, signal }, catalog) {
 }
 
 export function apply(ctx) {
-  ctx.skills.registerProvider(ctx.specBoard.skillProvider)
+  registerWorkflows(ctx)
   for (const [name, description, properties, required] of definitions) {
     ctx.tools.register({
       name, description, parameters: { type: 'object', properties, required, additionalProperties: false },

@@ -2132,7 +2132,8 @@ window.__ModuleLoader__.load({
       openDraft: ['打开 Spec Manager', 'Open Spec Manager'], manager: ['新建 Spec Manager', 'New manager session'],
       exploreHelp: ['先讨论需求，确认后由 Spec Manager 创建变更并绑定会话。', 'Discuss your idea first. After approval, Spec Manager creates and links the change.'],
       draftError: ['未能打开 Spec Manager 草稿。请检查会话列表，已有输入会保留。', 'Could not open the Spec Manager draft. Check your sessions. Existing input is preserved.'],
-      explorePrompt: ['先和我讨论需求、范围和验收标准。等我确认后，再创建 OpenSpec 变更并绑定当前会话。\n\n', 'Discuss scope and acceptance criteria with me first. After I confirm, create the OpenSpec change and bind this session to it.\n\n'],
+      proposeChange: ['直接创建提案', 'Create proposal'],
+      proposeHelp: ['发送时附上已确认的需求，由 Manager 创建变更并绑定会话。', 'Send your agreed requirements to create the change and link this session.'],
       slugHint: ['以小写字母开头，用短横线分词，如 add-excel-import', 'Lowercase kebab-case, e.g. add-excel-import'],
       writes: ['仅新建 spec-driven 变更目录、.openspec.yaml 和 proposal.md 草稿。缺少的 OpenSpec 基础目录会一并创建。', 'Creates a spec-driven change with .openspec.yaml and a proposal.md draft, including missing OpenSpec directories.'],
       selectChange: ['选择此工作区中尚未绑定协作信息的变更。原有会话保留在历史记录中。', 'Pick a change in this workspace without an existing binding. Earlier sessions remain in history.'],
@@ -2166,19 +2167,15 @@ window.__ModuleLoader__.load({
       workflow: ['OpenSpec 工作流', 'OpenSpec workflow'], prepare: ['填入草稿', 'Prepare draft'],
       newDraft: ['新建 Manager 并填入草稿', 'Create manager with draft'],
       draftHelp: ['只填入空白草稿，发送前可编辑。', 'Only fills an empty draft. Review before sending.'],
-      busyManager: ['Manager 正忙或不可用。可查看下方提示词。', 'Manager busy or unavailable. You can still read the prompt.'],
-      kept: ['未能填入，已保留原有输入。可展开提示词手动复制。', 'Input unchanged. Expand the prompt to copy it manually.'],
+      busyManager: ['Manager 正忙或不可用，稍后可填入命令。', 'Manager busy or unavailable. Try again when idle.'],
+      kept: ['已保留原有输入，可手动复制下方命令。', 'Input unchanged. Copy the command below to use it manually.'],
       updatePlan: ['完善规划', 'Refine plan'], startWork: ['开始实施', 'Start implementation'],
       continueWork: ['继续实施', 'Continue implementation'], verifyWork: ['验证实现', 'Verify implementation'],
       strictCheck: ['校验规范', 'Validate spec'], syncSpecs: ['同步规格', 'Sync specs'], archiveChange: ['归档变更', 'Archive change'],
       exploreChange: ['讨论变更', 'Explore change'],
-      exploreChangeHelp: ['只读梳理范围、疑点和验收标准，不修改文件。', 'Explore scope, open questions and acceptance criteria without editing files.'],
-      updatePlanHelp: ['先检查规划产物，澄清缺口，确认后补齐或修订提案、规格、设计和清单，保留已有进度，不实施代码。', 'Inspect artifacts, clarify gaps and confirm before revising the plan. Preserve checklist progress. Do not implement code.'],
-      applyHelp: ['先重读清单和当前进度，按依赖推进未完成项并验证，完成后更新对应勾选，不自动归档。', 'Read the current checklist and progress. Implement and test outstanding items in dependency order. Mark completed tasks. Do not archive.'],
-      verifyWorkHelp: ['只读核对实现、规格、设计和清单，列出证据、差距及未验证项，不修改文件或归档。', 'Review implementation against specs, design and tasks. Report evidence, gaps and unverified items. Do not edit or archive.'],
-      strictCheckHelp: ['只运行下列规范校验并汇报结果，不改文件。', 'Only run this schema validation and report findings without edits.'],
-      syncSpecsHelp: ['先说明增量规格与主规格的差异和冲突，等我确认再同步，不归档。', 'Explain spec deltas and conflicts first. Wait for my confirmation before syncing. Do not archive.'],
-      archiveChangeHelp: ['请归档此变更。先核对未完成项、验证缺口和规格同步状态。若无待确认事项，直接执行归档并报告归档路径。', 'Please archive this Change. Check unfinished tasks, verification gaps and spec sync first. If no decisions remain, archive it directly and report the archive path.'],
+      statusChange: ['查看变更状态', 'Show change status'],
+      directHelp: ['发送后直接返回结果，不调用模型。', 'Send to see the result without a model call.'],
+      archiveHelp: ['发送即授权归档。Manager 会先检查完成情况和规格同步状态。', 'Sending authorizes archiving after completion and spec sync checks.'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
       activity: ['会话动态', 'Sessions'], waiting: ['等待处理', 'Waiting for you'],
       attention: ['需要关注', 'Needs attention'], executing: ['执行中', 'Running'],
@@ -2334,20 +2331,16 @@ window.__ModuleLoader__.load({
     }
 
     const workflows = {
-      exploreChange: 'openspec-explore', updatePlan: 'openspec-update-change',
-      startWork: 'openspec-apply-change', continueWork: 'openspec-apply-change',
-      strictCheck: 'openspec', verifyWork: 'openspec-verify-change',
-      syncSpecs: 'openspec-sync-specs', archiveChange: 'openspec-archive-change',
+      exploreChange: 'explore', proposeChange: 'propose', updatePlan: 'update',
+      startWork: 'apply', continueWork: 'apply', verifyWork: 'verify',
+      statusChange: 'status', strictCheck: 'validate', syncSpecs: 'sync', archiveChange: 'archive',
     }
     function recommended(progress) {
       return { planning: 'updatePlan', ready: 'startWork', implementing: 'continueWork',
         toArchive: 'verifyWork' }[phaseOf(progress)]
     }
-    function workflowPrompt(key, changeId, t) {
-      const skill = workflows[key]
-      const help = skill === 'openspec-apply-change' ? 'applyHelp' : key + 'Help'
-      return ['Change: ' + changeId, 'Skill: ' + skill, t(help),
-        key === 'strictCheck' && 'openspec validate ' + changeId + ' --strict'].filter(Boolean).join('\n')
+    function workflowPrompt(key) {
+      return '/opsx-' + workflows[key]
     }
     function canDraft(task, rows) {
       if (!task.managerId) return true
@@ -2823,22 +2816,26 @@ window.__ModuleLoader__.load({
 
       function DiscussionPicker({ items, start, manual, close }) {
         const [query, setQuery] = useState('')
+        const [mode, setMode] = useState('exploreChange')
         const needle = query.trim().toLowerCase()
         const matches = items.filter(item => [workspaceName(item), item.path].join(' ').toLowerCase().includes(needle))
         return h('div', { className: 'tb-picker' },
-          h('p', null, t('exploreHelp')),
+          h('select', { value: mode, 'aria-label': t('workflow'), onChange: e => setMode(e.target.value) },
+            ['exploreChange', 'proposeChange'].map(key => h('option', { key, value: key },
+              t(key) + ' · ' + workflowPrompt(key)))),
+          h('p', null, t(mode === 'proposeChange' ? 'proposeHelp' : 'exploreHelp')),
           h('h4', null, t('selectProject')),
           items.length > 5 && h('input', { type: 'search', value: query, 'aria-label': t('findProject'),
             placeholder: t('findProject'), onChange: event => setQuery(event.target.value),
             onKeyDown: event => {
               if (event.key !== 'Enter' || event.nativeEvent.isComposing || matches.length !== 1) return
               event.preventDefault()
-              start(matches[0].workspaceId)
+              start(matches[0].workspaceId, mode)
             } }),
           h('div', { className: 'tb-picker-list' },
             !matches.length && h('p', null, t('noMatches')),
             matches.map(item => h('button', { type: 'button', key: item.workspaceId,
-              title: item.path, 'data-first': '', onClick: () => start(item.workspaceId) },
+              title: item.path, 'data-first': '', onClick: () => start(item.workspaceId, mode) },
               glyph(item), h('span', null, h('strong', null, workspaceName(item)),
                 item.path && h('small', { dir: 'ltr' }, item.path)),
               h('span', { 'aria-hidden': true }, '›')))),
@@ -2972,18 +2969,19 @@ window.__ModuleLoader__.load({
       function Workflow({ task, rows, close, detail }) {
         const [choice, setChoice] = useState('')
         const key = choice || recommended(task.progress)
-        const prompt = workflowPrompt(key, task.changeId, t)
+        const prompt = workflowPrompt(key)
         const enabled = canDraft(task, rows)
+        const hint = key === 'archiveChange' ? 'archiveHelp'
+          : ['strictCheck', 'statusChange'].includes(key) ? 'directHelp' : 'draftHelp'
         return h('section', { className: 'tb-workflow' },
           h('h4', null, t('workflow')),
           h('div', null,
             h('select', { value: key, 'aria-label': t('workflow'), onChange: e => setChoice(e.target.value) },
-              Object.keys(workflows).filter(k => k !== (task.progress.done ? 'startWork' : 'continueWork'))
+              Object.keys(workflows).filter(k => k !== 'proposeChange' && k !== (task.progress.done ? 'startWork' : 'continueWork'))
                 .map(k => h('option', { value: k, key: k }, t(k)))),
             button(t(task.managerId ? 'prepare' : 'newDraft'), () =>
               prepare(task, rows, prompt, (id, failed) => failed ? detail(id) : close()), 'tb-primary', !enabled)),
-          h('details', null, h('summary', null, workflows[key] + ' · ' + t(enabled ? 'draftHelp' : 'busyManager')),
-            h('p', { className: 'tb-notes' }, prompt)))
+          h('p', null, h('code', null, prompt), ' · ', t(enabled ? hint : 'busyManager')))
       }
 
       function History({ task, model, close }) {
@@ -3164,7 +3162,8 @@ window.__ModuleLoader__.load({
         const update = next => save('save', next, detail)
         const direct = scope || (spaces.length === 1 ? spaces[0].workspaceId : '')
         const choose = () => setPage({ mode: 'discuss' })
-        const start = workspaceId => openManager(workspaceId, t('explorePrompt'), () => { setQuery(''); close() })
+        const start = (workspaceId, mode = 'exploreChange') =>
+          openManager(workspaceId, workflowPrompt(mode) + ' ', () => { setQuery(''); close() })
         const create = () => direct ? start(direct) : choose()
         const manual = () => setPage({ mode: 'manual', draft: {
           workspaceId: scope || spaces[0]?.workspaceId || '', title: '', description: '', sessionIds: [],
@@ -3464,8 +3463,8 @@ window.__ModuleLoader__.load({
 .tb-workflow { margin: 14px 0; padding: 12px; border-radius: 12px; background: var(--tb-hover); }
 .tb-workflow > div { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .tb-workflow select { flex: 1 1 160px; }
-.tb-workflow summary { cursor: pointer; font-size: 12px; color: var(--tb-sub); }
-.tb-workflow p { user-select: text; }
+.tb-workflow p { user-select: text; font-size: 12px; color: var(--tb-sub); }
+.tb-workflow code { color: var(--tb-text); user-select: all; }
 .tb-card strong { font-size: 14px; overflow-wrap: anywhere; }
 .tb-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--tb-sub); }
 .tb-card .tb-activity {
@@ -3517,6 +3516,7 @@ window.__ModuleLoader__.load({
 .tb-modal footer button, .tb-tools button {
   height: 36px; border-radius: var(--dsw-radius-md, 12px); padding: 0 14px; font-size: 14px; line-height: 22px;
 }
+.tb-picker > select { width: 100%; margin-bottom: 8px; }
 .tb-picker h4 { margin: 18px 0 8px; }
 .tb-picker-list { display: grid; gap: 3px; overflow: auto; max-height: 42dvh; margin-top: 8px; }
 .tb-picker-list button {

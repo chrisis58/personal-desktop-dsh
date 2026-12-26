@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply, createBoard } from '../plugins/task-board/index.js'
 import { progress } from '../plugins/task-board/openspec.js'
+import { workflows } from '../plugins/task-board/workflows.js'
 
 const require = createRequire(import.meta.url)
 const files = new Map()
@@ -302,7 +303,7 @@ test('new change goes straight to the Manager in one workspace and never guesses
   const controls = () => main().children[0].children.at(-1).children
   await controls()[0].props.onClick()
   assert.deepEqual(actions, [{ workspaceId: 'w', agentPreset: 'spec-manager' },
-    { prompt: 'explorePrompt', whenDraftExists: 'keep' }, 'talk'])
+    { prompt: '/opsx-explore ', whenDraftExists: 'keep' }, 'talk'])
   actions.length = 0
   items.push({ workspaceId: 'other', path: '/other', sessionIds: [] })
   controls()[0].props.onClick()
@@ -314,8 +315,8 @@ test('new change goes straight to the Manager in one workspace and never guesses
   controls()[1].props.onClick()
   assert.deepEqual(state.page, { mode: 'discuss' })
   for (const lang of [0, 1]) {
-    const { explorePrompt } = plugin.__test.dictionary(lang)
-    assert.match(explorePrompt, /确认后.*绑定当前会话|confirm.*bind this session/)
+    const { exploreHelp } = plugin.__test.dictionary(lang)
+    assert.match(exploreHelp, /确认后.*绑定会话|approval.*links the change/)
   }
 })
 
@@ -369,29 +370,21 @@ test('a double click creates just one discussion and returns to the target Chang
   assert.equal(view.get().busy, false)
 })
 
-test('workflow recommendations and prompts cover planning, implementation, validation and archive', () => {
-  const { recommended, workflowPrompt } = plugin.__test
-  const prompt = key => workflowPrompt(key, 'sample-change', key => key)
+test('board workflows draft the Manager shortcuts and recommend the correct lifecycle phase', () => {
+  const { recommended, workflowPrompt, dictionary } = plugin.__test
   assert.deepEqual([[0, 0], [0, 2], [1, 2], [2, 2]].map(([done, total]) => recommended({ done, total })),
     ['updatePlan', 'startWork', 'continueWork', 'verifyWork'])
-  assert.match(prompt('updatePlan'), /openspec-update-change/)
-  assert.match(prompt('startWork'), /openspec-apply-change/)
-  assert.match(prompt('verifyWork'), /openspec-verify-change/)
-  assert.match(prompt('strictCheck'), /openspec validate sample-change --strict/)
-  assert.match(prompt('syncSpecs'), /openspec-sync-specs/)
-  assert.match(prompt('archiveChange'), /openspec-archive-change/)
-})
-
-test('only the archive draft requests direct archiving in both languages', () => {
-  const { dictionary, workflowPrompt } = plugin.__test
-  for (const [index, request, guard] of [
-    [0, /请归档此变更.*若无待确认事项，直接执行归档并报告归档路径/, /不(?:自动|修改文件或)?归档/],
-    [1, /Please archive this Change.*If no decisions remain, archive it directly and report the archive path/, /Do not .*archive/],
-  ]) {
-    const labels = dictionary(index)
-    const draft = key => workflowPrompt(key, 'sample-change', label => labels[label])
-    assert.match(draft('archiveChange'), request)
-    for (const key of ['startWork', 'continueWork', 'verifyWork', 'syncSpecs']) assert.match(draft(key), guard)
+  const labels = ['exploreChange', 'proposeChange', 'updatePlan', 'startWork', 'continueWork',
+    'verifyWork', 'syncSpecs', 'archiveChange', 'statusChange', 'strictCheck']
+  const actions = labels.map(key => workflowPrompt(key))
+  assert.deepEqual(actions, ['explore', 'propose', 'update', 'apply', 'apply', 'verify', 'sync', 'archive', 'status', 'validate']
+    .map(name => '/opsx-' + name))
+  assert.deepEqual(new Set(actions.slice(0, -2)), new Set(Object.keys(workflows).map(name => '/opsx-' + name)))
+  for (const lang of [0, 1]) {
+    const copy = dictionary(lang)
+    for (const key of labels) assert.ok(copy[key])
+    assert.match(copy.archiveHelp, /发送即授权归档|Sending authorizes archiving/)
+    assert.match(copy.directHelp, /不调用模型|without a model call/)
   }
 })
 

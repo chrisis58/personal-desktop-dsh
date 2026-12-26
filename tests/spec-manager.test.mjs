@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply as board } from '../plugins/task-board/index.js'
 import { apply as manager } from '../plugins/task-board/manager.js'
+import { workflows } from '../plugins/task-board/workflows.js'
 import { workerPolicy } from '../plugins/task-board/spec-swarm/integration.js'
 
 const change = { change_id: 'add-import' }
@@ -113,7 +114,7 @@ async function fixture(t) {
   const headers = ['manager', 'next', 'third'].map(id => ({ id, agentPreset: 'spec-manager' }))
   headers.push({ id: 'child', origin: 'subagent', agentPreset: 'spec-manager' }, { id: 'old', agentPreset: 'standard' })
   const workspace = { id: 'w', path: dir, getSessionHeaders: () => headers }
-  const dispose = [], tools = new Map()
+  const dispose = [], tools = new Map(), commands = new Map(), providers = []
   let prompt, route, library
   const ctx = {
     workspaceRegistry: { get: id => id === 'w' ? workspace : undefined, list: () => [workspace], archivedSessionIds: [] },
@@ -124,7 +125,8 @@ async function fixture(t) {
     systemPrompt: { context(source) { prompt = source.text } },
     connection: { fetch: { register(source) { route = source.fetch; return () => {} } } },
     tools: { register(tool) { tools.set(tool.name, tool) } },
-    skills: { registerProvider(provider) { assert.ok(provider) } },
+    commands: { register(command) { commands.set(command.name, command) } },
+    skills: { registerProvider(provider) { providers.push(provider) } },
     modelController: { catalog: async () => ({ default: { provider: 'p', model: 'm' }, failures: [],
       groups: [{ id: 'p', models: [{ id: 'm', name: 'Model', reasoning: { efforts: [{ id: 'low' }] } }] }] }) },
   }
@@ -138,7 +140,7 @@ async function fixture(t) {
   await create(change.change_id)
   const call = (name, args = {}, id = 'manager') => tools.get('spec_' + name).execute(args,
     { agent: { id }, signal: new AbortController().signal })
-  return { ctx, call, send, table, dir, headers, create, tools, library, context: id => prompt({ session: { id } }) }
+  return { ctx, call, send, table, dir, headers, create, tools, commands, providers, library, context: id => prompt({ session: { id } }) }
 }
 
 test('a preset discussion stays off the board, binds itself after proposal and sees the last edit without a pre-step', async t => {
@@ -285,6 +287,86 @@ test('self-only bind, handover and archive keep history isolated across model st
   assert.equal(ctx.specBoard.swarmContext('next'), undefined)
 })
 
+test('Manager shortcuts expand a single matching skill, preserving the original resources and current binding', async t => {
+  const { ctx, call, providers, table } = await fixture(t)
+  const provider = providers[1]()
+  const options = { scope: { id: 'manager' }, signal: new AbortController().signal }
+  const candidates = await provider.list(options)
+  assert.equal(candidates.length, 7)
+  assert.deepEqual(await provider.list({ host: 'remote' }), [])
+  assert.deepEqual(Object.values(workflows).map(item => item.skill).sort(), official)
+  const requests = []
+  const resourceBase = { kind: 'directory', path: '/skills/resources' }
+  ctx.skills.get = async (name, lookup) => {
+    assert.equal(lookup, options)
+    requests.push(name)
+    return { name, content: 'Official body ' + name, resourceBase }
+  }
+  const get = key => provider.get(candidates.find(item => item.name === 'opsx-' + key), options)
+  for (const candidate of candidates) {
+    assert.deepEqual(candidate.invocation, { userInvocable: true, modelInvocable: false })
+    assert.equal(candidate.content, undefined)
+  }
+  assert.match((await get('archive')).content, /未绑定/)
+  assert.equal(requests.length, 0)
+  assert.match((await get('explore')).content, /Official body openspec-explore/)
+  assert.match((await get('propose')).content, /spec_bind[\s\S]*Official body openspec-propose/)
+  assert.equal(table.size, 0)
+  await call('bind', change)
+  const before = [...table.entries()]
+  assert.match((await get('propose')).content, /new Spec Manager/)
+  for (const [key, flow] of Object.entries(workflows)) {
+    if (key === 'propose') continue
+    const alias = await get(key)
+    assert.equal(alias.resourceBase, resourceBase)
+    assert.equal(alias.name, 'opsx-' + key)
+    assert.ok(alias.content.startsWith('Use the explicitly bound OpenSpec Change add-import.'))
+    assert.ok(alias.content.endsWith('Official body ' + flow.skill))
+    assert.equal(alias.content.includes('authorizes archiving'), key === 'archive')
+  }
+  assert.equal(requests.length, 8)
+  ctx.skills.get = async () => ({ provider: 'project', invocation: { userInvocable: false }, content: 'hidden' })
+  assert.match((await get('apply')).content, /openspec-apply-change is unavailable/)
+  ctx.skills.get = async () => ({ provider: 'spec-board-openspec', invocation: { userInvocable: false }, content: 'CLI body' })
+  assert.match((await get('apply')).content, /CLI body/)
+  ctx.skills.get = async () => undefined
+  assert.match((await get('verify')).content, /read-only review/)
+  assert.match((await get('apply')).content, /openspec-apply-change is unavailable/)
+  assert.deepEqual([...table.entries()], before)
+})
+
+test('status and validate use only the live Manager binding, with no model turn or stored edits', async t => {
+  const { commands, call, ctx, dir, table, create } = await fixture(t)
+  assert.deepEqual([...commands.keys()], ['opsx-status', 'opsx-validate'])
+  const calls = []
+  ctx.specBoard.validate = async (...args) => { calls.push(args); return 'valid' }
+  const signal = new AbortController().signal
+  const run = (key, id = 'manager', rawInput = '') =>
+    commands.get('opsx-' + key).handler({ agent: { id }, signal, rawInput })
+  assert.equal((await run('status')).kind, 'error')
+  await call('bind', change)
+  const root = join(dir, 'openspec', 'changes')
+  const folder = join(root, change.change_id)
+  await writeFile(join(folder, 'tasks.md'), '- [x] Start\n- [ ] Finish')
+  const before = [...table.entries()]
+  const status = await run('status')
+  assert.equal(status.kind, 'success')
+  assert.match(status.text, /add-import · 实施中[\s\S]*1\/2[\s\S]*proposal.md ✓[\s\S]*design.md 缺失/)
+  for (const id of ['child', 'next', 'old']) assert.equal((await run('validate', id)).kind, 'error')
+  assert.equal((await run('validate', 'manager', 'other')).kind, 'error')
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await run('validate'), { kind: 'success', text: 'valid' })
+  assert.deepEqual(calls, [[dir, 'add-import', signal]])
+  ctx.specBoard.validate = async () => { throw new Error('Invalid requirement') }
+  assert.deepEqual(await run('validate'), { kind: 'error', text: 'Invalid requirement' })
+  assert.deepEqual([...table.entries()], before)
+  await mkdir(join(root, 'archive'), { recursive: true })
+  await rename(folder, join(root, 'archive', '2026-06-01-add-import'))
+  await create(change.change_id)
+  assert.match((await run('validate')).text, /未绑定/)
+  assert.match((await run('status')).text, /未绑定/)
+})
+
 test('Role Library gets the OpenSpec skill source and only Worker role suggestions', async t => {
   const { ctx, library, send, call } = await fixture(t)
   let roles = []
@@ -326,14 +408,16 @@ test('installed DSH validates preset rows and limits binding tools to the Manage
     const { ToolsService } = dsh('dsh-tools')
     const ctx = new Context()
     new (dsh('dsh-skill').SkillRegistry)(ctx)
+    new (dsh('dsh-commands').CommandRuntime)(ctx)
     ctx.provide('systemPrompt', { tools() {} })
     new ToolsService(ctx)
     dsh('dsh-tool-registry-native').apply(ctx)
-    const { ctx: hostServices, context } = await fixture(t)
+    const { ctx: hostServices, context, dir } = await fixture(t)
     const local = createRequire(new URL('../plugins/task-board/package.json', import.meta.url))
     const module = local('@local/task-board/manager')
-    for (const key of module.inject) if (!['tools', 'skills'].includes(key)) ctx.provide(key, hostServices[key])
-    const scope = createScope(ctx, {})
+    for (const key of module.inject) if (!['tools', 'skills', 'commands'].includes(key)) ctx.provide(key, hostServices[key])
+    const agent = { id: 'manager' }
+    const scope = createScope(ctx, agent)
     try {
       const fiber = scope.ctx.plugin(module)
       await fiber.await()
@@ -345,6 +429,42 @@ test('installed DSH validates preset rows and limits binding tools to the Manage
         { signal: new AbortController().signal, agent: { id: 'manager' } })
       assert.equal(result.manager_id, 'manager')
       assert.match(context('manager'), /add-import/)
+      assert.deepEqual(ctx.commands.list(agent).map(c => c.name), ['opsx-status', 'opsx-validate'])
+      assert.deepEqual(ctx.commands.list({}), [])
+      const exec = { agent, rawInput: '', signal: new AbortController().signal }
+      assert.match((await ctx.commands.find(agent, 'opsx-status').handler(exec)).text, /add-import/)
+      const lookup = { cwd: dir, scope: agent, signal: exec.signal }
+      const aliases = (await ctx.skills.list(lookup)).filter(item => item.name.startsWith('opsx-'))
+      assert.equal(aliases.length, 7)
+      assert.ok(aliases.every(item => item.invocation.userInvocable && !item.invocation.modelInvocable))
+      assert.deepEqual(await ctx.skills.list({ cwd: dir }), [])
+      scope.ctx.skills.registerProvider(() => ({
+        name: 'project-test',
+        async list() {
+          return [{ name: 'openspec-apply-change', description: 'Local', provider: 'project-test',
+            source: 'project', rank: 1, locator: 'local', invocation: { modelInvocable: true, userInvocable: true } }]
+        },
+        async get(candidate) { return { ...candidate, content: 'Project implementation instructions' } },
+      }))
+      const alias = await ctx.skills.get('opsx-apply', lookup)
+      assert.match(alias.content, /add-import[\s\S]*Project implementation instructions/)
+      assert.equal(alias.invocation.modelInvocable, false)
+      const hooks = []
+      dsh('dsh-tool-skill').apply({
+        skills: ctx.skills, tools: { register() {} }, get: () => undefined,
+        workingDirectory: { host: () => undefined, ensure: async () => dir },
+        on(event, fn) { if (event === 'agent/pre-step') hooks.push(fn) },
+      })
+      const invoke = async kind => {
+        const messages = [{ source: { kind }, content: [{ type: 'text', text: '/opsx-apply 只做第一阶段' }] }]
+        return (await hooks[0]({ agent, signal: exec.signal, messages },
+          async () => ({ kind: 'accept', messages }))).messages
+      }
+      const messages = await invoke('user')
+      assert.equal(messages.length, 2)
+      assert.equal(messages[1].source.name, 'opsx-apply')
+      assert.match(messages[1].content[0].text, /add-import[\s\S]*Project implementation instructions/)
+      assert.equal((await invoke('external')).length, 1)
       for (const tool of definitions) {
         assert.equal(tool.output.render({}, change)[0].text, JSON.stringify(change))
       }

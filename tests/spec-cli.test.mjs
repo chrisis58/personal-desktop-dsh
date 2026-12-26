@@ -73,8 +73,33 @@ test('local detection is offline, explicit installs coalesce and skills load fro
   assert.equal(options.env.XDG_CONFIG_HOME, join(options.cwd, 'home'))
   assert.equal(entries[0].name, 'openspec-explore')
   assert.equal((await provider.get(entries[0])).content, 'CLI instructions')
+  const manager = cli.provider({ signal: new AbortController().signal, invalidate() {} }, true)
+  const managerEntries = await manager.list({})
+  assert.ok(managerEntries.every(item => item.invocation.modelInvocable && !item.invocation.userInvocable))
+  assert.ok((await provider.list({})).every(item => item.invocation.userInvocable))
   await cli.dispose()
   await assert.rejects(access(options.cwd), { code: 'ENOENT' })
+})
+
+test('strict validation targets a single change and forwards diagnostics, cancellation and workspace', async t => {
+  const calls = []
+  const cli = createCli({ path: join(tmpdir(), 'absent-opsx-validation-binary'), async execute(file, args, options) {
+    if (args[0] === '--version') return '2.4.2'
+    calls.push({ file, args, options })
+    throw Object.assign(new Error('failed'), { stdout: 'invalid change', stderr: 'missing scenario' })
+  } })
+  t.after(cli.dispose)
+  const controller = new AbortController()
+  const validate = id => cli.validate(tmpdir(), id, controller.signal)
+  await assert.rejects(validate('../project'), /Change ID/)
+  await assert.rejects(validate('add-import'), /invalid change\nmissing scenario/)
+  controller.abort()
+  await assert.rejects(validate('add-import'), { name: 'AbortError' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].file, 'openspec')
+  assert.deepEqual(calls[0].args, ['validate', 'add-import', '--type', 'change', '--strict', '--no-interactive'])
+  assert.equal(calls[0].options.cwd, tmpdir())
+  assert.equal(calls[0].options.signal, controller.signal)
 })
 
 test('a transient init permission failure retries once outside the project', async t => {
