@@ -1,7 +1,8 @@
 window.__ModuleLoader__.load({
   id: '@local/role-library',
   factory(require) {
-    const { createElement: h, useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
+    const { createElement: h, useId, useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
+    const { SegmentedTabs } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const PANEL = 'local-role-library'
     const labels = {
       title: ['角色库', 'Role Library'], roles: ['角色', 'Roles'], sets: ['技能集', 'Skill sets'],
@@ -114,6 +115,8 @@ window.__ModuleLoader__.load({
         const session = useSyncExternalStore(subscribe, () => target)
         const [data, setData] = useState(null)
         const [tab, setTab] = useState('roles')
+        const tabsId = useId()
+        const tabId = tabsId + '-' + tab
         const [draft, setDraft] = useState(null)
         const [query, setQuery] = useState('')
         const [filter, setFilter] = useState('')
@@ -311,10 +314,17 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', key: name, 'aria-pressed': current === name,
                   onClick: () => send({ action: 'assign', id: session.sessionId, role: name }) }, name || t('clear'))))),
             data && h('div', { className: 'rl-toolbar' },
-              h('nav', { 'aria-label': t('title') }, ['roles', 'sets'].map(key =>
-                button(key, () => { setTab(key); setFilter('') }, { key, 'aria-pressed': tab === key }))),
+              h(SegmentedTabs, {
+                size: 'sm', className: 'rl-tabs', label: t('title'), value: tab,
+                onChange: value => { if (value !== tab) { setTab(value); setFilter('') } },
+                items: ['roles', 'sets'].map(value => {
+                  const id = tabsId + '-' + value
+                  return { value, label: t(value), id, panelId: id + '-panel' }
+                }),
+              }),
               search(tab === 'roles' ? 'findRole' : 'findSet', filter, setFilter)),
-            data && h('div', { className: 'rl-list', key: tab }, cards()))))
+            data && h('div', { className: 'rl-list', key: tab, role: 'tabpanel',
+              id: tabId + '-panel', 'aria-labelledby': tabId }, cards()))))
       }
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
       slot({ name: 'main', key: PANEL, locale: PANEL }, Library)
@@ -363,22 +373,23 @@ window.__ModuleLoader__.load({
 .rl-root p { color: var(--rl-muted); }
 .rl-root small { display: block; font-size: 12px; line-height: 18px; font-weight: 400; color: var(--rl-subtle); }
 .rl-root svg { flex: none; }
-.rl-root :is(header, .rl-toolbar, .rl-actions, .rl-options, .rl-title, .rl-meta, nav) {
+.rl-root :is(header, .rl-toolbar, .rl-actions, .rl-options, .rl-title, .rl-meta) {
   display: flex; align-items: center; gap: 8px;
 }
 .rl-root :is(header, .rl-toolbar, .rl-options) { flex-wrap: wrap; }
 .rl-root :is(header, .rl-toolbar) > :first-child { margin-inline-end: auto; }
-.rl-root :is(button, input:where(:not([type=checkbox])), textarea, select) {
+/* Let the Plugins page's SegmentedTabs own its buttons, hover and focus ring. */
+.rl-root :is(button:where(:not([role=tab])), input:where(:not([type=checkbox])), textarea, select) {
   font: inherit; color: inherit; border: 1px solid var(--rl-line);
   background: transparent; border-radius: var(--dsw-radius-md, 8px); padding: 7px 10px;
 }
-.rl-root button {
+.rl-root button:where(:not([role=tab])) {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 32px; padding: 5px 12px; font-weight: 500;
 }
 .rl-root :is(button, summary, select, .rl-check) { cursor: pointer; }
-.rl-root :is(input, button, textarea, select):disabled { cursor: default; opacity: .64; }
-.rl-root :focus-visible { outline: 2px solid var(--rl-accent); outline-offset: 2px; }
+.rl-root :is(input, button, textarea, select):disabled:where(:not([role=tab])) { cursor: default; opacity: .64; }
+.rl-root :focus-visible:where(:not([role=tab])) { outline: 2px solid var(--rl-accent); outline-offset: 2px; }
 .rl-root button.rl-primary, .rl-root button.rl-danger {
   border-color: transparent; color: var(--dsw-alias-label-primary-foreground, var(--rl-surface));
   background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, CanvasText));
@@ -388,12 +399,8 @@ window.__ModuleLoader__.load({
 .rl-root .rl-head { padding: 28px 0 24px; gap: 16px; }
 .rl-root .rl-head p { margin-top: 4px; }
 .rl-root .rl-toolbar { margin-bottom: 22px; gap: 12px; }
-.rl-root nav { flex: 0 1 240px; gap: 2px; padding: 3px; border-radius: 10px; background: var(--rl-hover); }
-.rl-root nav button { flex: 1; min-height: 28px; padding: 4px 8px; border: none; color: var(--rl-muted); }
+.rl-root .rl-tabs { width: fit-content; min-width: min(240px, 100%); max-width: 100%; }
 .rl-root button[aria-pressed=true] { background: var(--rl-hover); color: var(--dsw-alias-label-primary); }
-.rl-root nav button[aria-pressed=true] {
-  background: var(--dsw-alias-bg-layer-2, var(--rl-surface)); box-shadow: 0 1px 3px #0002, 0 0 0 0.5px #00000008;
-}
 .rl-root .rl-search { position: relative; flex: 0 1 270px; }
 .rl-root .rl-search svg { position: absolute; top: 9px; left: 10px; color: var(--rl-subtle); pointer-events: none; }
 .rl-root .rl-search input[type=search] { width: 100%; height: 34px; padding-left: 32px; }
@@ -475,7 +482,7 @@ window.__ModuleLoader__.load({
 .rl-root .rl-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rl-root button.rl-link { position: relative; min-height: 20px; padding: 0 2px; border: 0; font-size: 12px; line-height: 18px; color: var(--rl-accent); }
 @media (hover: hover) {
-  .rl-root :is(.rl-role, .rl-skill):hover, .rl-root button:enabled:where(:not(.rl-primary,.rl-danger,[aria-pressed=true])):hover { background-color: var(--rl-hover); }
+  .rl-root :is(.rl-role, .rl-skill):hover, .rl-root button:enabled:where(:not(.rl-primary,.rl-danger,[aria-pressed=true],[role=tab])):hover { background-color: var(--rl-hover); }
   .rl-root button:is(.rl-primary, .rl-danger):enabled:hover { opacity: .84; }
   .rl-root button.rl-remove:enabled:hover { color: var(--rl-danger); background: var(--dsw-alias-interactive-bg-hover-danger); }
 }

@@ -125,7 +125,9 @@ test('role navigation, native session action, keyboard form submit and reload sh
     __ModuleLoader__: { load(entry) { factory = entry.factory } },
   }, { createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch)
   const states = [], slots = new Map()
-  const plugin = factory(() => ({
+  const SegmentedTabs = Symbol('SegmentedTabs')
+  const plugin = factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? { SegmentedTabs } : ({
+    useId: () => 'library',
     createElement(type, props, ...children) { return { type, props, children: children.flat(Infinity) } },
     useState(initial) {
       const index = cursor++
@@ -163,8 +165,21 @@ test('role navigation, native session action, keyboard form submit and reload sh
     render()
   }
   await mount()
-  find('button', 'sets').props.onClick()
+  const tabs = () => find(SegmentedTabs).props
+  function checkTab(value) {
+    assert.equal(tabs().size, 'sm')
+    assert.equal(tabs().label, 'title')
+    assert.equal(tabs().value, value)
+    const item = tabs().items.find(item => item.value === value)
+    const panel = find('div', undefined, tree).children.find(node => node?.props?.role === 'tabpanel')
+    assert.equal(panel.props.id, item.panelId)
+    assert.equal(panel.props['aria-labelledby'], item.id)
+  }
+  assert.deepEqual(tabs().items.map(item => item.label), ['roles', 'sets'])
+  checkTab('roles')
+  tabs().onChange('sets')
   render()
+  checkTab('sets')
   assert.ok(find('button', 'newSet'))
   const filter = value => {
     find('input').props.onChange({ target: { value } })
@@ -174,8 +189,12 @@ test('role navigation, native session action, keyboard form submit and reload sh
   assert.ok(find('h3', 'OpenSpec'))
   filter('not-here')
   assert.ok(find('p', 'noResults'))
-  find('button', 'roles').props.onClick()
+  tabs().onChange('sets')
   render()
+  assert.equal(find('input').props.value, 'not-here')
+  tabs().onChange('roles')
+  render()
+  checkTab('roles')
   assert.equal(find('input').props.value, '')
   find('button', 'add').props.onClick()
   render()
