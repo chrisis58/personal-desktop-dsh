@@ -739,6 +739,7 @@ test('session progress requires one current Manager binding, independent of Swar
     const summary = sessionChange([{ ...link, progress: { done, total } }], 'w')
     assert.equal(summary.phase, phase)
     assert.equal(summary.percent, percent)
+    assert.equal(sessionChange([{ ...link, progress: { done, total }, archiveName: '2026-06-01-demo' }], 'w').phase, 'archived')
   }
   for (const links of [undefined, [], [link, link], [{ ...link, workspaceId: 'other' }],
     [{ ...link, role: 'Tester' }], [{ ...link, progress: undefined }], [{ ...link, progress: { done: 2, total: 1 } }]]) {
@@ -894,12 +895,25 @@ test('session metadata shares one read, follows assignments, and never opens the
   }
   assert.equal(scans, 0)
 
+  const archiveName = '2026-06-01-add-import'
+  response = { links: [{ ...first.links[0], archiveName, progress: { done: 45, total: 45 } }] }
+  await events.get('focus')()
+  assert.equal(row('dev').children[1].children[0], 'add-import')
+  assert.equal(row('dev').children.at(-1).children[0], 'archived')
+  assert.equal(row('dev').props.title, archiveName + ' · Manager · 45/45 · archived')
+  const archived = context('dev')
+  assert.equal(archived.label, 'archived')
+  assert.equal(archived.body.children[0].props.title, archiveName)
+  assert.equal(archived.body.children[1].children[1].children[0], '45/45 · 100%')
+  assert.equal(archived.body.children[1].children[2].children[0], '2026-06-01 · readOnly')
+  assert.equal(scans, 0)
+
   const revised = { ...managed.tasks[0], managerId: null }
   assert.equal((await api.call({ action: 'manage', task: revised })).status, 200)
   response = await load()
   browser.hidden = true
   await events.get('timer')()
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
   browser.hidden = false
   await events.get('visibilitychange')()
   assert.equal(row('dev'), null)

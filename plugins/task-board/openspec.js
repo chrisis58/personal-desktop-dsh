@@ -123,15 +123,31 @@ async function archiveNames(archive) {
 
 export const archiveSlug = name => name.replace(/^\d{4}-\d{2}-\d{2}-/, '')
 
-// Passive panel refresh. A newly archived slug may already have been reused.
-export async function currentProgress(workspace, { changeId, archiveBase }) {
+// Newest first. The first archive after the binding belongs to this Manager.
+// An empty result means still active. A missing baseline is ambiguous.
+export function boundArchive(history, archiveBase) {
+  const baseline = archiveBase ? history.indexOf(archiveBase) : history.length
+  if (baseline < 0) return null
+  return baseline ? history[baseline - 1] : ''
+}
+
+// Read only the selected checklist, even after its original slug has been reused.
+export async function sessionProgress(workspace, { changeId, archiveBase }) {
   if (!changeName(changeId)) fail('invalidChange')
   const root = await changeRoot(workspace)
-  const dir = root && await directory(root, changeId)
+  if (!root) return null
+  const archive = await directory(root, 'archive')
+  const history = (await archiveNames(archive)).filter(name => archiveSlug(name) === changeId)
+  const archiveName = boundArchive(history, archiveBase)
+  if (archiveName === null) return null
+  const dir = archiveName ? await directory(archive, archiveName) : await directory(root, changeId)
   if (!dir) return null
-  const history = await archiveNames(await directory(root, 'archive'))
-  if ((history.find(name => archiveSlug(name) === changeId) || '') !== archiveBase) return null
-  return progress(await read(dir, 'tasks.md'))
+  try {
+    return { archiveName, progress: progress(await read(dir, 'tasks.md')) }
+  } catch (error) {
+    if (!archiveName) throw error
+    return { archiveName, progress: progress(), stale: true }
+  }
 }
 
 // Only the archive tab requests these. Never traverse historical specs on an agent step.

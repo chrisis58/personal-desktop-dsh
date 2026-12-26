@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createCli } from './cli.js'
 import { connectRoles } from './roles.js'
-import { archiveSlug, archiveSummaries, changeName, currentProgress, discover, documents, scaffold } from './openspec.js'
+import { archiveSlug, archiveSummaries, boundArchive, changeName, discover, documents, scaffold, sessionProgress } from './openspec.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
@@ -66,6 +66,8 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
   // Index only opted-in sessions. Publish changes after the durable write succeeds.
   const bySession = new Map()
   let live = new Map()
+  // Archive links are navigation only. Agent and Swarm context use live exclusively.
+  const archiveLinks = new Map()
   // Display-only reads must never change Agent context. A new scan replaces
   // the live entry, automatically invalidating any pending or cached panel read.
   const panel = new WeakMap()
@@ -118,31 +120,45 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
   return {
     list,
     isManager: header => header.origin !== 'subagent' && presetOf(header) === 'spec-manager',
-    setLive(changes, rescanned) {
-      if (!rescanned) { live = changes; return }
-      for (const record of rescanned) live.delete(record.id)
-      for (const [id, data] of changes) live.set(id, data)
+    setLive(changes, rescanned, archives = new Map()) {
+      if (!rescanned) live = changes
+      else {
+        for (const record of rescanned) live.delete(record.id)
+        for (const [id, data] of changes) live.set(id, data)
+      }
+      const replaced = rescanned ? rescanned.map(record => record.id) : archiveLinks.keys()
+      for (const id of replaced) if (!archives.has(id)) archiveLinks.delete(id)
+      for (const [id, archiveName] of archives) {
+        if (archiveLinks.get(id)?.archiveName !== archiveName) {
+          archiveLinks.set(id, { archiveName, progress: { done: 0, total: 0 } })
+        }
+      }
     },
     async refreshPanel(sessionId, workspace) {
       const record = bySession.get(sessionId)
       if (!record || record.workspaceId !== workspace.id) return
-      const entry = live.get(record.id)
+      const entry = live.get(record.id) ?? archiveLinks.get(record.id)
       if (!entry) return
-      const view = { progress: panel.get(entry)?.progress }
+      const view = { data: panel.get(entry)?.data }
       panel.set(entry, view)
-      try { view.progress = await currentProgress(workspace, record) }
+      try {
+        const data = await sessionProgress(workspace, record)
+        if (data?.stale && data.archiveName === view.data?.archiveName) view.stale = true
+        else view.data = data
+      }
       catch { view.stale = true }
     },
     // Sidebar rows never trigger file reads.
     sessionMeta() {
       const links = []
       for (const [sessionId, record] of bySession) {
-        const entry = live.get(record.id)
+        const entry = live.get(record.id) ?? archiveLinks.get(record.id)
         const view = panel.get(entry)
-        if (!entry || view?.progress === null) continue
+        if (!entry || view?.data === null) continue
+        const { archiveName, progress, stale } = view?.data ?? entry
         links.push({ sessionId, workspaceId: record.workspaceId, changeId: record.changeId,
-          title: entry.title, progress: view?.progress ?? entry.progress, role: 'Manager',
-          ...(view?.stale && { stale: true }) })
+          title: archiveName ? record.changeId : entry.title, progress, role: 'Manager',
+          ...(archiveName && { archiveName }), ...((stale || view?.stale) && { stale: true }) })
       }
       return links
     },
@@ -177,7 +193,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
   }
   async function snapshot(workspaces, publish = true) {
     const saved = board.list().filter(task => !workspaces || workspaces.has(task.workspaceId))
-    const tasks = [], projects = [], live = new Map()
+    const tasks = [], projects = [], live = new Map(), archiveLinks = new Map()
     const seen = new Set()
     const targets = workspaces ? Array.from(workspaces, id => registry.get(id)).filter(Boolean) : registry.list()
     for (const workspace of targets) {
@@ -200,12 +216,9 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
       const archived = new Map()
       for (const record of local) {
         if (!record.changeId) continue
-        const archives = history.get(record.changeId) ?? []
-        const baseline = record.archiveBase ? archives.indexOf(record.archiveBase) : archives.length
-        // Archives are newest first. Match the first archive after this binding,
-        // even when the same slug has since been reused several times.
-        if (baseline < 0) continue
-        if (baseline > 0) archived.set(archives[baseline - 1], record)
+        const name = boundArchive(history.get(record.changeId) ?? [], record.archiveBase)
+        if (name === null) continue
+        if (name) archived.set(name, record)
         else bindings.set(record.changeId, record)
       }
       for (const data of scan.active) {
@@ -223,7 +236,10 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
       }
       for (const name of scan.archives) {
         const record = archived.get(name)
-        if (record) seen.add(record.id)
+        if (record) {
+          seen.add(record.id)
+          if (record.managerId) archiveLinks.set(record.id, name)
+        }
         tasks.push({ ...record, workspaceId, id: record?.id ?? 'archive:' + key(name),
           title: name, changeId: name, kind: 'archive', sessionIds: record?.sessionIds ?? [], description: '' })
       }
@@ -231,7 +247,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
     for (const record of saved) {
       if (!seen.has(record.id)) tasks.push({ ...record, kind: record.changeId ? 'missing' : 'legacy' })
     }
-    if (publish) board.setLive(live, workspaces && saved)
+    if (publish) board.setLive(live, workspaces && saved, archiveLinks)
     return { status: 200, tasks, projects }
   }
 

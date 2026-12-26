@@ -137,6 +137,72 @@ test('serialized first edits reject stale updates and preserve settings across r
   assert.deepEqual(tasks.map(task => task.sharedPrompt), ['', 'Second', 'Run tests'])
 })
 
+test('archive links survive restart and each Manager reads its own checklist after repeated slug reuse', async t => {
+  const { create, changes, dir, request, table, registry } = await fixture(t)
+  const ids = ['one', 'two']
+  registry.get('a').getSessionHeaders = () => ids.map(id => ({ id, agentPreset: 'spec-manager' }))
+  const names = ['2026-06-01-add-import', '2026-06-02-add-import']
+  for (const [i, managerId] of ids.entries()) {
+    const task = (await create()).tasks.find(task => task.kind === 'change')
+    await writeFile(join(dir, 'tasks.md'), '- [x] ' + managerId + (i ? '\n- [ ] Pending' : ''))
+    assert.equal((await request({ action: 'manage', task: { ...task, managerId } })).status, 200)
+    await rename(dir, join(changes, 'archive', names[i]))
+  }
+  await create()
+  await writeFile(join(dir, 'tasks.md'), '- [ ] New change')
+  const board = createBoard(table), catalog = createCatalog(board, registry)
+  const before = [...table.entries()]
+  await catalog.request()
+  const watch = ids.map(sessionId => ({ sessionId, workspaceId: 'a' }))
+  for (const [i, id] of ids.entries()) {
+    const link = board.sessionMeta().find(item => item.sessionId === id)
+    assert.equal(link.changeId, draft.changeId)
+    assert.equal(link.archiveName, names[i])
+    assert.equal(board.context(id, registry), '')
+    assert.equal(board.swarmContext(id, registry), undefined)
+    const { files } = await catalog.request({ action: 'documents', workspaceId: 'a', changeId: link.archiveName, archived: true })
+    assert.ok(files.find(file => file.name === 'tasks.md').text.includes(id))
+  }
+  const { links, unbound } = await catalog.sessionPanel(watch)
+  assert.deepEqual(unbound, [])
+  assert.deepEqual(ids.map(id => links.find(link => link.sessionId === id).progress),
+    [{ done: 1, total: 1 }, { done: 1, total: 2 }])
+  await catalog.refreshWorkspaces(new Set(['b']))
+  assert.deepEqual(board.sessionMeta(), links)
+  await catalog.refreshWorkspaces(new Set(['a']))
+  assert.deepEqual(board.sessionMeta(), links)
+  const broken = join(changes, 'archive', names[0], 'tasks.md')
+  await rename(broken, broken + '.bak')
+  await mkdir(broken)
+  const stale = (await catalog.sessionPanel(watch)).links.find(link => link.sessionId === 'one')
+  assert.equal(stale.archiveName, names[0])
+  assert.equal(stale.stale, true)
+  assert.deepEqual(stale.progress, { done: 1, total: 1 })
+  await rename(join(changes, 'archive', names[0]), join(changes, 'removed-baseline'))
+  assert.ok(!(await catalog.sessionPanel(watch)).links.some(link => link.sessionId === 'two'))
+  await catalog.request()
+  assert.ok(!board.sessionMeta().some(link => link.sessionId === 'two'))
+  assert.deepEqual([...table.entries()], before)
+})
+
+test('an archived Change without a checklist keeps its link, and removing the archive hides it', async t => {
+  const { board, catalog, create, dir, changes, request } = await fixture(t)
+  const { tasks: [task] } = await create()
+  await request({ action: 'manage', task: { ...task, managerId: 'a' } })
+  const archiveName = '2026-06-01-add-import'
+  const archived = join(changes, 'archive', archiveName)
+  await rename(dir, archived)
+  await catalog.refreshWorkspaces(new Set(['a']))
+  const panel = () => catalog.sessionPanel([{ sessionId: 'a', workspaceId: 'a' }])
+  const { links: [link] } = await panel()
+  assert.equal(link.archiveName, archiveName)
+  assert.deepEqual(link.progress, { done: 0, total: 0 })
+  await rename(archived, join(changes, 'unrelated'))
+  assert.deepEqual(await panel(), { links: [], unbound: [] })
+  await request()
+  assert.deepEqual(board.sessionMeta(), [])
+})
+
 test('creation rejects invalid input, stale workspaces, unsafe roots, traversal and overwrites', async t => {
   const { create, request, root, dir } = await fixture(t)
   for (const changeId of ['archive', 'a/b', '../bad', 'con', 'a\\b', 'a:b', 'x..', '-x']) {

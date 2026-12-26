@@ -2511,7 +2511,7 @@ window.__ModuleLoader__.load({
       if (!workspaceId || link?.workspaceId !== workspaceId || !link.changeId || link.role !== 'Manager') return
       const { done, total } = link.progress || {}
       if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done > total) return
-      return { link, phase: phaseOf(link.progress), remaining: total - done,
+      return { link, phase: link.archiveName ? 'archived' : phaseOf(link.progress), remaining: total - done,
         percent: total ? Math.min(done === total ? 100 : 99, Math.round(done * 100 / total)) : null }
     }
 
@@ -2646,7 +2646,7 @@ window.__ModuleLoader__.load({
         }, [manager, sessionId, workspaceId, busy])
         if (available) return h(UnboundManager, { key: JSON.stringify([sessionId, workspaceId]), sessionId, workspaceId, busy })
         if (!change) return null
-        return h(ChangeContext, { key: JSON.stringify([sessionId, workspaceId, change.link.changeId]), ...change })
+        return h(ChangeContext, { key: JSON.stringify([sessionId, workspaceId, change.link.changeId, change.link.archiveName]), ...change })
       }
 
       function UnboundManager({ sessionId, workspaceId, busy }) {
@@ -2707,9 +2707,13 @@ window.__ModuleLoader__.load({
         const [file, setFile] = useState(null)
         const close = () => setFile(null)
         const { done, total } = link.progress
-        const caption = remaining ? t('openChecklist') : t('allChecked')
+        const pending = remaining > 0 && !link.archiveName
+        const caption = pending ? t('openChecklist') : t('allChecked')
+        const task = link.archiveName ? { ...link, kind: 'archive', changeId: link.archiveName } : link
+        const note = link.archiveName ? [archiveInfo(task).date, t('readOnly')].filter(Boolean).join(' · ')
+          : remaining ? remaining + ' ' + t('remainingCount') : t('complete')
         return h('div', { className: 'tb-context' },
-          h('button', { type: 'button', className: 'tb-context-name', title: link.changeId,
+          h('button', { type: 'button', className: 'tb-context-name', title: task.changeId,
             'aria-label': t('files') + ' · ' + link.changeId, 'aria-haspopup': 'dialog',
             onClick: () => setFile('proposal.md') },
             h('span', { dir: 'ltr' }, link.changeId),
@@ -2719,27 +2723,29 @@ window.__ModuleLoader__.load({
             onClick: () => setFile('tasks.md') },
             h('progress', { value: done, max: total, 'aria-label': t('checklist') }),
             h('span', null, done + '/' + total + ' · ' + percent + '%'),
-            h('span', { className: 'tb-context-caption' }, remaining ? remaining + ' ' + t('remainingCount') : t('complete'))),
+            h('span', { className: 'tb-context-caption' }, note)),
+          link.archiveName && percent === null && h('span', { className: 'tb-context-caption' }, note),
           link.stale && h('span', { className: 'tb-context-caption', role: 'status' }, t('staleProgress')),
           file && h('div', { className: 'tb-root' },
-            h(Modal, { title: t('files') + ' · ' + link.changeId, close },
+            h(Modal, { title: t('files') + ' · ' + task.changeId, close },
               h('div', { className: 'tb-reader' },
-                h(Documents, { task: link, back: close, initialFile: file, initialPending: file === 'tasks.md' && remaining > 0 })))))
+                h(Documents, { task, back: close, initialFile: file, initialPending: file === 'tasks.md' && pending })))))
       }
 
       function SessionMeta({ sessionId, workspaceId }) {
         const links = useSyncExternalStore(metadata.subscribe, () => metadata.get(sessionId)?.links)
         const matches = links?.filter(link => link.workspaceId === workspaceId)
         if (!matches?.length) return null
-        const { changeId, role, progress } = matches[0]
+        const { changeId, role, progress, archiveName } = matches[0]
         const count = p => p?.total ? p.done + '/' + p.total : ''
-        const title = matches.map(link => [link.changeId, link.title !== link.changeId && link.title, link.role, count(link.progress)]
+        const title = matches.map(link => [link.archiveName || link.changeId, !link.archiveName && link.title !== link.changeId && link.title,
+          link.role, count(link.progress), link.archiveName && t('archived')]
           .filter(Boolean).join(' · ')).join('\n')
         return h('span', { className: 'tb-session-meta', title },
           h(BoardIcon, { size: 12 }),
           h('span', { className: 'tb-session-change', dir: 'ltr' }, changeId),
           matches.length > 1 && h('span', { className: 'tb-session-more' }, '+' + (matches.length - 1)),
-          role && h('span', { className: 'tb-session-role' }, count(progress) || role))
+          role && h('span', { className: 'tb-session-role' }, archiveName ? t('archived') : count(progress) || role))
       }
 
       const { WorkspaceIcon, useWorkspaceNavigation = items => items } = ctx.threadShelves
