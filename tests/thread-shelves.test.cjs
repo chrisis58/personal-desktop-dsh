@@ -356,11 +356,15 @@ function metaLedger(name) {
   check('metadata: reloading a provider restores its row', layout().rows, [20])
   reload()
   ctx.slots = original
+  const bodyCss = rowCss.match(/\.ts-body\s*\{([^}]+)\}/)[1]
   const lineCss = rowCss.match(/\.ts-session-meta\s*\{([^}]+)\}/)[1]
-  check('metadata: empty DSH anchors create no height or vertical spacing',
-    /(?:^|[;\s])(?:height|min-height|margin|padding|gap|row-gap)\s*:/.test(lineCss), false)
-  check('metadata: empty siblings have no parent gap',
-    /\bgap\s*:/.test(rowCss.match(/\.ts-body\s*\{([^}]+)\}/)[1]), false)
+  check('metadata: one 2px gap between visible lines', /\brow-gap:\s*2px;/.test(bodyCss), true)
+  check('metadata: title and extension rows add no extra vertical spacing',
+    /\.ts-title-row\s*\{[^}]*(?:margin|padding)/.test(rowCss) || /(?:margin|padding|row-gap)\s*:/.test(lineCss), false)
+  check('metadata: providers can fill the 18px row', /(?:^|\s)height:\s*18px;/.test(lineCss), true)
+  const emptyRows = '.ts-session-meta:empty, .ts-session-meta:has(> [data-slot]):not(:has([data-slot-item]:not(:empty)))'
+  check('metadata: collapse both bare empty rows and rows with only empty DSH item anchors',
+    rowCss.replace(/\s+/g, ' ').includes(emptyRows + ' { display: none; }'), true)
 }
 
 /* ---- 3. lifecycle transitions and storage migration -------------------- */

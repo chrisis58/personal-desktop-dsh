@@ -1294,16 +1294,17 @@ window.__ModuleLoader__.load({
   height: 16px;
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
-.ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-/* DSH keeps display:contents anchors even when all providers return null.
-   No vertical gap or fixed height: each empty flex line collapses independently. */
-.ts-body > .ts-title-row { margin-top: 2px; }
+.ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; row-gap: 2px; }
+/* DSH keeps the slot and its item anchors mounted when providers return null.
+   Remove the whole empty row from flex layout so it contributes no gap. */
+.ts-session-meta:empty,
+.ts-session-meta:has(> [data-slot]):not(:has([data-slot-item]:not(:empty))) { display: none; }
 .ts-session-meta {
   display: flex;
   align-items: center;
   column-gap: 6px;
   min-width: 0;
-  max-height: 18px;
+  height: 18px;
   overflow: hidden;
   white-space: nowrap;
   color: var(--dsw-alias-label-tertiary, #6b7280);

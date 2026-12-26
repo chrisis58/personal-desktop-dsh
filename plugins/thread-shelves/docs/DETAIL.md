@@ -63,7 +63,8 @@ updates when the displayed value changes. Snoozed and Settled rows stay single-l
 status dot, title, and the wake time or settle age — to keep the parking shelves space-efficient. In both
 forms the row actions replace the right-hand slot on hover or when a row button has keyboard focus.
 Returning focus to the row after **Mark unread** leaves the completion dot and label visible.
-Active cards can show several lines of metadata. Empty lines take no space. Compact titles truncate before the two buttons.
+Active cards have a 2px gap between visible lines, including metadata. Empty lines take no space.
+Compact titles truncate before the two buttons.
 
 Right-clicking any named Session row opens the app's shared Session context menu,
 including the native Pin, Rename, Mark unread/read, Fork, Copy Session ID, and Archive actions plus actions
@@ -257,10 +258,18 @@ Spec Board uses row 10 for the Change and progress. Role Library uses row 20
 for a manual role. If only the role is present, it sits directly below the
 title. The numbers control ordering and never reserve blank lines.
 
-All lines live inside the session's open button. Return read-only inline
-content that fits in 18px and can shrink horizontally. Return `null` to
-contribute nothing. A row with no content collapses even when its providers
-remain mounted. Share data across cards to avoid a request per session.
+Starting with 1.2.5, Thread Shelves owns vertical spacing. It places a 2px
+gap between adjacent visible lines, from the workspace and title through
+every metadata row. Each visible metadata row is 18px high. Entries may
+use the full height (`height: 100%`) or let the row center a smaller badge.
+Keep vertical margins at zero and leave all spacing between rows to Thread
+Shelves. Plugins control their own inline layout.
+
+Return `null` when there is nothing to show. If all entries in a row return
+`null`, the row and its gap collapse while the providers remain mounted.
+All entries live inside the session's open button, so return read-only
+inline content that can shrink horizontally. Share data across cards to
+avoid a request per session.
 
 ## Page takeover: `threadShelves.sidebar`
 
