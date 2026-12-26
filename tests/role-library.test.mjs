@@ -318,7 +318,8 @@ test('role navigation, native session action, keyboard form submit and reload sh
 test('skill details expose copyable directory and file paths but no plugin management actions', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const copied = []
-  const { mount, tabs, render, find, calls, data } = await libraryPanel({ clipboard: { writeText: path => copied.push(path) } })
+  const { mount, tabs, render, find, calls, data, css } = await libraryPanel({ clipboard: { writeText: path => copied.push(path) } })
+  assert.match(css, /\.rl-path code\s*\{[^}]*font-family:\s*var\(--ds-font-family-code\b/)
   const root = join(tmpdir(), 'spec board', 'skills')
   const path = join(root, 'explore', 'SKILL.md')
   const set = data.collections[0]

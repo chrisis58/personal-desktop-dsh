@@ -510,7 +510,10 @@ window.__ModuleLoader__.load({
 .rl-root details { padding: 0 0 12px 62px; }
 .rl-root summary { color: var(--rl-accent); width: fit-content; font-size: 13px; line-height: 26px; }
 .rl-root .rl-path { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: var(--rl-muted); }
-.rl-root .rl-path code { font: 12px/18px ui-monospace, monospace; white-space: pre-wrap; user-select: text; cursor: text; }
+.rl-root .rl-path code {
+  font-family: var(--ds-font-family-code, monospace); font-size: 12px; line-height: 18px;
+  white-space: pre-wrap; user-select: text; cursor: text;
+}
 .rl-root .rl-path button { flex: none; }
 .rl-root details .rl-path { margin-top: 5px; }
 .rl-root details section { padding-block: 12px; border-bottom: .5px solid var(--rl-line); }
