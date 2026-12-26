@@ -297,14 +297,27 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
     return { ...snapshot, collections }
   }
 
+  // Sidebar reads never run skill providers or resolve plugin-owned assignments.
+  function roleSummaries() {
+    const styles = new Map(state.styles?.filter(item => item.kind === 'role').map(item => [item.id, appearance(item)]))
+    return state.roles.map(({ name, defaultAppearance }) => ({ name, defaultAppearance, appearance: styles.get(name) }))
+  }
   async function request(input) {
-    // Resolving a session menu should never start a provider or read skill files.
+    if (input.action === 'sessionMeta') {
+      const roles = new Map(roleSummaries().map(role => [key(role.name), role]))
+      const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
+      const badges = []
+      for (const { id, role } of state.manual) {
+        const summary = roles.get(key(role))
+        if (summary && !archived.has(id)) badges.push({ sessionId: id, ...summary })
+      }
+      return { badges }
+    }
     if (input.action === 'roleMenu') {
-      const styles = new Map(state.styles?.filter(item => item.kind === 'role').map(item => [item.id, appearance(item)]))
       return {
         revision: state.revision,
         current: state.manual.find(item => item.id === input.id)?.role ?? '',
-        roles: state.roles.map(({ name, defaultAppearance }) => ({ name, defaultAppearance, appearance: styles.get(name) })),
+        roles: roleSummaries(),
       }
     }
     if (input.action === 'models') return modelMenu(ctx)

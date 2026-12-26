@@ -892,6 +892,7 @@ test('session metadata shares one read, follows assignments, and never opens the
     inject(_, fn) { fn(this) }, sidebarRightTabs: { register() {} } })
   const entry = registry.entries.get('threadShelves.sessionMeta')
   assert.equal(entry.options.id, 'spec-board')
+  assert.equal(entry.options.order, 10, 'Change and progress precede the optional manual role at 20')
   const row = (sessionId, workspaceId = 'w') => entry.fn({ sessionId, workspaceId })
   assert.equal(row('dev'), null)
   const dispose = subscribe(() => {})

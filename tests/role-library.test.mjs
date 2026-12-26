@@ -72,8 +72,15 @@ test('menu reads and quick assignments skip provider scans and respect revisions
     revision, current: role.name, roles: [{ name: role.name, defaultAppearance, appearance: undefined }],
   })
   assert.equal((await read('active')).current, '')
+  const badges = () => request({ action: 'sessionMeta' })
+  const assignment = api.assign('other-source', () => [{ role: role.name }])
+  assert.deepEqual(await badges(), { badges: [
+    { sessionId: 'other', name: role.name, defaultAppearance, appearance: undefined },
+  ] })
+  assignment.dispose()
   await assert.rejects(request(assign), /conflict/)
   workspaceRegistry.archivedSessionIds.push('other')
+  assert.deepEqual(await badges(), { badges: [] })
   await assert.rejects(request({ ...assign, revision }), /conflict/)
   assert.equal(scans, 0)
 })
@@ -206,9 +213,14 @@ test('stored appearance survives reload, follows changed plugin defaults and nev
   assert.equal(state.styles, undefined)
 })
 
-async function libraryPanel({ picker = true, refresh, clipboard, menuError = false } = {}) {
+async function libraryPanel({ picker = true, refresh, clipboard, menuError = false, sessionMeta } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
-  let factory, menu, selected, cursor, tree, css
+  let factory, menu, selected, cursor, tree, css, subscribe
+  const events = new Map()
+  const eventTarget = {
+    addEventListener(name, fn) { events.set(name, fn) },
+    removeEventListener(name, fn) { assert.equal(events.get(name), fn); events.delete(name) },
+  }
   const collections = [{ id: 'spec-board', label: 'OpenSpec', skills: [
     { name: 'openspec-explore', description: 'Long skill description '.repeat(32) },
     { name: 'openspec-verify-change', description: 'Verify' },
@@ -221,6 +233,7 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     assert.equal(options.headers['x-role-library'], '1')
     if (options.body) {
       const body = JSON.parse(options.body)
+      if (body.action === 'sessionMeta') return sessionMeta(data, options.signal)
       if (body.action === 'roleMenu') {
         if (menuError) return Response.json({ error: 'error' }, { status: 500 })
         return Response.json({ revision: data.revision, roles: data.roles,
@@ -243,8 +256,9 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     return Response.json(data)
   }
   new Function('window', 'document', 'fetch', 'navigator', client)({
+    ...eventTarget,
     __ModuleLoader__: { load(entry) { factory = entry.factory } },
-  }, { createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch, { clipboard })
+  }, { ...eventTarget, createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch, { clipboard })
   const states = [], slots = new Map()
   const SegmentedTabs = Symbol('SegmentedTabs')
   const plugin = factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? { SegmentedTabs } : ({
@@ -266,7 +280,7 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
         states[index] = { deps, cleanup: fn() }
       }
     },
-    useSyncExternalStore(_subscribe, read) { return read() },
+    useSyncExternalStore(fn, read) { subscribe = fn; return read() },
   }))
   plugin.apply({
     locale: { register() {}, bind: () => key => key }, layout: { selectPanel(id) { selected = id } },
@@ -294,8 +308,63 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     render()
   }
   const tabs = () => find(SegmentedTabs).props
-  return { mount, tabs, render, find, calls, css, menu, notices, slots, data, get selected() { return selected } }
+  return { mount, tabs, render, find, calls, css, menu, notices, slots, data, events,
+    get subscribe() { return subscribe }, get selected() { return selected } }
 }
+
+test('one metadata read serves all working rows, after Spec Board, and stale reads cannot undo a manual change', async () => {
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  let reads = 0, finish, firstSignal
+  const panel = await libraryPanel({ sessionMeta(data, signal) {
+    const response = Response.json({ badges: data.manual.map(({ id, role }) => ({
+      sessionId: id, ...data.roles.find(item => item.name === role),
+    })) })
+    if (++reads > 1) return response
+    firstSignal = signal
+    return new Promise(resolve => { finish = () => resolve(response) })
+  } })
+  const { slots, data, menu, events } = panel
+  data.roles.push(role, { ...role, name: 'QA', defaultAppearance: { icon: 'tester', color: 'blue' }, appearance: { color: 'teal' } })
+  data.manual.push({ id: 'regular', role: 'Developer' })
+  const entry = slots.get('threadShelves.sessionMeta')
+  assert.equal(entry.options.id, 'role-library')
+  assert.equal(entry.options.order, 20)
+  const row = (sessionId, extra) => entry.component({ sessionId, workspaceId: 'w', shelf: 'working', compact: false, ...extra })
+  assert.equal(row('manager'), null)
+  const stop = panel.subscribe(() => {})
+  const stopOther = panel.subscribe(() => {})
+  await tick()
+  assert.equal(reads, 1)
+  const pick = async id => {
+    const [entry] = await menu.resolve({ sessionId: 'manager' })
+    await entry.children.find(item => item.id === id).run()
+    await tick()
+  }
+  await pick('role-QA')
+  assert.equal(firstSignal.aborted, true)
+  finish()
+  await tick()
+  const badge = row('manager')
+  assert.equal(badge.type, 'span')
+  assert.equal(badge.props.title, 'manualRole · QA')
+  assert.equal(badge.props.style['--rl-ink'], '#3fb8b0')
+  assert.equal(badge.children[0].props.width, 12)
+  assert.equal(badge.children[1].children[0], 'QA')
+  assert.equal(row('regular').children[1].children[0], 'Developer')
+  assert.equal(row('manager', { compact: true }), null)
+  assert.equal(row('unassigned'), null)
+  assert.equal(reads, 2)
+  data.roles[1].appearance = { color: 'pink' }
+  await events.get('focus')()
+  assert.equal(row('manager').props.style['--rl-ink'], '#e879b9')
+  await pick('clear')
+  assert.equal(row('manager'), null)
+  assert.ok(row('regular'))
+  stop()
+  stopOther()
+  assert.equal(events.size, 0)
+  assert.equal(row('regular'), null)
+})
 
 test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
   const panel = await libraryPanel()

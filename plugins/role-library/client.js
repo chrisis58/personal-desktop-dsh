@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
       confirm: ['确认移除', 'Confirm removal'], keepFiles: ['保留目录中的文件，关联技能将不可用。', 'Files remain on disk. Linked skills will be unavailable.'],
       removeRole: ['将解除手动分配。看板中的角色名称保留。', 'Manual assignments will be cleared. Board labels will remain.'],
       assign: ['分配角色', 'Assign role'], clear: ['解除手动角色', 'Clear manual role'],
+      manualRole: ['手动角色', 'Manual role'],
       manage: ['管理角色…', 'Manage roles…'], emptyMenu: ['暂无角色', 'No roles yet'],
       assigned: ['已分配角色', 'Role assigned'], cleared: ['已解除手动角色', 'Manual role cleared'],
       assignFailed: ['分配失败，请重新打开会话菜单后重试。', 'Could not update role. Reopen the session menu and retry.'],
@@ -110,6 +111,7 @@ window.__ModuleLoader__.load({
     }
     const folderDefaults = { icon: 'folder-open-outline', color: 'orange' }
     const pluginDefaults = { icon: 'layers-outline', color: 'violet' }
+    const roleStyle = role => ({ ...roleDefaults(role), ...role.appearance })
     const artwork = (icon, size) => icon === 'custom' ? h(Icon, { size }) : glyph(icon, size)
     function tile({ icon, color }, props) {
       return h(props ? 'button' : 'span', { className: 'rl-tile', 'data-kind': icon, 'data-color': color,
@@ -119,6 +121,51 @@ window.__ModuleLoader__.load({
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
         strokeWidth: 1.7, strokeLinecap: 'round', 'aria-hidden': true },
       h('circle', { cx: 9, cy: 8, r: 3.5 }), h('path', { d: 'M2 20a7 7 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14q4 1 4 6' }))
+    }
+    // All active rows share one snapshot. A newer read supersedes an older one,
+    // including when a menu action completes while the initial read is pending.
+    function sessionRoles(request) {
+      const listeners = new Set()
+      let index = new Map(), pending
+      async function refresh() {
+        if (!listeners.size || document.hidden) return
+        pending?.abort()
+        const controller = pending = new AbortController()
+        try {
+          const { badges } = await request({ action: 'sessionMeta' }, controller.signal)
+          if (controller.signal.aborted) return
+          const next = new Map()
+          for (const badge of badges) {
+            const { sessionId, name } = badge
+            const { icon, color } = roleStyle(badge)
+            const old = index.get(sessionId)
+            next.set(sessionId, old?.name === name && old.icon === icon && old.color === color ? old : { name, icon, color })
+          }
+          index = next
+          for (const notify of listeners) notify()
+        } catch {
+          // Retain the last good snapshot across Host reloads.
+        } finally {
+          if (pending === controller) pending = undefined
+        }
+      }
+      function subscribe(notify) {
+        listeners.add(notify)
+        if (listeners.size === 1) {
+          queueMicrotask(refresh)
+          window.addEventListener('focus', refresh)
+          document.addEventListener('visibilitychange', refresh)
+        }
+        return () => {
+          listeners.delete(notify)
+          if (listeners.size) return
+          pending?.abort()
+          index.clear()
+          window.removeEventListener('focus', refresh)
+          document.removeEventListener('visibilitychange', refresh)
+        }
+      }
+      return { subscribe, refresh, get: id => index.get(id) }
     }
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(PANEL, { zh: dict(0), en: dict(1) }))
@@ -136,6 +183,15 @@ window.__ModuleLoader__.load({
       }
       const button = (key, onClick, { icon, ...props } = {}) =>
         h('button', { type: 'button', onClick, ...props }, icon && glyph(icon), t(key))
+
+      const badges = sessionRoles(request)
+      function SessionRole({ sessionId, shelf, compact }) {
+        const badge = useSyncExternalStore(badges.subscribe, () => badges.get(sessionId))
+        if (!badge || compact || shelf && shelf !== 'working') return null
+        return h('span', { className: 'rl-session-role', title: t('manualRole') + ' · ' + badge.name,
+          style: { '--rl-ink': palette[badge.color] } },
+          artwork(badge.icon, 12), h('span', { dir: 'auto' }, badge.name))
+      }
 
       function Description({ text }) {
         const [expanded, setExpanded] = useState(false)
@@ -198,6 +254,8 @@ window.__ModuleLoader__.load({
             const result = await request(body && { ...body, revision: data?.revision })
             if (requestId.current !== id) return
             setData(result)
+            if (refresh || body?.action === 'saveRole' || body?.action === 'removeRole'
+              || body?.action === 'saveAppearance' && body.kind === 'role') badges.refresh()
             if (!body || refresh) return
             if (body?.action === 'addDirectory' || body?.action === 'saveRole' && !body.edit) setFilter('')
             open(null)
@@ -485,6 +543,8 @@ window.__ModuleLoader__.load({
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
       slot({ name: 'main', key: PANEL, locale: PANEL }, Library)
       slot({ name: 'sidebar.panellist', id: PANEL, order: 31, locale: PANEL, label: () => t('title') }, Icon)
+      // Spec Board owns the Change and progress at order 10, including on Spec Manager sessions.
+      slot({ name: 'threadShelves.sessionMeta', id: 'role-library', order: 20, locale: PANEL }, SessionRole)
       const key = 'roleLibrary.assign'
       slot({ name: 'contextMenu.icon', key }, ({ icon }) => icon?.appearance
         ? h('span', { style: { display: 'inline-flex', color: palette[icon.appearance.color] } }, artwork(icon.appearance.icon, 15))
@@ -498,6 +558,7 @@ window.__ModuleLoader__.load({
             const { roles, current, revision } = await request({ action: 'roleMenu', id: sessionId }, signal)
             const assign = role => async () => {
               const saved = await request({ action: 'assign', id: sessionId, role, revision, compact: true })
+              badges.refresh()
               for (const update of assignmentListeners) update(revision, saved.revision)
               ctx.contextMenus.notify?.(role ? t('assigned') + ' · ' + role : t('cleared'), true)
             }
@@ -505,7 +566,7 @@ window.__ModuleLoader__.load({
               const active = role.name === current
               children.push({
                 id: 'role-' + role.name, label: role.name + (active ? '  ✓' : ''),
-                icon: { key, appearance: { ...roleDefaults(role), ...role.appearance } },
+                icon: { key, appearance: roleStyle(role) },
                 disabled: active, run: active ? undefined : assign(role.name), failureLabel: t('assignFailed'),
               })
             }
@@ -530,6 +591,14 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
+.rl-session-role {
+  display: inline-flex; align-items: center; gap: 3px; flex: none; min-width: 0;
+  box-sizing: border-box; max-width: 45%; line-height: 16px; border-radius: 4px; padding-inline: 4px;
+  color: color-mix(in srgb, var(--rl-ink) 72%, var(--dsw-alias-label-primary, CanvasText));
+  background: color-mix(in srgb, var(--rl-ink) 11%, transparent);
+}
+.rl-session-role > svg { flex: none; }
+.rl-session-role > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-root {
   --rl-line: var(--dsw-alias-border-l3, #80808036);
   --rl-hover: var(--dsw-alias-interactive-bg-hover, #80808016);
