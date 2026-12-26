@@ -33,7 +33,6 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
   assert.match(persona, /actual change_id immediately after creating the approved Change on disk/)
   assert.match(persona, /Verify the binding before reporting success/)
   assert.match(persona, /spec_context\(include_models=false\)/)
-  assert.match(persona, /Delegate only with user approval/)
   for (const name of collaboration) {
     const skill = await readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')
     const lines = skill.split(/\r?\n/)
@@ -43,6 +42,25 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
     assert.equal(lines[3], '---')
     assert.ok(skill.includes('spec_context'))
   }
+})
+
+test('Manager chooses solo or Swarm within the requested scope and respects explicit overrides across skills', async () => {
+  const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
+  const persona = patch.split('prefix: |-')[1].split('- id: agent-instructions')[0]
+  const skills = await Promise.all(['spec-team-planning', 'spec-dispatch', 'spec-review'].map(name =>
+    readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')))
+  const [planning, dispatch, review] = skills
+  assert.match(persona, /explicit choice of solo work or Spec Swarm for the scope they specify/)
+  assert.match(persona, /choose and reassess .*without asking for separate team approval/)
+  assert.match(persona, /small or tightly coupled tasks/)
+  assert.match(persona, /bound Change when parallel work or independent review outweighs coordination costs/)
+  assert.match(planning, /Honor the user's choice.*reassess/)
+  assert.match(dispatch, /In solo mode, do the work directly/)
+  assert.match(review, /In solo mode, verify directly/)
+  assert.match(review, /mode="verifier"/)
+  assert.match(policy, /In solo mode do not delegate or wake workers/)
+  assert.doesNotMatch([persona, policy, ...skills].join('\n'),
+    /delegate only with user approval|only delegate with user approval|for authorized teamwork|once authorized|with approval,/i)
 })
 
 test('explicit archive requests authorize the Manager alone across preset, Swarm and checkpoint', async () => {

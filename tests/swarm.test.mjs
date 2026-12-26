@@ -183,6 +183,25 @@ test('Spec Swarm is scoped to Manager, with no tools, intercepts or writes in ex
   assert.equal(root.tools().length, 2)
 })
 
+test('assessing a bound Change is passive and the first dispatch starts the team without a manual toggle', async t => {
+  const { root, contexts, services, events, started, sent, stopped } = await setup(t)
+  const policy = contexts.policy({ agent: root })
+  assert.match(policy, /spec_swarm\(action="add"/)
+  assert.deepEqual((await root.call({ action: 'status' })).members, [])
+  assert.equal(services.specSwarm.summary(root.id), undefined)
+  assert.deepEqual(events, [])
+  assert.deepEqual(started, [])
+  await root.call({ action: 'add', name: 'review', mode: 'verifier', brief: 'Review the change' })
+  assert.equal(services.specSwarm.summary(root.id).members[0].mode, 'verifier')
+  assert.equal(contexts.policy({ agent: root }), policy)
+  const count = events.length
+  assert.equal((await root.call({ action: 'status' })).members.length, 1)
+  assert.equal(events.length, count)
+  assert.equal(started.length, 1)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(stopped, [])
+})
+
 test('role exists before activation, shared instructions refresh, notices target only named children', async t => {
   const { root, services, assigned, started, child, contexts, handlers, change, resolve, sent, stopped } = await setup(t)
   const args = { action: 'add', role: 'reviewer', name: 'review', brief: 'Review batch' }

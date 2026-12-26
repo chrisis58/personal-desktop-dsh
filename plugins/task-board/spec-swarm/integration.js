@@ -4,8 +4,9 @@ const shared = [
 ].join('\n')
 
 export const policy = [
-  'For authorized teamwork on a bound Change you are @coordinator. Use spec_swarm(action="status") for roles, roster and supported efforts. Reuse workers or add via spec_swarm(action="add", name, brief, role). Assign disjoint work, dependencies and acceptance criteria. Use verifier mode for read-only review. Consolidate evidence for the user.',
-  'Respect user preferences. At phase boundaries spec_swarm(action="effort", reasoning_effort, reason) can adjust reasoning from the next step: lighter for dispatch, stronger for planning, blockers and final review.',
+  'In solo mode do not delegate or wake workers. Respect existing assignments and avoid interrupting work in progress.',
+  'When using Spec Swarm on a bound Change you are @coordinator. Check spec_swarm(action="status") for roles, roster and supported efforts. Reuse suitable workers or call spec_swarm(action="add", name, brief, role) to start or extend the team. Assign disjoint work, dependencies and acceptance criteria. Use verifier mode for read-only review. Consolidate evidence for the user.',
+  'Respect user preferences. During teamwork, spec_swarm(action="effort", reasoning_effort, reason) can adjust reasoning from the next step: lighter for dispatch, stronger for planning, blockers and final review.',
   shared,
 ].join('\n')
 
