@@ -6,6 +6,49 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'threadShelves'
+    const META_SLOT = 'threadShelves.sessionMeta'
+    const DEFAULT_META_ROW = 10
+    // SlotCore only retains native list options. Key the extra row number by
+    // registration, so the same component can contribute to different rows.
+    const metaRowNumbers = new WeakMap()
+    function registerSessionMeta(slots, { row = DEFAULT_META_ROW, ...options }, Component) {
+      const Entry = props => h(Component, props)
+      metaRowNumbers.set(Entry, Number.isSafeInteger(row) ? row : DEFAULT_META_ROW)
+      return slots.register({ ...options, name: META_SLOT }, Entry)
+    }
+
+    function groupSessionMeta(entries) {
+      const groups = new Map()
+      for (const { component, options } of entries) {
+        const row = metaRowNumbers.get(component) ?? DEFAULT_META_ROW
+        if (!groups.has(row)) groups.set(row, [])
+        groups.get(row).push(options)
+      }
+      return [...groups].sort(([a], [b]) => a - b).map(([row, items]) => ({
+        row, ids: items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(item => item.id),
+      }))
+    }
+
+    const subscribeMeta = notify => clientCtx.slots.subscribe(META_SLOT, notify)
+    const metaVersion = () => clientCtx.slots.getVersion?.(META_SLOT) ?? 0
+    function useMetaRows() {
+      const version = React.useSyncExternalStore(subscribeMeta, metaVersion)
+      return useMemo(() => {
+        const entries = clientCtx.slots.entriesOfSlot?.(META_SLOT)
+        return entries && groupSessionMeta(entries)
+      }, [version])
+    }
+
+    function renderSessionMeta({ renderSlot, metaRows }, props) {
+      if (!renderSlot) return []
+      // Older slot registries can still dispatch the original single list.
+      if (!metaRows) return [h('span', { className: 'ts-session-meta', key: 'meta' }, renderSlot(META_SLOT, props))]
+      return metaRows.map(({ row, ids }) => {
+        const owner = { ...props, row }
+        return h('span', { className: 'ts-session-meta', key: 'meta-' + row, 'data-row': row },
+          ids.map(id => h(React.Fragment, { key: id }, renderSlot(META_SLOT, owner, { only: id }))))
+      })
+    }
     // Survives component remounts so switching sessions never replays the reveal.
     let lastStaggerFilter
     const WORKING_DIVIDER = Symbol('working divider')
@@ -1253,12 +1296,12 @@ window.__ModuleLoader__.load({
 }
 .ts-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 /* DSH keeps display:contents anchors even when all providers return null.
-   Put the gap on the title so an empty metadata line takes zero space. */
+   No vertical gap or fixed height: each empty flex line collapses independently. */
 .ts-body > .ts-title-row { margin-top: 2px; }
 .ts-session-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
   min-width: 0;
   max-height: 18px;
   overflow: hidden;
@@ -1734,6 +1777,7 @@ window.__ModuleLoader__.load({
       // is a declaration, so the claim is read from the slot registry rather
       // than from what the component renders.
       const [, bumpTakeover] = useState(0)
+      const metaRows = useMetaRows()
       useEffect(() => {
         if (clientCtx === undefined) return undefined
         return clientCtx.slots.subscribe('threadShelves.sidebar', () => { bumpTakeover(n => n + 1) })
@@ -2305,7 +2349,7 @@ window.__ModuleLoader__.load({
 
       const rowCtx = {
         t, now, currentId, openRow, settleRow, unsettleRow, wakeRow, togglePin, archiveRow, setMenu,
-        getTriggerProps, renderSlot,
+        getTriggerProps, renderSlot, metaRows,
         styleForWorkspace: styleOf,
         busySet,
       }
@@ -2811,7 +2855,7 @@ window.__ModuleLoader__.load({
                 ? t('status.snoozed', { time: row.wakeAt === 0 ? t('snooze.indefinite') : wakeTimeLabel(row.wakeAt, now) })
                 : t('status.idle')
       const meta = [row.workspace, statusLabel].filter(Boolean).join(' · ')
-      // T3-style card: project line, title, context line. The right slot of the
+      // T3-style card: project line, title, optional context lines. The right slot of the
       // project line carries the live status or the time, and the row actions
       // take that slot on hover.
       const rowWorkspaceStyle = row.workspaceId !== undefined
@@ -2992,10 +3036,9 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'ts-title' }, title),
                 row.pinned && h('span', { className: 'ts-pin', 'aria-hidden': true }, h(PinIcon, { filled: true })),
               ),
-              !row.blank && ctx.renderSlot && h('span', { className: 'ts-session-meta' },
-                ctx.renderSlot('threadShelves.sessionMeta', {
-                  sessionId: row.id, workspaceId: row.workspaceId, shelf, selected: row.id === currentId, compact,
-                })),
+              ...(row.blank ? [] : renderSessionMeta(ctx, {
+                sessionId: row.id, workspaceId: row.workspaceId, shelf, selected: row.id === currentId, compact,
+              })),
             ),
           ),
         h('span', { className: 'ts-actions' }, actions),
@@ -3503,7 +3546,7 @@ window.__ModuleLoader__.load({
       __test: { loadThreads, transitionThread, reconcileThreads, resolveThreadShelf, sessionMenuTarget },
       apply(ctx) {
         clientCtx = ctx
-        ctx.provide('threadShelves', { useCatalog, useWorkspaceList, useWorkspaceNavigation, WorkspaceIcon })
+        ctx.provide('threadShelves', { useCatalog, useWorkspaceList, useWorkspaceNavigation, WorkspaceIcon, registerSessionMeta })
         ctx.effect(() => {
           const onStorage = event => {
             if (event.key !== WORKSPACE_STYLE_KEY && event.key !== null) return
@@ -3534,7 +3577,7 @@ window.__ModuleLoader__.load({
           // that returns null is a valid "hide the list" claim.
           children: {
             'threadShelves.sidebar': { kind: 'keyed', scope: 'root' },
-            'threadShelves.sessionMeta': { kind: 'list', scope: 'root', inline: true },
+            [META_SLOT]: { kind: 'list', scope: 'root', inline: true },
           },
           inject: () => ({
             readingStore: ctx.get('uiSession.sessionStatus')?.reading?.state,

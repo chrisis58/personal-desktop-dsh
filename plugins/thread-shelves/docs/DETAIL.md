@@ -63,7 +63,7 @@ updates when the displayed value changes. Snoozed and Settled rows stay single-l
 status dot, title, and the wake time or settle age — to keep the parking shelves space-efficient. In both
 forms the row actions replace the right-hand slot on hover or when a row button has keyboard focus.
 Returning focus to the row after **Mark unread** leaves the completion dot and label visible.
-Active cards can show one extra line of metadata. Compact titles truncate before the two buttons.
+Active cards can show several lines of metadata. Empty lines take no space. Compact titles truncate before the two buttons.
 
 Right-clicking any named Session row opens the app's shared Session context menu,
 including the native Pin, Rename, Mark unread/read, Fork, Copy Session ID, and Archive actions plus actions
@@ -234,9 +234,15 @@ Starting with 1.2.1, client plugins can register inline content in the ordered
 The slot appears below the title in both active queues and matching search
 results (`shelf === 'working'`, `compact === false`). Drafts and parked rows skip it.
 
-```js
-ctx.slots.inject('threadShelves.sessionMeta', () => ctx.slots.register(
-  { name: 'threadShelves.sessionMeta', id: 'my-plugin', order: 20 },
+Starting with 1.2.4, use `registerSessionMeta` to choose a logical row. Pass
+the contributing plugin's own `ctx.slots` so DSH can clean up its entry on unload.
+The helper keeps the row number alongside the registration because DSH only
+stores standard list options. The component also receives the resolved `row`.
+
+```jsx
+ctx.slots.inject('threadShelves.sessionMeta', () => ctx.threadShelves.registerSessionMeta(
+  ctx.slots,
+  { id: 'my-plugin', row: 30, order: 10 },
   ({ sessionId, workspaceId }) => {
     const label = useLabel(sessionId, workspaceId)
     return label ? <span title={label}>{label}</span> : null
@@ -244,10 +250,17 @@ ctx.slots.inject('threadShelves.sessionMeta', () => ctx.slots.register(
 ))
 ```
 
-The line lives inside the row's open button. Return read-only inline content
-that fits in 18px and can shrink horizontally. Return `null` to contribute
-nothing. When all entries are empty, the card keeps its original height.
-Share data across rows to avoid a request per session.
+Rows sort by ascending integer `row`. Entries in the same row run left to
+right in ascending `order` (default 0). A missing or invalid row defaults to
+10, as do legacy entries registered directly with `ctx.slots.register`.
+Spec Board uses row 10 for the Change and progress. Role Library uses row 20
+for a manual role. If only the role is present, it sits directly below the
+title. The numbers control ordering and never reserve blank lines.
+
+All lines live inside the session's open button. Return read-only inline
+content that fits in 18px and can shrink horizontally. Return `null` to
+contribute nothing. A row with no content collapses even when its providers
+remain mounted. Share data across cards to avoid a request per session.
 
 ## Page takeover: `threadShelves.sidebar`
 

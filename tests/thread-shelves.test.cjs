@@ -270,6 +270,99 @@ check('menu: pure target helper matches the rendered target',
   { kind: 'session', value: { sessionId: 'session-one', displayTitle: 'First thread' } })
 check('menu: blank target helper returns undefined', sessionMenuTarget({ id: 'draft', blank: true, summary: {} }), undefined)
 
+/* Session metadata: exercise both consumers against the same list, including
+   DSH's real slot ledger when running the installed-package tests. */
+function metaLedger(name) {
+  if (process.env.DSH_INSTALL_DIR) {
+    const source = fs.readFileSync(path.join(process.env.DSH_INSTALL_DIR, '../dsh-client-ui-slots/lib/client.js'), 'utf8')
+    let core
+    new Function('window', source)({ __ModuleLoader__: { load({ factory }) {
+      const { SlotCore } = factory(require)
+      core = new SlotCore()
+    } } })
+    core.register({ name: 'root', children: registrations[0].options.children }, () => null)
+    return core
+  }
+  // The native ledger only keeps standard list options, dropping extra fields.
+  const entries = new Map()
+  let version = 0
+  return {
+    register({ name: slot, id, order }, component) {
+      if (slot !== name || entries.has(id)) throw new Error('bad session metadata registration')
+      entries.set(id, { component, options: { id, order } })
+      version++
+      return () => { entries.delete(id); version++ }
+    },
+    entriesOfSlot: () => [...entries.values()],
+    getVersion: () => version,
+  }
+}
+{
+  const name = 'threadShelves.sessionMeta'
+  const original = ctx.slots
+  const ledger = metaLedger(name)
+  ctx.slots = ledger
+  function install(plugin) {
+    const code = fs.readFileSync(path.join(repoRoot, 'plugins', plugin, 'client.js'), 'utf8')
+    let dispose
+    new Function('window', code)({ __ModuleLoader__: { load({ factory }) {
+      factory(() => React).apply({
+        locale: ctx.locale, effect() {}, threadShelves: ctx.threadShelves,
+        get: key => ctx[key],
+        slots: {
+          inject(slot, run) { if (slot === name) dispose = run() },
+          register: (...args) => ledger.register(...args),
+        },
+      })
+    } } })
+    return dispose
+  }
+  function layout() {
+    const calls = []
+    const sidebar = registrations[0].component({
+      useSessions: select => select(sessionList), useWorkspaces: select => select(workspaceState),
+      renderSlot(slot, props, { only }) {
+        if (slot !== name || props.sessionId === 'session-draft') throw new Error('unexpected metadata target')
+        if (props.sessionId === 'session-one') calls.push([props.row, only])
+        return null
+      },
+      wide: true,
+    })
+    const first = elements(sidebar, node => node.props?.['data-id'] === 'session-one')[0]
+    const lines = elements(first, node => node.props?.className === 'ts-session-meta')
+    return { rows: lines.map(line => line.props['data-row']), calls }
+  }
+  const removeRole = install('role-library')
+  check('metadata: a role needs no preceding Change row', layout(), { rows: [20], calls: [[20, 'role-library']] })
+  const removeChange = install('task-board')
+  check('metadata: Change and manual role have distinct rows regardless of load order', layout(), {
+    rows: [10, 20], calls: [[10, 'spec-board'], [20, 'role-library']],
+  })
+  const component = () => null
+  const removeAfter = ctx.threadShelves.registerSessionMeta(ledger, { id: 'after', row: 10, order: 30 }, component)
+  const removeBefore = ctx.threadShelves.registerSessionMeta(ledger, { id: 'before', row: 0, order: 40 }, component)
+  const removeLegacy = ledger.register({ name, id: 'legacy', order: 5 }, component)
+  check('metadata: numeric row first, order inside the row, unnumbered entries share row 10', layout(), {
+    rows: [0, 10, 20], calls: [[0, 'before'], [10, 'legacy'], [10, 'spec-board'], [10, 'after'], [20, 'role-library']],
+  })
+  removeAfter()
+  removeBefore()
+  removeLegacy()
+  removeRole()
+  check('metadata: removing a provider leaves the Change alone', layout(), { rows: [10], calls: [[10, 'spec-board']] })
+  removeChange()
+  check('metadata: no providers leave only the two built-in lines', layout(), { rows: [], calls: [] })
+  const reload = install('role-library')
+  check('metadata: reloading a provider restores its row', layout().rows, [20])
+  reload()
+  ctx.slots = original
+  const lineCss = rowCss.match(/\.ts-session-meta\s*\{([^}]+)\}/)[1]
+  check('metadata: empty DSH anchors create no height or vertical spacing',
+    /(?:^|[;\s])(?:height|min-height|margin|padding|gap|row-gap)\s*:/.test(lineCss), false)
+  check('metadata: empty siblings have no parent gap',
+    /\bgap\s*:/.test(rowCss.match(/\.ts-body\s*\{([^}]+)\}/)[1]), false)
+}
+
 /* ---- 3. lifecycle transitions and storage migration -------------------- */
 
 const DAY = 86400000

@@ -3345,7 +3345,12 @@ window.__ModuleLoader__.load({
       if (ready) {
         slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
         slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
-        slot({ name: 'threadShelves.sessionMeta', id: 'spec-board', order: 10 }, SessionMeta)
+        const meta = { id: 'spec-board', row: 10, order: 10 }
+        ctx.slots.inject('threadShelves.sessionMeta', () => {
+          const register = ctx.threadShelves.registerSessionMeta
+          return register ? register(ctx.slots, meta, SessionMeta)
+            : ctx.slots.register({ name: 'threadShelves.sessionMeta', id: meta.id, order: meta.order }, SessionMeta)
+        })
       }
       // Both sidebar-compact and the standard shell render this entry.
       slot({ name: 'sidebar.panellist', id: PANEL, order: 30, locale: PANEL, label: () => t('title') }, BoardIcon)

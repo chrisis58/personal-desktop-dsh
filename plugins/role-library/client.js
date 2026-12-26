@@ -185,11 +185,11 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', onClick, ...props }, icon && glyph(icon), t(key))
 
       const badges = sessionRoles(request)
-      function SessionRole({ sessionId, shelf, compact }) {
+      function SessionRole({ sessionId, shelf, compact, row }) {
         const badge = useSyncExternalStore(badges.subscribe, () => badges.get(sessionId))
         if (!badge || compact || shelf && shelf !== 'working') return null
         return h('span', { className: 'rl-session-role', title: t('manualRole') + ' · ' + badge.name,
-          style: { '--rl-ink': palette[badge.color] } },
+          style: { '--rl-ink': palette[badge.color], maxWidth: row === undefined ? '45%' : '100%' } },
           artwork(badge.icon, 12), h('span', { dir: 'auto' }, badge.name))
       }
 
@@ -543,8 +543,13 @@ window.__ModuleLoader__.load({
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
       slot({ name: 'main', key: PANEL, locale: PANEL }, Library)
       slot({ name: 'sidebar.panellist', id: PANEL, order: 31, locale: PANEL, label: () => t('title') }, Icon)
-      // Spec Board owns the Change and progress at order 10, including on Spec Manager sessions.
-      slot({ name: 'threadShelves.sessionMeta', id: 'role-library', order: 20, locale: PANEL }, SessionRole)
+      // Resolve the optional service on each slot declaration, including late installs.
+      ctx.slots.inject('threadShelves.sessionMeta', () => {
+        const register = ctx.get?.('threadShelves')?.registerSessionMeta
+        const meta = { id: 'role-library', row: 20, order: 10, locale: PANEL }
+        return register ? register(ctx.slots, meta, SessionRole)
+          : ctx.slots.register({ name: 'threadShelves.sessionMeta', id: meta.id, order: 20, locale: PANEL }, SessionRole)
+      })
       const key = 'roleLibrary.assign'
       slot({ name: 'contextMenu.icon', key }, ({ icon }) => icon?.appearance
         ? h('span', { style: { display: 'inline-flex', color: palette[icon.appearance.color] } }, artwork(icon.appearance.icon, 15))
@@ -592,8 +597,8 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .rl-session-role {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; min-width: 0;
-  box-sizing: border-box; max-width: 45%; line-height: 16px; border-radius: 4px; padding-inline: 4px;
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
+  box-sizing: border-box; line-height: 16px; border-radius: 4px; padding-inline: 4px;
   color: color-mix(in srgb, var(--rl-ink) 72%, var(--dsw-alias-label-primary, CanvasText));
   background: color-mix(in srgb, var(--rl-ink) 11%, transparent);
 }

@@ -348,6 +348,8 @@ test('one metadata read serves all working rows, after Spec Board, and stale rea
   assert.equal(badge.type, 'span')
   assert.equal(badge.props.title, 'manualRole · QA')
   assert.equal(badge.props.style['--rl-ink'], '#3fb8b0')
+  assert.equal(badge.props.style.maxWidth, '45%', 'preserve room for the Change in older shared rows')
+  assert.equal(row('manager', { row: 20 }).props.style.maxWidth, '100%')
   assert.equal(badge.children[0].props.width, 12)
   assert.equal(badge.children[1].children[0], 'QA')
   assert.equal(row('regular').children[1].children[0], 'Developer')
