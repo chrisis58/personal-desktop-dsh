@@ -222,7 +222,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   }
   directories()
 
-  function mutate(change, revision, { appearanceOnly = false } = {}) {
+  function mutate(change, revision, action) {
     const pending = tail.then(async () => {
       if (closed) throw new Error('Closed')
       if (revision !== undefined && revision !== state.revision) throw new Error('conflict')
@@ -231,7 +231,11 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
       const next = parseState({ ...draft, revision: randomUUID() })
       await table.put('global', next)
       state = next
-      if (!appearanceOnly) {
+      if (action === 'assign') {
+        sync()
+        return next.revision
+      }
+      if (action !== 'saveAppearance') {
         directories()
         sync(true)
       }
@@ -294,11 +298,20 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   }
 
   async function request(input) {
+    // Resolving a session menu should never start a provider or read skill files.
+    if (input.action === 'roleMenu') {
+      const styles = new Map(state.styles?.filter(item => item.kind === 'role').map(item => [item.id, appearance(item)]))
+      return {
+        revision: state.revision,
+        current: state.manual.find(item => item.id === input.id)?.role ?? '',
+        roles: state.roles.map(({ name, defaultAppearance }) => ({ name, defaultAppearance, appearance: styles.get(name) })),
+      }
+    }
     if (input.action === 'models') return modelMenu(ctx)
     if (input.action === 'refresh') sync(true)
     else if (input.action) {
       if (!input.revision) throw new Error('conflict')
-      await mutate(async draft => {
+      const revision = await mutate(async draft => {
         const { action, id } = input
         if (action === 'saveAppearance') {
           const found = input.kind === 'role' ? draft.roles.some(role => role.name === id) :
@@ -346,10 +359,12 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
           setAppearance(draft, 'set', id, null)
           draft.directories = draft.directories.filter(item => item.id !== id)
         } else if (action === 'assign') {
+          if (ctx.workspaceRegistry.archivedSessionIds.includes(id)) throw new Error('conflict')
           draft.manual = draft.manual.filter(entry => entry.id !== id)
           if (input.role) draft.manual.push({ id, role: roleFor(input.role).name })
         } else throw new Error('Unknown action')
-      }, input.revision, { appearanceOnly: input.action === 'saveAppearance' })
+      }, input.revision, input.action)
+      if (input.action === 'assign' && input.compact) return { revision }
     }
     return view()
   }

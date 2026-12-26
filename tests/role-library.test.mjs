@@ -57,6 +57,27 @@ test('role template defaults survive edits and restart independently of user sty
   assert.deepEqual(reset.roles[0].defaultAppearance, defaultAppearance)
 })
 
+test('menu reads and quick assignments skip provider scans and respect revisions and archiving', async t => {
+  const workspaceRegistry = { archivedSessionIds: [] }
+  const ctx = { agents: { list: () => [] }, workspaceRegistry, systemPrompt: { context() {} }, on() {}, effect(fn) { t.after(fn()) } }
+  const { api, request } = library.createLibrary(ctx, storage(), {})
+  let scans = 0
+  api.registerSkillSet('sample', 'CSV', () => ({ list() { scans++; return [] } }))
+  const defaultAppearance = { icon: 'developer', color: 'blue' }
+  await api.registerRoles('sample', [{ ...role, defaultAppearance }])
+  const read = id => request({ action: 'roleMenu', id })
+  const assign = { action: 'assign', id: 'other', role: role.name, compact: true, revision: (await read('other')).revision }
+  const { revision } = await request(assign)
+  assert.deepEqual(await read('other'), {
+    revision, current: role.name, roles: [{ name: role.name, defaultAppearance, appearance: undefined }],
+  })
+  assert.equal((await read('active')).current, '')
+  await assert.rejects(request(assign), /conflict/)
+  workspaceRegistry.archivedSessionIds.push('other')
+  await assert.rejects(request({ ...assign, revision }), /conflict/)
+  assert.equal(scans, 0)
+})
+
 test('standalone roles and integrations release only their own assignments and restore after restart', async () => {
   const skills = { registerProvider(factory) {
     agent.provider = factory({ invalidate() {}, signal: new AbortController().signal })
@@ -185,7 +206,7 @@ test('stored appearance survives reload, follows changed plugin defaults and nev
   assert.equal(state.styles, undefined)
 })
 
-async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
+async function libraryPanel({ picker = true, refresh, clipboard, menuError = false } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
   let factory, menu, selected, cursor, tree, css
   const collections = [{ id: 'spec-board', label: 'OpenSpec', skills: [
@@ -193,12 +214,18 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
     { name: 'openspec-verify-change', description: 'Verify' },
   ] }]
   const data = { revision: '1', roles: [], collections, manual: [] }
+  const notices = []
   const calls = []
   async function fetch(url, options) {
     assert.equal(url, '/api/local-role-library/settings')
     assert.equal(options.headers['x-role-library'], '1')
     if (options.body) {
       const body = JSON.parse(options.body)
+      if (body.action === 'roleMenu') {
+        if (menuError) return Response.json({ error: 'error' }, { status: 500 })
+        return Response.json({ revision: data.revision, roles: data.roles,
+          current: data.manual.find(item => item.id === body.id)?.role ?? '' })
+      }
       if (body.action === 'models') return Response.json({ models: [
         { provider: 'a', providerName: 'A', model: 'one', name: 'One', efforts: [{ id: 'high', name: 'High' }] },
         { provider: 'b', providerName: 'B', model: 'two', name: 'Two', efforts: [] },
@@ -207,7 +234,10 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
       assert.equal(data.revision, body.revision)
       if (body.action === 'refresh') return refresh ? refresh(data) : Response.json(data)
       if (body.action === 'saveRole') data.roles.push(body.role)
-      if (body.action === 'assign') data.manual.push({ id: body.id, role: body.role })
+      if (body.action === 'assign') {
+        data.manual = data.manual.filter(entry => entry.id !== body.id)
+        if (body.role) data.manual.push({ id: body.id, role: body.role })
+      }
       data.revision += '1'
     }
     return Response.json(data)
@@ -227,7 +257,7 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
     useState(initial) {
       const index = cursor++
       if (!(index in states)) states[index] = initial
-      return [states[index], value => { states[index] = value }]
+      return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value }]
     },
     useEffect(fn, deps) {
       const index = cursor++
@@ -243,7 +273,7 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
     slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) },
       entries: name => picker && name === 'workspace.picker.directoryFlow' ? [{}] : [] },
     workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: ['old'] }) } },
-    contextMenus: { register(input) { menu = input } }, effect(fn) { fn() },
+    contextMenus: { register(input) { menu = input }, notify(...args) { notices.push(args) } }, effect(fn) { fn() },
   })
   function render() {
     cursor = 0
@@ -264,7 +294,7 @@ async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
     render()
   }
   const tabs = () => find(SegmentedTabs).props
-  return { mount, tabs, render, find, calls, css, menu, slots, data, get selected() { return selected } }
+  return { mount, tabs, render, find, calls, css, menu, notices, slots, data, get selected() { return selected } }
 }
 
 test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
@@ -371,12 +401,52 @@ test('role navigation, native session action, keyboard form submit and reload sh
   assert.equal(find('textarea').props.value, calls[0].role.role_prompt)
   find('button', 'cancel').props.onClick()
   render()
-  assert.deepEqual(menu.resolve({ sessionId: 'old' }), [])
-  menu.resolve({ sessionId: 's' })[0].run()
-  assert.equal(panel.selected, slots.get('sidebar.panellist').options.id)
-  render()
-  await find('button', 'QA').props.onClick()
+  assert.deepEqual(await menu.resolve({ sessionId: 'old' }), [])
+  const [entry] = await menu.resolve({ sessionId: 's' })
+  await entry.children.find(item => item.label === 'QA').run()
   assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
+  assert.equal(panel.selected, undefined)
+  entry.children.find(item => item.id === 'manage').run()
+  assert.equal(panel.selected, slots.get('sidebar.panellist').options.id)
+})
+
+test('session submenu switches and clears the clicked session without disrupting the active editor', async () => {
+  const panel = await libraryPanel()
+  const { data, menu, mount, render, find, notices, calls } = panel
+  data.roles.push(role, { ...role, name: 'QA', defaultAppearance: { icon: 'tester', color: 'blue' }, appearance: { color: 'green' } })
+  data.manual.push({ id: 'active', role: 'QA' }, { id: 'other', role: role.name })
+  await mount()
+  find('button', 'add').props.onClick()
+  render()
+  find('input', undefined, find('label', 'name')).props.onChange({ target: { value: 'Draft' } })
+  render()
+  const entries = async () => (await menu.resolve({ sessionId: 'other' }))[0].children
+  const items = await entries()
+  assert.equal(items[0].disabled, true)
+  assert.match(items[0].label, /Developer.*✓/)
+  assert.deepEqual(items[1].icon.appearance, { icon: 'tester', color: 'green' })
+  await items[1].run()
+  assert.equal(data.manual.find(item => item.id === 'other').role, 'QA')
+  await (await entries()).find(item => item.id === 'clear').run()
+  assert.deepEqual(data.manual, [{ id: 'active', role: 'QA' }])
+  assert.equal((await entries()).some(item => item.id === 'clear'), false)
+  assert.deepEqual(notices, [['assigned · QA', true], ['cleared', true]])
+  assert.equal(panel.selected, undefined)
+  render()
+  find('form').props.onSubmit({ preventDefault() {} })
+  assert.equal(calls.at(-1).role.name, 'Draft')
+  assert.equal(calls.at(-1).revision, '111')
+})
+
+test('empty and unavailable role menus retain the explicit management entry', async () => {
+  for (const menuError of [false, true]) {
+    const panel = await libraryPanel({ menuError })
+    const [entry] = await panel.menu.resolve({ sessionId: 's' })
+    assert.equal(entry.children[0].id, menuError ? 'unavailable' : 'empty')
+    assert.equal(entry.children[0].disabled, true)
+    assert.equal(entry.children[1].id, 'manage')
+    assert.equal(panel.selected, undefined)
+  }
 })
 
 test('the icon picker previews plugin defaults, supports keyboard selection, cancellation and reset', async () => {

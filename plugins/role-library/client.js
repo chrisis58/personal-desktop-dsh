@@ -47,8 +47,11 @@ window.__ModuleLoader__.load({
       disabled: ['已停用', 'Disabled'], enable: ['启用', 'Enable'], disable: ['停用', 'Disable'],
       confirm: ['确认移除', 'Confirm removal'], keepFiles: ['保留目录中的文件，关联技能将不可用。', 'Files remain on disk. Linked skills will be unavailable.'],
       removeRole: ['将解除手动分配。看板中的角色名称保留。', 'Manual assignments will be cleared. Board labels will remain.'],
-      assign: ['分配角色…', 'Assign role…'], clear: ['无手动角色', 'No manual role'],
-      manual: ['仅调整手动分配的角色。变更内的角色由规格看板管理。', 'Only changes manual assignments. Manage change roles in Spec Board.'],
+      assign: ['分配角色', 'Assign role'], clear: ['解除手动角色', 'Clear manual role'],
+      manage: ['管理角色…', 'Manage roles…'], emptyMenu: ['暂无角色', 'No roles yet'],
+      assigned: ['已分配角色', 'Role assigned'], cleared: ['已解除手动角色', 'Manual role cleared'],
+      assignFailed: ['分配失败，请重新打开会话菜单后重试。', 'Could not update role. Reopen the session menu and retry.'],
+      menuFailed: ['无法加载角色', 'Could not load roles'],
       loading: ['正在加载…', 'Loading…'], error: ['操作失败，请检查配置并刷新。', 'Request failed. Check the settings and refresh.'],
       directory: ['请选择可访问的文件夹，或检查填写的绝对路径。', 'Choose an accessible folder or check the absolute path.'],
       duplicate: ['名称或目录重复，请检查同名技能。', 'Duplicate name or directory. Check selected skills.'],
@@ -120,13 +123,7 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(PANEL, { zh: dict(0), en: dict(1) }))
       const t = ctx.locale.bind(PANEL)
-      const listeners = new Set()
-      let target = null
-      function select(value) {
-        target = value
-        for (const update of listeners) update()
-      }
-      const subscribe = cb => { listeners.add(cb); return () => listeners.delete(cb) }
+      const assignmentListeners = new Set()
       async function request(body, signal) {
         const response = await fetch('/api/local-role-library/settings', {
           method: body ? 'POST' : 'GET', cache: 'no-store', signal,
@@ -164,7 +161,6 @@ window.__ModuleLoader__.load({
       const subscribePicker = notify => ctx.slots.subscribe(pickerSlot, notify)
       const hasPicker = () => ctx.slots.entries(pickerSlot).length > 0
       function Library({ renderFactorySlot }) {
-        const session = useSyncExternalStore(subscribe, () => target)
         const canPick = useSyncExternalStore(subscribePicker, hasPicker) && !!renderFactorySlot
         const [picking, setPicking] = useState(false)
         useEffect(() => { if (!canPick) setPicking(false) }, [canPick])
@@ -203,7 +199,6 @@ window.__ModuleLoader__.load({
             if (requestId.current !== id) return
             setData(result)
             if (!body || refresh) return
-            if (body?.action === 'assign') select(null)
             if (body?.action === 'addDirectory' || body?.action === 'saveRole' && !body.edit) setFilter('')
             open(null)
           } catch (e) {
@@ -213,7 +208,12 @@ window.__ModuleLoader__.load({
           }
         }
         useEffect(() => { send() }, [])
-        useEffect(() => { if (session) { open(null); setTab('roles'); setFilter('') } }, [session])
+        // A context-menu change in this window must not invalidate an open editor.
+        useEffect(() => {
+          const update = (from, revision) => setData(prev => prev?.revision === from ? { ...prev, revision } : prev)
+          assignmentListeners.add(update)
+          return () => assignmentListeners.delete(update)
+        }, [])
         const patch = delta => setDraft({ ...draft, ...delta })
         const action = draft?.action
         useEffect(() => {
@@ -445,7 +445,6 @@ window.__ModuleLoader__.load({
           return matches.length ? matches.map(roles ? roleRow : setRow) :
             h('p', { className: 'rl-empty' }, t(needle ? 'noResults' : roles ? 'empty' : 'noSets'))
         }
-        const current = data?.manual.find(entry => entry.id === session?.sessionId)?.role || ''
         const status = pending && !refreshing ? h('p', { role: 'status', className: 'rl-loading' }, t('loading')) :
           error && h('p', { role: 'alert' }, t(error))
         const choosing = action === 'addDirectory' && picking && canPick
@@ -460,12 +459,6 @@ window.__ModuleLoader__.load({
                 tab === 'roles'
                   ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }), { className: 'rl-primary', icon: 'plus', disabled: !data })
                   : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }), { className: 'rl-primary', icon: 'plus', disabled: !data }))),
-            data && session && h('article', { className: 'rl-assignment' },
-              h('header', null, h('h3', null, session.displayTitle || session.sessionId), button('cancel', () => select(null))),
-              h('p', null, t('manual')),
-              h('div', { className: 'rl-options' }, ['', ...data.roles.map(role => role.name)].map(name =>
-                h('button', { type: 'button', key: name, 'aria-pressed': current === name,
-                  onClick: () => send({ action: 'assign', id: session.sessionId, role: name }) }, name || t('clear'))))),
             h('div', { className: 'rl-toolbar' },
               h(SegmentedTabs, {
                 size: 'sm', className: 'rl-tabs', label: t('title'), value: tab,
@@ -493,13 +486,39 @@ window.__ModuleLoader__.load({
       slot({ name: 'main', key: PANEL, locale: PANEL }, Library)
       slot({ name: 'sidebar.panellist', id: PANEL, order: 31, locale: PANEL, label: () => t('title') }, Icon)
       const key = 'roleLibrary.assign'
-      slot({ name: 'contextMenu.icon', key }, () => h(Icon, { size: 14 }))
+      slot({ name: 'contextMenu.icon', key }, ({ icon }) => icon?.appearance
+        ? h('span', { style: { display: 'inline-flex', color: palette[icon.appearance.color] } }, artwork(icon.appearance.icon, 15))
+        : h(Icon, { size: 14 }))
       ctx.effect(() => ctx.contextMenus.register({
         id: key, target: 'session', order: 591, observe: () => [ctx.locale, ctx.workspaces.list],
-        resolve({ sessionId, displayTitle }) {
+        async resolve({ sessionId }, signal) {
           if (ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(sessionId)) return []
-          return [{ id: 'assign', label: t('assign'), icon: { key },
-            run() { select({ sessionId, displayTitle }); ctx.layout.selectPanel(PANEL) } }]
+          const children = []
+          try {
+            const { roles, current, revision } = await request({ action: 'roleMenu', id: sessionId }, signal)
+            const assign = role => async () => {
+              const saved = await request({ action: 'assign', id: sessionId, role, revision, compact: true })
+              for (const update of assignmentListeners) update(revision, saved.revision)
+              ctx.contextMenus.notify?.(role ? t('assigned') + ' · ' + role : t('cleared'), true)
+            }
+            for (const role of roles) {
+              const active = role.name === current
+              children.push({
+                id: 'role-' + role.name, label: role.name + (active ? '  ✓' : ''),
+                icon: { key, appearance: { ...roleDefaults(role), ...role.appearance } },
+                disabled: active, run: active ? undefined : assign(role.name), failureLabel: t('assignFailed'),
+              })
+            }
+            if (!roles.length) children.push({ id: 'empty', label: t('emptyMenu'), disabled: true })
+            if (current) children.push({ id: 'clear', label: t('clear'), separatorBefore: true,
+              run: assign(''), failureLabel: t('assignFailed') })
+          } catch {
+            if (signal?.aborted) return []
+            children.push({ id: 'unavailable', label: t('menuFailed'), disabled: true })
+          }
+          children.push({ id: 'manage', label: t('manage'), icon: { key }, separatorBefore: true,
+            run: () => ctx.layout.selectPanel(PANEL) })
+          return [{ id: 'assign', label: t('assign'), icon: { key }, children }]
         },
       }))
       ctx.effect(() => {
@@ -536,10 +555,10 @@ window.__ModuleLoader__.load({
 .rl-root p { color: var(--rl-muted); }
 .rl-root small { display: block; font-size: 12px; line-height: 18px; font-weight: 400; color: var(--rl-subtle); }
 .rl-root svg { flex: none; }
-.rl-root :is(header, .rl-toolbar, .rl-actions, .rl-options, .rl-title, .rl-meta) {
+.rl-root :is(header, .rl-toolbar, .rl-actions, .rl-title, .rl-meta) {
   display: flex; align-items: center; gap: 8px;
 }
-.rl-root :is(header, .rl-toolbar, .rl-options) { flex-wrap: wrap; }
+.rl-root :is(header, .rl-toolbar) { flex-wrap: wrap; }
 .rl-root :is(header, .rl-toolbar) > :first-child { margin-inline-end: auto; }
 /* Let the Plugins page's SegmentedTabs own its buttons, hover and focus ring. */
 .rl-root :is(button:where(:not([role=tab])), input:where(:not([type=checkbox])), textarea, select) {
@@ -574,10 +593,8 @@ window.__ModuleLoader__.load({
 .rl-root .rl-search svg { position: absolute; top: 9px; left: 10px; color: var(--rl-subtle); pointer-events: none; }
 .rl-root .rl-search input[type=search] { width: 100%; height: 34px; padding-left: 32px; }
 .rl-root input::placeholder { color: var(--rl-subtle); }
-.rl-root :is([role=alert], [role=status], .rl-assignment) { margin-bottom: 16px; }
+.rl-root :is([role=alert], [role=status]) { margin-bottom: 16px; }
 .rl-root [role=alert] { color: var(--rl-danger); }
-.rl-root .rl-assignment { border: 1px solid var(--rl-line); border-radius: 14px; padding: 12px 16px 16px; }
-.rl-root .rl-options { margin-top: 12px; }
 .rl-root .rl-empty { text-align: center; padding: 48px 0; color: var(--rl-subtle); }
 
 /* Keep the icon, text and trailing actions aligned with the Plugins page. */
