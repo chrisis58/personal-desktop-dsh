@@ -512,12 +512,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM0NzY0Y2IiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PGNpcmNsZSBjeD0iMjAiIGN5PSIxOCIgcj0iNiIvPjxwYXRoIGQ9Ik05IDM2YTExIDEwIDAgMCAxIDIyIDBtLTEtMjRhNiA2IDAgMCAxIDAgMTJtMyAzYTEwIDEwIDAgMCAxIDYgOSIvPjwvZz48L3N2Zz4K",
       "versions": [
         {
-          "version": "0.1.7",
-          "publishTimestamp": 1798134268,
+          "version": "0.1.8",
+          "publishTimestamp": 1798271154,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "e33332222ca68e4e9cb272d135a63067004d86a0",
+            "commit": "16913dcfa4158928430054b04ed0e338cb144752",
             "path": "plugins/role-library"
           },
           "engines": {
