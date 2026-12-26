@@ -4,7 +4,7 @@ export const policy = [
   'Coordinator only: check status for supported reasoning efforts. Use spec_swarm(action="effort", reasoning_effort, reason) at phase boundaries when useful. Prefer lighter reasoning for routine dispatch and progress checks, stronger reasoning for planning, blockers and final review. Changes apply next step. Avoid switching for a single acknowledgement. Respect user preferences.',
   'The coordinator and writable workers decide whether to delegate within their assigned scope using spec_swarm(action="add", name, brief, role). Reuse workers. Give disjoint file and task ownership, dependencies and acceptance criteria. Use verifier mode for read-only review.',
   'Use spec_swarm_post with @mentions for handoffs and blockers. Use one shared tree. Report to your direct parent, who consolidates results. Report evidence once, end the turn while waiting, and do not poll or acknowledge acknowledgements.',
-  'For OpenSpec, bind one approved Change in Spec Board. Edit only your assigned tasks.md lines by exact replacement, re-read after conflicts. Review a coherent batch once. User owns final acceptance and archive.',
+  'For OpenSpec, bind one approved Change in Spec Board. Edit only your assigned tasks.md lines by exact replacement, re-read after conflicts. Review a coherent batch once. Only @coordinator may archive, on explicit user request for that Change. Workers never archive.',
 ].join('\n')
 
 export function integration(ctx, readState, resolveRoot) {

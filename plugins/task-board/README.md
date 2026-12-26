@@ -21,7 +21,8 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 
 - 新建提案先用 `openspec-explore` 讨论，确认后再用 `openspec-propose`。已有变更可继续讨论或用 `openspec-update-change` 修订规划。
 - 开始实施和继续实施都使用 `openspec-apply-change`。规范校验请 Manager 运行 `openspec validate <change-id> --strict`，验证实现则用 `openspec-verify-change` 核对代码与规划。
-- 同步规格和归档分别使用 `openspec-sync-specs`、`openspec-archive-change`。草稿要求先汇报差异或遗留问题，等待确认。实际步骤由会话中的技能和项目配置决定。
+- 同步规格使用 `openspec-sync-specs`，确认差异后再同步。仅同步规格不会触发归档。
+- 最终验收由你决定。清单全勾选只代表待归档。发送「归档变更」草稿或明确要求归档当前 Change 后，Manager 会用 `openspec-archive-change` 检查完成情况和规格同步状态，直接执行归档并报告路径。仅在仍有事项需要决定时追问，例如有未完成的任务或需要选择是否同步规格。Worker 不执行归档。
 
 ## 从讨论到交付
 

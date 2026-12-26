@@ -2168,7 +2168,7 @@ window.__ModuleLoader__.load({
       verifyWorkHelp: ['只读核对实现、规格、设计和清单，列出证据、差距及未验证项，不修改文件或归档。', 'Review implementation against specs, design and tasks. Report evidence, gaps and unverified items. Do not edit or archive.'],
       strictCheckHelp: ['只运行下列规范校验并汇报结果，不改文件。', 'Only run this schema validation and report findings without edits.'],
       syncSpecsHelp: ['先说明增量规格与主规格的差异和冲突，等我确认再同步，不归档。', 'Explain spec deltas and conflicts first. Wait for my confirmation before syncing. Do not archive.'],
-      archiveChangeHelp: ['先汇报未完成项、验证缺口和规格同步状态，等我明确确认后再归档。', 'Report unfinished tasks, verification gaps and spec sync status first. Wait for my explicit confirmation before archiving.'],
+      archiveChangeHelp: ['请归档此变更。先核对未完成项、验证缺口和规格同步状态。若无待确认事项，直接执行归档并报告归档路径。', 'Please archive this Change. Check unfinished tasks, verification gaps and spec sync first. If no decisions remain, archive it directly and report the archive path.'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
       activity: ['会话动态', 'Sessions'], waiting: ['等待处理', 'Waiting for you'],
       attention: ['需要关注', 'Needs attention'], executing: ['执行中', 'Running'],
@@ -3464,7 +3464,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
       apply: install,
-      __test: { specSwarmClient, swarmStats, sessionChange, latestReports, relativeAge, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, canDraft, activityOf, controller, CSS },
+      __test: { specSwarmClient, swarmStats, sessionChange, latestReports, relativeAge, creationModes, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, dictionary, canDraft, activityOf, controller, CSS },
     }
   },
 })

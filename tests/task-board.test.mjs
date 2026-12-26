@@ -330,6 +330,19 @@ test('workflow recommendations and prompts cover planning, implementation, valid
   assert.match(prompt('archiveChange'), /openspec-archive-change/)
 })
 
+test('only the archive draft requests direct archiving in both languages', () => {
+  const { dictionary, workflowPrompt } = plugin.__test
+  for (const [index, request, guard] of [
+    [0, /请归档此变更.*若无待确认事项，直接执行归档并报告归档路径/, /不(?:自动|修改文件或)?归档/],
+    [1, /Please archive this Change.*If no decisions remain, archive it directly and report the archive path/, /Do not .*archive/],
+  ]) {
+    const labels = dictionary(index)
+    const draft = key => workflowPrompt(key, 'sample-change', label => labels[label])
+    assert.match(draft('archiveChange'), request)
+    for (const key of ['startWork', 'continueWork', 'verifyWork', 'syncSpecs']) assert.match(draft(key), guard)
+  }
+})
+
 test('workflow drafts never send, replace existing input or touch a busy, missing or moved Manager', async () => {
   const events = []
   let outcome = 'preserved'
