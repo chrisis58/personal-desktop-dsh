@@ -388,6 +388,74 @@ test('board workflows draft the Manager shortcuts and recommend the correct life
   }
 })
 
+test('Manager skill hints follow empty arguments without changing drafts, commands or other composers', () => {
+  const registry = slots()
+  const styles = new Map()
+  const style = {
+    getPropertyValue: key => styles.get(key) || '',
+    setProperty: (key, value) => styles.set(key, value),
+    removeProperty: key => styles.delete(key),
+  }
+  const property = '--dsh-composer-hint'
+  let effect, cleanup, copy = plugin.__test.dictionary(0)
+  const anchor = { closest: selector => selector === '[data-composer-card]' ? { style } : null }
+  const hooks = {
+    createElement: (type, props) => ({ type, props }),
+    useRef: () => ({ current: null }),
+    useLayoutEffect(fn) { effect = fn },
+  }
+  files.get('@local/task-board')(() => hooks).apply({ slots: registry, threadShelves: {},
+    effect() {}, locale: { bind: () => key => copy[key] } })
+  const render = registry.entries.get('conversation.input.overlay').fn
+  function update(draft, preset = 'spec-manager', phase = 'plain') {
+    cleanup?.()
+    const input = Object.freeze({ draft, phase })
+    const marker = render({ sessionId: 'manager', useInput: select => select(input),
+      useSessions: select => select({ byId: { manager: { projectionValues: { agentPreset: preset } } } }) })
+    if (marker) {
+      assert.equal(marker.props.hidden, true)
+      marker.props.ref.current = anchor
+    }
+    cleanup = effect()
+    return styles.get(property)
+  }
+  for (const language of [0, 1]) {
+    copy = plugin.__test.dictionary(language)
+    for (const action of Object.keys(workflows)) {
+      const command = '/opsx-' + action
+      const hint = copy['hint.' + action]
+      assert.ok(hint?.length)
+      assert.equal(update(command), JSON.stringify(' ' + hint))
+      assert.equal(update(command + ' '), JSON.stringify(hint))
+      assert.equal(update(command + ' 只做第一步'), undefined)
+      assert.equal(update(command + '\u00a0'), JSON.stringify(hint))
+      assert.equal(update(command + ' ', 'standard'), undefined)
+    }
+  }
+  for (const text of ['', '/opsx-', '/opsx-status', '/opsx-validate', '/opsx-apply-later',
+    '说明 /opsx-apply', '/opsx-apply\n', '/opsx-apply /opsx-sync', '/spec-swarm', '/goal ']) {
+    assert.equal(update(text), undefined)
+  }
+  for (const phase of ['adjudicating', 'claimed', 'sending', 'submitting']) {
+    assert.equal(update('/opsx-apply', 'spec-manager', phase), undefined)
+  }
+  update('/opsx-explore ')
+  cleanup()
+  assert.equal(styles.size, 0)
+  styles.set(property, '"native"')
+  assert.equal(update('/opsx-apply '), '"native"')
+})
+
+test('installed DSH exposes an inherited inline hint and suppresses it during IME composition',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
+    const ui = join(process.env.DSH_INSTALL_DIR, '../dsh-client-ui-conversation/src/client/skeleton')
+    const input = await readFile(join(ui, 'InputBar.tsx'), 'utf8')
+    assert.match(input, /data-composer-card[\s\S]*conversation\.input\.overlay[\s\S]*<DraftEditor/)
+    const css = await readFile(join(ui, 'InputBar.module.css'), 'utf8')
+    assert.match(css, /content: var\(--dsh-composer-hint\)/)
+    assert.match(css, /\[data-composer-composing\][^{]+\{\s*content: none/)
+  })
+
 test('workflow drafts never send, replace existing input or touch a busy, missing or moved Manager', async () => {
   const events = []
   let outcome = 'preserved'

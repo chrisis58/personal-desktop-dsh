@@ -2176,6 +2176,13 @@ window.__ModuleLoader__.load({
       statusChange: ['查看变更状态', 'Show change status'],
       directHelp: ['发送后直接返回结果，不调用模型。', 'Send to see the result without a model call.'],
       archiveHelp: ['发送即授权归档。Manager 会先检查完成情况和规格同步状态。', 'Sending authorizes archiving after completion and spec sync checks.'],
+      'hint.explore': ['描述你想探索的需求或问题…', 'Describe the idea or question you want to explore…'],
+      'hint.propose': ['描述已确认的需求或方案…', 'Describe the agreed requirements or solution…'],
+      'hint.update': ['描述需要调整的内容…', 'Describe what you want to change…'],
+      'hint.apply': ['补充实施范围或执行方式（可选）…', 'Add scope or execution preferences (optional)…'],
+      'hint.verify': ['指定重点验证的内容（可选）…', 'Specify what to verify (optional)…'],
+      'hint.sync': ['补充规格同步要求（可选）…', 'Add spec sync requirements (optional)…'],
+      'hint.archive': ['补充归档要求（可选）…', 'Add archive instructions (optional)…'],
       checklist: ['实现进度', 'Implementation'], pending: ['暂无清单', 'No checklist'],
       activity: ['会话动态', 'Sessions'], waiting: ['等待处理', 'Waiting for you'],
       attention: ['需要关注', 'Needs attention'], executing: ['执行中', 'Running'],
@@ -2341,6 +2348,13 @@ window.__ModuleLoader__.load({
     }
     function workflowPrompt(key) {
       return '/opsx-' + workflows[key]
+    }
+    function workflowHint({ phase, draft }, translate) {
+      if (phase !== 'plain' || !draft.startsWith('/opsx-')) return
+      const match = /^\/opsx-([a-z]+)([ \t\u00a0]*)$/.exec(draft)
+      if (!match) return
+      const key = 'hint.' + match[1]
+      if (Object.hasOwn(labels, key)) return (match[2] ? '' : ' ') + translate(key)
     }
     function canDraft(task, rows) {
       if (!task.managerId) return true
@@ -2602,6 +2616,26 @@ window.__ModuleLoader__.load({
           strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
           h('path', { d: 'M8 8v8m4-8v5m4-5v3' }))
+      }
+
+      function WorkflowHint({ sessionId, useSessions, useInput }) {
+        const manager = useSessions(s => s.byId[sessionId]?.projectionValues?.agentPreset === 'spec-manager')
+        const hint = useInput(input => manager ? workflowHint(input, t) : undefined)
+        const anchor = useRef(null)
+        // DSH draws this inherited variable after the last paragraph and suppresses
+        // it during IME composition. Keep all text out of the editor and its history.
+        useLayoutEffect(() => {
+          const style = anchor.current?.closest('[data-composer-card]')?.style
+          if (!style || !hint) return
+          const property = '--dsh-composer-hint'
+          if (style.getPropertyValue(property)) return
+          const value = JSON.stringify(hint)
+          style.setProperty(property, value)
+          return () => {
+            if (style.getPropertyValue(property) === value) style.removeProperty(property)
+          }
+        }, [sessionId, hint])
+        return hint ? h('span', { hidden: true, ref: anchor }) : null
       }
 
       const metadata = sessionMetaStore()
@@ -3298,6 +3332,7 @@ window.__ModuleLoader__.load({
       }
 
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
+      slot({ name: 'conversation.input.overlay', id: 'spec-board-opsx-hint', locale: PANEL }, WorkflowHint)
       // DSH orders Subagents at 200 and sidechat at 220. User reordering wins.
       slot({ name: 'conversation.session.panel.section', id: 'spec-board', order: 210, label: () => 'OpenSpec' }, ChangeSection)
       slot({ name: 'conversation.session.panel.section.actions', key: 'spec-board' }, ChangePhase)

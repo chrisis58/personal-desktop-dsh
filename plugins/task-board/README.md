@@ -33,7 +33,9 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 | `/opsx-status` | 直接读取绑定变更的阶段、清单进度、文档及增量规格数 |
 | `/opsx-validate` | 直接在绑定工作区运行 `openspec validate <change-id> --type change --strict --no-interactive`，显示 CLI 的校验结果 |
 
-前七项只在用户调用时加载对应的 OpenSpec 技能，可以附加说明，例如 `/opsx-apply 只实施第一阶段，安排独立审查`。Manager 保留原有的自然语言技能选择。插件为 Manager 提供的官方模板使用短入口，项目或用户目录中自行安装的技能仍按 DSH 的规则显示，Role Library 的 Worker 技能集保持原样。
+前七项只在用户调用时加载对应的 OpenSpec 技能，可以附加说明，例如 `/opsx-apply 只实施第一阶段，安排独立审查`。从菜单选择、手动输入或从看板填入命令后，输入框会在命令后显示灰色提示。输入参数后提示消失，清空参数后恢复。提示不会写入草稿，可以直接发送命令。
+
+Manager 保留原有的自然语言技能选择。插件为 Manager 提供的官方模板使用短入口，项目或用户目录中自行安装的技能仍按 DSH 的规则显示，Role Library 的 Worker 技能集保持原样。
 
 最后两项为 DSH 原生命令，无需参数，发送后直接返回结果，不调用模型。所有操作都由用户发送，选择看板动作或打开草稿不会触发执行。已归档的 Change 保留只读文档入口。
 
