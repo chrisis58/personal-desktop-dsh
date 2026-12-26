@@ -45,12 +45,12 @@ Spec Swarm 创建子代理时优先使用本次派发指定的模型，其次使
 | 接口 | 用途 |
 | --- | --- |
 | `listRoles()` | 获取角色定义副本。每项包含 `name`、`role_prompt`、`skills: [{ source, name }]`。可选的 `default_model` 包含 `provider`、`model` 和可选的 `reasoning_effort`，这些配置不注入角色提示词。 |
-| `registerRoles(source, roles)` | 由用户触发，异步补充缺失角色，按名称忽略大小写匹配。 |
+| `registerRoles(source, roles)` | 由用户触发，异步补充缺失角色，按名称忽略大小写匹配。每个模板可带 `defaultAppearance: { icon, color }`。默认外观随新角色保存，重复注册保留同名角色的配置。 |
 | `hasRegistration(source)` | 判断是否完成过注册。 |
 | `registerSkillSet(id, label, factory, defaults?)` | 提供 DSH 技能来源。factory 接收 signal 和 invalidate，返回带 list 和 get 的 provider。可选的第四个参数设置默认图标和颜色。注册返回释放函数。 |
 | `assign(source, resolveRoles)` | 注册动态分配。resolveRoles(sessionId) 同步返回当前有效的 `[{ role, context }]`。源插件持久化关联，提交更改后调用返回句柄的 refresh()，卸载时调用 dispose()。 |
 
-例如，`library.registerSkillSet('docs', 'Docs', provider, { icon: 'deliver-doc', color: 'teal' })` 为技能集指定青色文档图标。两个字段均可省略，未知值会回退到内置默认值。保持来源 ID 稳定，插件重新加载后仍可使用个人选择。
+例如，`library.registerSkillSet('docs', 'Docs', provider, { icon: 'deliver-doc', color: 'teal' })` 为技能集指定青色文档图标。角色模板和技能集共用以下取值。两个字段均可省略，未知值会回退到内置默认值。保持来源 ID 稳定，插件重新加载后仍可使用个人选择。
 
 - 图标沿用 Thread Shelves 的 `layers-outline`、`globe-outline`、`browse-outline`、`deliver-doc`、`context-injection-outline`、`paper-plane-outline`、`folder-open-outline`、`followsystem-outline`、`database-outline`、`goal-outline`、`inspect-outline`、`shield-outline`、`drag-handle-outline` 和 `workspace-tree-outline`，并支持 `custom`、`planner`、`developer`、`reviewer`、`tester`、`designer` 和 `architect`。
 - 颜色支持 `foreground`、`blue`、`violet`、`pink`、`red`、`orange`、`amber`、`green`、`teal` 和 `slate`。

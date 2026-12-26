@@ -77,6 +77,8 @@ Spec Swarm 不单独设深度上限。每次派发读取 DSH 子代理设置中�
 
 Role Library 为 Worker 提供角色提示词、技能、默认模型和推理强度。注册建议角色不会覆盖同名配置。未安装时可用 worker、verifier 和 monitor。Reviewer 默认使用只读 verifier 模式。派发时可指定模型和强度，Manager 自身只可调整推理强度，不改全局默认值。
 
+Spec Board 为 OpenSpec 技能集指定紫色图层图标，并为 Developer、Reviewer、Tester、Designer 和 Architect 注册各自的默认图标和颜色。Role Library 0.1.13 起支持角色模板的默认外观。已有角色继续沿用原有外观，无需重新注册。点击角色库列表中的图标可单独修改。
+
 ### 检测与安装 OpenSpec CLI
 
 打开看板时只在本机检测 `openspec --version`。优先使用用户目录里的官方独立版，其次查找 PATH 中的 CLI（包括 npm 安装的版本）。缺少 CLI 仍能浏览看板。

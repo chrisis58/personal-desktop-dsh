@@ -370,8 +370,10 @@ test('status and validate use only the live Manager binding, with no model turn 
 test('Role Library gets the OpenSpec skill source and only Worker role suggestions', async t => {
   const { ctx, library, send, call } = await fixture(t)
   let roles = []
-  ctx.roleLibrary = { registerSkillSet(id, label, provider) {
+  ctx.roleLibrary = { registerSkillSet(id, label, provider, defaults) {
     assert.equal(id, 'spec-board')
+    assert.equal(label, 'OpenSpec')
+    assert.deepEqual(defaults, { icon: 'layers-outline', color: 'violet' })
     assert.equal(provider, ctx.specBoard.skillProvider)
     return () => {}
   }, hasRegistration: () => !!roles.length, listRoles: () => roles,
@@ -381,6 +383,10 @@ test('Role Library gets the OpenSpec skill source and only Worker role suggestio
   await call('bind', change)
   const { available_roles } = await call('context')
   assert.deepEqual(available_roles, ['Developer', 'Reviewer', 'Tester', 'Designer', 'Architect'])
+  assert.deepEqual(roles.map(({ name, defaultAppearance }) => [name, defaultAppearance.icon, defaultAppearance.color]), [
+    ['Developer', 'developer', 'blue'], ['Reviewer', 'reviewer', 'teal'], ['Tester', 'tester', 'orange'],
+    ['Designer', 'designer', 'pink'], ['Architect', 'architect', 'teal'],
+  ])
   assert.ok(roles[1].skills.some(s => s.name === 'openspec-verify-change'))
 })
 

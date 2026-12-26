@@ -1,12 +1,13 @@
 // Suggested initial settings only. The Role Library owns subsequent edits.
 export const roleTemplates = [
-  ['Developer', '你负责实现需求。关注实现的正确性、代码质量和可维护性，用相关测试验证改动。'],
-  ['Reviewer', '你负责独立审查。对照需求识别缺陷、边界情况和回归风险，给出有依据的改进建议。'],
-  ['Tester', '你负责质量验证。关注业务场景、异常路径、边界条件和测试覆盖，提供可复现的验证结果。'],
-  ['Designer', '你负责交互设计。关注用户流程、界面状态和可访问性。'],
-  ['Architect', '你负责评估技术方案。关注系统边界、依赖和兼容性，说明关键取舍。'],
-].map(([name, role_prompt]) => ({
-  name, role_prompt, skills: ['openspec-explore', 'openspec-verify-change',
+  ['Developer', 'developer', 'blue', '你负责实现需求。关注实现的正确性、代码质量和可维护性，用相关测试验证改动。'],
+  ['Reviewer', 'reviewer', 'teal', '你负责独立审查。对照需求识别缺陷、边界情况和回归风险，给出有依据的改进建议。'],
+  ['Tester', 'tester', 'orange', '你负责质量验证。关注业务场景、异常路径、边界条件和测试覆盖，提供可复现的验证结果。'],
+  ['Designer', 'designer', 'pink', '你负责交互设计。关注用户流程、界面状态和可访问性。'],
+  ['Architect', 'architect', 'teal', '你负责评估技术方案。关注系统边界、依赖和兼容性，说明关键取舍。'],
+].map(([name, icon, color, role_prompt]) => ({
+  name, role_prompt, defaultAppearance: { icon, color },
+  skills: ['openspec-explore', 'openspec-verify-change',
     ...(name === 'Developer' ? ['openspec-apply-change'] : [])].map(name => ({ source: 'spec-board', name })),
 }))
 
@@ -16,7 +17,9 @@ export function connectRoles(ctx, cli) {
   // must not restart the board or take its collaboration store offline.
   ctx.inject?.(['roleLibrary'], scope => {
     const library = scope.roleLibrary
-    scope.effect(() => library.registerSkillSet('spec-board', 'OpenSpec', cli.provider))
+    scope.effect(() => library.registerSkillSet('spec-board', 'OpenSpec', cli.provider, {
+      icon: 'layers-outline', color: 'violet',
+    }))
     scope.effect(() => {
       binding = { library }
       return () => {

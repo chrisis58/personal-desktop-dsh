@@ -100,10 +100,10 @@ window.__ModuleLoader__.load({
     const roleColors = { custom: 'blue', planner: 'violet', developer: 'blue', reviewer: 'teal',
       tester: 'orange', designer: 'pink', architect: 'teal' }
     const icons = [...Object.keys(roleColors), ...Object.keys(paths).filter(id => id.endsWith('-outline') || id === 'deliver-doc')]
-    function roleDefaults(name) {
+    function roleDefaults({ name, defaultAppearance }) {
       const key = name.trim().toLowerCase()
       const icon = Object.hasOwn(roleColors, key) ? key : 'custom'
-      return { icon, color: roleColors[icon] }
+      return { icon, color: roleColors[icon], ...defaultAppearance }
     }
     const folderDefaults = { icon: 'folder-open-outline', color: 'orange' }
     const pluginDefaults = { icon: 'layers-outline', color: 'violet' }
@@ -360,7 +360,7 @@ window.__ModuleLoader__.load({
             removing ? h('p', null, t(action === 'removeRole' ? 'removeRole' : 'keepFiles')) :
               role ? h('div', { className: 'rl-fields' },
                 field('name', { maxLength: 48, value: role.name, disabled: draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
-                stylePicker(roleDefaults(role.name), draft.appearance, appearance => patch({ appearance })),
+                stylePicker(roleDefaults(role), draft.appearance, appearance => patch({ appearance })),
                 h('div', null,
                   h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.role_prompt, maxLength: 1000,
                     'aria-describedby': 'rl-prompt-hint', onChange: e => updateRole({ role_prompt: e.target.value }) })),
@@ -387,7 +387,7 @@ window.__ModuleLoader__.load({
             return found ? ref.name : ref.name + ' (' + t('missing') + ')'
           })
           const edit = () => open({ action: 'saveRole', role, edit: true, appearance: storedStyle('role', role.name) })
-          const style = rowStyle('role', role.name, role.name, roleDefaults(role.name))
+          const style = rowStyle('role', role.name, role.name, roleDefaults(role))
           return h('div', { key: role.name }, h('article', { className: 'rl-row rl-role' },
             style.trigger,
             h('div', { className: 'rl-main' },

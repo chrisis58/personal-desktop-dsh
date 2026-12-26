@@ -77,6 +77,15 @@ function appearance(value) {
   return result
 }
 
+// A template's defaults belong to the registered role, even after its
+// provider unloads. Keep them out of personal overrides and Worker data.
+function registeredRole(input) {
+  const role = parseRole(input)
+  const defaults = appearance(input.defaultAppearance)
+  if (defaults.icon || defaults.color) role.defaultAppearance = defaults
+  return role
+}
+
 // Store only the user's choices, separately from Worker roles and provider
 // defaults. A plugin may disappear and return with a new directory or defaults.
 function setAppearance(draft, kind, id, value) {
@@ -91,7 +100,7 @@ function parseState({ roles, directories, manual, registrations, revision, style
     ...(styles?.length ? { styles: styles.map(item => ({
       kind: text(item.kind), id: text(item.id), ...appearance(item),
     })) } : {}),
-    roles: roles.map(parseRole),
+    roles: roles.map(registeredRole),
     directories: directories.map(dir => {
       if (!isAbsolute(dir.path)) throw new TypeError('Absolute path required')
       return { id: text(dir.id), label: text(dir.label), path: dir.path, enabled: dir.enabled === true }
@@ -232,11 +241,11 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
   }
 
   const api = {
-    listRoles: () => structuredClone(state.roles),
+    listRoles: () => state.roles.map(parseRole),
     hasRegistration: source => state.registrations.includes(source),
     registerRoles(source, roles) {
       return mutate(draft => {
-        for (const role of roles.map(parseRole)) {
+        for (const role of roles.map(registeredRole)) {
           if (!draft.roles.some(existing => key(existing.name) === key(role.name))) draft.roles.push(role)
         }
         if (!draft.registrations.includes(source)) draft.registrations.push(source)
@@ -311,7 +320,11 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
             }
           }
           if (index < 0) draft.roles.push(role)
-          else draft.roles[index] = role
+          else {
+            const defaults = draft.roles[index].defaultAppearance
+            if (defaults) role.defaultAppearance = defaults
+            draft.roles[index] = role
+          }
           if (input.appearance !== undefined) setAppearance(draft, 'role', role.name, input.appearance)
         } else if (action === 'removeRole') {
           setAppearance(draft, 'role', id, null)

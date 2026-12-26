@@ -34,6 +34,29 @@ test('role registration preserves local edits, rejects stale saves and never pub
   assert.deepEqual(api.listRoles(), [role])
 })
 
+test('role template defaults survive edits and restart independently of user styles and Worker data', async t => {
+  const table = storage()
+  const ctx = { agents: { list: () => [] }, systemPrompt: { context() {} }, on() {}, effect(fn) { t.after(fn()) } }
+  const start = () => library.createLibrary(ctx, table, {})
+  const { api, request } = start()
+  const defaultAppearance = { icon: 'shield-outline', color: 'green' }
+  await api.registerRoles('example', [{ ...role, defaultAppearance }])
+  const first = await request({})
+  assert.deepEqual(first.roles[0].defaultAppearance, defaultAppearance)
+  assert.equal(first.styles, undefined)
+  const edited = { ...role, role_prompt: 'My instructions' }
+  await request({ action: 'saveRole', revision: first.revision, edit: true, role: edited, appearance: { color: 'red' } })
+  await api.registerRoles('example', [{ ...role, defaultAppearance: { icon: 'planner', color: 'pink' } }])
+  const reopened = start()
+  const next = await reopened.request({})
+  assert.deepEqual(reopened.api.listRoles(), [edited])
+  assert.deepEqual(next.roles, [{ ...edited, defaultAppearance }])
+  assert.deepEqual(next.styles, [{ kind: 'role', id: role.name, color: 'red' }])
+  const reset = await reopened.request({ action: 'saveAppearance', kind: 'role', id: role.name, revision: next.revision, appearance: {} })
+  assert.equal(reset.styles, undefined)
+  assert.deepEqual(reset.roles[0].defaultAppearance, defaultAppearance)
+})
+
 test('standalone roles and integrations release only their own assignments and restore after restart', async () => {
   const skills = { registerProvider(factory) {
     agent.provider = factory({ invalidate() {}, signal: new AbortController().signal })
@@ -393,6 +416,22 @@ test('the icon picker previews plugin defaults, supports keyboard selection, can
   assert.deepEqual(calls[0], { action: 'saveAppearance', kind: 'set', id: 'spec-board', appearance: {}, revision: '1' })
 })
 
+test('the role row and editor both fall back to the registered appearance before the name', async () => {
+  const { data, mount, find, render } = await libraryPanel()
+  data.roles.push({ ...role, defaultAppearance: { icon: 'shield-outline', color: 'green' } })
+  data.styles = [{ kind: 'role', id: role.name, color: 'red' }]
+  await mount()
+  const tile = find('button', 'appearance · Developer').props
+  assert.equal(tile['data-kind'], 'shield-outline')
+  assert.equal(tile['data-color'], 'red')
+  find('button', 'edit Developer').props.onClick()
+  render()
+  find('button', 'reset').props.onClick()
+  render()
+  assert.equal(find('button', 'shield-outline').props['aria-checked'], true)
+  assert.equal(find('button', 'green').props['aria-checked'], true)
+})
+
 test('role and local folder forms preview choices and save them with the form', async () => {
   for (const type of ['role', 'set']) {
     const { mount, tabs, render, find, calls } = await libraryPanel()
@@ -719,6 +758,8 @@ test('installed Cordis connects both load orders and disconnects on Role Library
       assert.equal((await call()).available, false)
       await start(library)
       assert.equal((await call()).registered, true)
+      assert.deepEqual(tables.get('local_role_library').get('global').roles[0].defaultAppearance,
+        { icon: 'developer', color: 'blue' })
       await fibers.get(board).dispose()
       assert.ok(ctx.roleLibrary.listRoles().length)
       assert.deepEqual([...routes.keys()], ['/api/local-role-library/settings'])
