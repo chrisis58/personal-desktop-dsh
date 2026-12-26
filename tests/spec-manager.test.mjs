@@ -30,6 +30,8 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
   for (const name of [...official, ...collaboration]) assert.ok(persona.includes(name), name)
   assert.match(persona, /openspec-explore \(read-only\).*openspec-propose \(after approval\)/)
   assert.match(persona, /If unbound, use spec_bind/)
+  assert.match(persona, /actual change_id immediately after creating the approved Change on disk/)
+  assert.match(persona, /Verify the binding before reporting success/)
   assert.match(persona, /spec_context\(include_models=false\)/)
   assert.match(persona, /Delegate only with user approval/)
   for (const name of collaboration) {
@@ -125,6 +127,100 @@ async function fixture(t) {
     { agent: { id }, signal: new AbortController().signal })
   return { ctx, call, send, table, dir, headers, create, tools, library, context: id => prompt({ session: { id } }) }
 }
+
+test('a preset discussion stays off the board, binds itself after proposal and sees the last edit without a pre-step', async t => {
+  const { call, send, dir, table, context } = await fixture(t)
+  const panel = { action: 'sessionMeta', watch: [{ workspaceId: 'w', sessionId: 'manager' }] }
+  assert.deepEqual(await send(panel), { links: [], unbound: panel.watch })
+  assert.equal(table.size, 0)
+  const folder = join(dir, 'openspec', 'changes', 'discussed-change')
+  await mkdir(folder)
+  await writeFile(join(folder, 'proposal.md'), '# Proposal\n\n## Why\n\nDiscussed first')
+  await writeFile(join(folder, 'tasks.md'), '- [x] Done\n- [ ] Last item')
+  assert.deepEqual((await send(panel)).unbound, panel.watch, 'never guess which new directory belongs to a discussion')
+  assert.equal(table.size, 0)
+  const result = await call('bind', { change_id: 'discussed-change' })
+  assert.equal(result.manager_id, 'manager')
+  assert.equal(result.change_id, 'discussed-change')
+  const attached = await send(panel)
+  assert.equal(attached.unbound.length, 0)
+  assert.equal(attached.links[0].title, 'discussed-change')
+  await call('bind', change, 'next')
+  const before = [...table.entries()]
+  await writeFile(join(folder, 'tasks.md'), '- [x] Done\n- [x] Last item')
+  assert.equal((await send({ action: 'sessionMeta' })).links.find(l => l.sessionId === 'manager').progress.done, 1)
+  const { links } = await send(panel)
+  assert.equal(links.length, 2)
+  assert.deepEqual(links.find(l => l.sessionId === 'manager').progress, { done: 2, total: 2 })
+  assert.equal((await send({ action: 'sessionMeta' })).links.find(l => l.sessionId === 'manager').progress.done, 2)
+  assert.match(context('manager'), /"done":1/, 'passive reads never change the running Manager context')
+  assert.match(context('next'), /add-import/)
+  assert.deepEqual([...table.entries()], before)
+  await rename(join(folder, 'tasks.md'), join(folder, 'backup'))
+  await mkdir(join(folder, 'tasks.md'))
+  const stale = (await send(panel)).links.find(l => l.sessionId === 'manager')
+  assert.equal(stale.stale, true)
+  assert.equal(stale.progress.done, 2)
+  await rm(join(folder, 'tasks.md'), { recursive: true })
+  await rename(join(folder, 'backup'), join(folder, 'tasks.md'))
+  assert.equal((await send(panel)).links.find(l => l.sessionId === 'manager').stale, undefined)
+  await rename(folder, join(dir, 'openspec', 'changes', 'archive', '2026-01-01-discussed-change'))
+  await mkdir(folder)
+  await writeFile(join(folder, 'tasks.md'), '- [ ] Reused slug')
+  const after = await send(panel)
+  assert.deepEqual(after.links.map(l => l.sessionId), ['next'])
+  assert.deepEqual(after.unbound, [])
+  await send()
+  assert.equal(context('manager'), '')
+})
+
+test('panel recovery only binds an eligible idle preset session, retaining prompts and protecting other work', async t => {
+  const { ctx, send, table, create, call, context, dir } = await fixture(t)
+  const session = { workspaceId: 'w', sessionId: 'manager' }
+  const panel = { action: 'sessionMeta', watch: [session] }
+  const picker = { action: 'managerChoices', ...session }
+  const agent = { status: 'idle', ctx: {}, inbox: { nextTurn: [], nextStep: [] } }
+  ctx.agents = { get: id => id === 'manager' ? agent : undefined }
+  ctx.agentPresets = { composedPreset: () => 'standard' }
+  assert.deepEqual((await send(panel)).unbound, [])
+  ctx.agentPresets.composedPreset = () => 'spec-manager'
+  for (const sessionId of ['old', 'child', 'unknown']) {
+    assert.deepEqual((await send({ ...panel, watch: [{ ...session, sessionId }] })).unbound, [])
+    assert.equal((await send({ ...picker, sessionId })).status, 409)
+  }
+  ctx.workspaceRegistry.archivedSessionIds.push('manager')
+  assert.deepEqual((await send(panel)).unbound, [])
+  ctx.workspaceRegistry.archivedSessionIds.length = 0
+  assert.equal((await send({ ...picker, workspaceId: 'another' })).status, 409)
+  await create('assigned')
+  await call('bind', { change_id: 'assigned' }, 'next')
+  const { choices } = await send(picker)
+  assert.deepEqual(choices.map(task => task.changeId), ['add-import'])
+  const bind = choice => send({ action: 'manage', fromPanel: true, task: { ...choice, managerId: 'manager' } })
+  agent.status = 'running'
+  assert.equal((await bind(choices[0])).error, 'bindBusy')
+  agent.status = 'idle'
+  agent.inbox.nextTurn.push('queued')
+  assert.equal((await bind(choices[0])).error, 'bindBusy')
+  agent.inbox.nextTurn = []
+  assert.equal(table.size, 1)
+  await send({ action: 'save', task: { ...choices[0], description: 'private', sharedPrompt: 'shared' } })
+  const running = context('next')
+  await writeFile(join(dir, 'openspec', 'changes', 'assigned', 'tasks.md'), '- [x] External update')
+  ctx.workspaceRegistry.list = () => assert.fail('panel recovery must not scan other projects')
+  assert.equal((await bind(choices[0])).status, 409)
+  const latest = (await send(picker)).choices[0]
+  assert.doesNotMatch(JSON.stringify(latest), /private|shared/)
+  const linked = await bind(latest)
+  assert.deepEqual(linked, { status: 200, id: latest.id })
+  assert.equal((await send({ action: 'manage', fromPanel: true, task: { ...latest, managerId: null } })).status, 400)
+  assert.match(context('manager'), /shared/)
+  assert.doesNotMatch(context('manager'), /private/)
+  assert.match(running, /assigned/)
+  assert.equal(context('next'), running)
+  assert.equal((await send(picker)).status, 409)
+  assert.equal((await bind(latest)).status, 409)
+})
 
 test('self-only bind, handover and archive keep history isolated across model steps', async t => {
   const { ctx, call, send, table, dir, create, tools, context } = await fixture(t)

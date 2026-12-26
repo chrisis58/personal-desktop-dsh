@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createCli } from './cli.js'
 import { connectRoles } from './roles.js'
-import { archiveSummaries, changeName, discover, documents, scaffold } from './openspec.js'
+import { archiveSlug, archiveSummaries, changeName, currentProgress, discover, documents, scaffold } from './openspec.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
@@ -66,6 +66,9 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
   // Index only opted-in sessions. Publish changes after the durable write succeeds.
   const bySession = new Map()
   let live = new Map()
+  // Display-only reads must never change Agent context. A new scan replaces
+  // the live entry, automatically invalidating any pending or cached panel read.
+  const panel = new WeakMap()
   function unindex(task) {
     if (task.managerId) bySession.delete(task.managerId)
   }
@@ -120,13 +123,28 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
       for (const record of rescanned) live.delete(record.id)
       for (const [id, data] of changes) live.set(id, data)
     },
-    // Read the last completed discovery without walking projects or refreshing
-    // agent skills. The sidebar matches both ids against its live workspace list.
+    async refreshPanel(sessionId, workspace) {
+      const record = bySession.get(sessionId)
+      if (!record || record.workspaceId !== workspace.id) return
+      const entry = live.get(record.id)
+      if (!entry) return
+      const view = { progress: panel.get(entry)?.progress }
+      panel.set(entry, view)
+      try { view.progress = await currentProgress(workspace, record) }
+      catch { view.stale = true }
+    },
+    // Sidebar rows never trigger file reads.
     sessionMeta() {
-      return list().filter(task => task.managerId && live.has(task.id))
-        .map(({ id, workspaceId, changeId, managerId }) => ({
-          sessionId: managerId, workspaceId, changeId, title: live.get(id).title, progress: live.get(id).progress, role: 'Manager',
-        }))
+      const links = []
+      for (const [sessionId, record] of bySession) {
+        const entry = live.get(record.id)
+        const view = panel.get(entry)
+        if (!entry || view?.progress === null) continue
+        links.push({ sessionId, workspaceId: record.workspaceId, changeId: record.changeId,
+          title: entry.title, progress: view?.progress ?? entry.progress, role: 'Manager',
+          ...(view?.stale && { stale: true }) })
+      }
+      return links
     },
     linkedWorkspaces(id) {
       const task = bySession.get(id)
@@ -150,17 +168,22 @@ export function createBoard(table, presetOf = header => header.agentPreset) {
 // not materialize tasks in DSH. The first edit stores only the workspace/Change
 // binding and collaboration data. A later archive must not donate its members
 // to a different change reusing the same name.
-export function createCatalog(board, registry, teamFor = () => undefined) {
-  async function snapshot(workspaces) {
+export function createCatalog(board, registry, teamFor = () => undefined, busy = () => false) {
+  function available(workspace, id, records) {
+    if (!workspace || !validId(id) || registry.archivedSessionIds.includes(id)) return false
+    if (records.some(item => item.managerId === id || item.history?.some(entry => entry.sessionId === id))) return false
+    const header = workspace.getSessionHeaders().find(h => h.id === id)
+    return !!header && board.isManager(header)
+  }
+  async function snapshot(workspaces, publish = true) {
     const saved = board.list().filter(task => !workspaces || workspaces.has(task.workspaceId))
     const tasks = [], projects = [], live = new Map()
     const seen = new Set()
-    for (const workspace of registry.list()) {
+    const targets = workspaces ? Array.from(workspaces, id => registry.get(id)).filter(Boolean) : registry.list()
+    for (const workspace of targets) {
       const workspaceId = workspace.id
-      if (workspaces && !workspaces.has(workspaceId)) continue
       const local = saved.filter(task => task.workspaceId === workspaceId)
       let scan
-      // Agent pre-step refreshes only need the current binding and checklist.
       try { scan = await discover(workspace, { includeArtifacts: !workspaces }) } catch {
         projects.push({ workspaceId, error: true })
         continue
@@ -168,7 +191,7 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
       projects.push({ workspaceId, initialized: scan.initialized, warnings: scan.warnings })
       const history = new Map()
       for (const name of scan.archives) {
-        const slug = name.replace(/^\d{4}-\d{2}-\d{2}-/, '')
+        const slug = archiveSlug(name)
         if (!history.has(slug)) history.set(slug, [])
         history.get(slug).push(name)
       }
@@ -208,13 +231,23 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
     for (const record of saved) {
       if (!seen.has(record.id)) tasks.push({ ...record, kind: record.changeId ? 'missing' : 'legacy' })
     }
-    board.setLive(live, workspaces && saved)
+    if (publish) board.setLive(live, workspaces && saved)
     return { status: 200, tasks, projects }
   }
 
   async function run(input) {
     if (input === undefined) return snapshot()
     const { action, task } = input ?? {}
+    if (action === 'managerChoices') {
+      const workspace = registry.get(input.workspaceId)
+      if (!available(workspace, input.sessionId, board.list())) return { status: 409 }
+      const { tasks, projects } = await snapshot(new Set([workspace.id]), false)
+      if (projects[0]?.error) return { status: 400, error: 'unavailable' }
+      const choices = tasks.filter(item => item.kind === 'change' && !item.managerId)
+        .map(({ id, revision, workspaceId, changeId, archiveBase, title, progress }) =>
+          ({ id, revision, workspaceId, changeId, archiveBase, title, progress }))
+      return { status: 200, choices }
+    }
     if (action === 'documents') {
       const workspace = registry.get(input.workspaceId)
       return { status: 200, files: await documents(workspace, input.changeId, input.archived === true) }
@@ -224,7 +257,9 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
     }
     const workspace = registry.get(task.workspaceId)
     if (!workspace) return { status: 400, error: 'unavailable' }
-    const before = await snapshot()
+    const panelBind = action === 'manage' && input.fromPanel === true
+    if (panelBind && !validId(task.managerId)) return { status: 400 }
+    const before = panelBind ? await snapshot(new Set([workspace.id]), false) : await snapshot()
     const current = before.tasks.find(item => item.id === task.id && item.workspaceId === task.workspaceId)
     if (task.id && (!current || current.revision !== task.revision)) return { status: 409 }
     if (action === 'delete') {
@@ -268,11 +303,9 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
       if (current.managerId && teamFor(current.managerId)) return { status: 409, error: 'stopTeam' }
       if (managerId !== null) {
         if (current.managerId) return { status: 409 }
-        const header = workspace.getSessionHeaders().find(h => h.id === managerId)
-        if (!header || !board.isManager(header)
-          || registry.archivedSessionIds.includes(managerId)) return { status: 400, error: 'unavailable' }
-        if (before.tasks.some(item => item.managerId === managerId ||
-          item.history?.some(entry => entry.sessionId === managerId))) return { status: 409 }
+        if (!available(workspace, managerId, board.list())) return { status: 409, error: 'unavailable' }
+        // A deliberate bind from an idle session is distinct from spec_bind in a running turn.
+        if (panelBind && (busy(managerId) || teamFor(managerId))) return { status: 409, error: 'bindBusy' }
       }
       const history = [...current.history]
       if (current.managerId) history.push({ sessionId: current.managerId, role: 'Manager' })
@@ -282,12 +315,31 @@ export function createCatalog(board, registry, teamFor = () => undefined) {
       changeId: target.changeId, archiveBase: target.archiveBase }
     const result = await board.write({ action: current?.revision ? 'save' : 'create', task: record })
     if (result.status !== 200) return result
+    if (panelBind) {
+      // Publish only the confirmed binding. Leave other Managers' live context untouched.
+      board.setLive(new Map([[result.id, { title: current.title, progress: current.progress }]]), [])
+      return { status: 200, id: result.id }
+    }
     return { ...await snapshot(), id: result.id }
   }
 
   // Serialize discovery and first edits as well as updates from different windows.
   let tail = Promise.resolve()
   return {
+    async sessionPanel(watch) {
+      const unbound = [], seen = new Set()
+      const records = board.list()
+      for (const item of watch) {
+        if (!validId(item?.workspaceId) || !validId(item.sessionId) || seen.has(item.sessionId)) continue
+        const { workspaceId, sessionId } = item
+        const workspace = registry.get(workspaceId)
+        if (!workspace) continue
+        seen.add(sessionId)
+        if (available(workspace, sessionId, records)) unbound.push({ sessionId, workspaceId })
+        else await board.refreshPanel(sessionId, workspace)
+      }
+      return { links: board.sessionMeta(), unbound }
+    },
     refreshWorkspaces(workspaces) {
       return this.request(() => snapshot(workspaces))
     },
@@ -315,7 +367,10 @@ export async function apply(ctx) {
       const agent = ctx.agents?.get?.(header.id)
       return (agent && ctx.agentPresets.composedPreset(agent.ctx)) ?? header.agentPreset
     })
-    const catalog = createCatalog(board, ctx.workspaceRegistry, id => ctx.get?.('specSwarm')?.summary(id))
+    const catalog = createCatalog(board, ctx.workspaceRegistry, id => ctx.get?.('specSwarm')?.summary(id), id => {
+      const agent = ctx.agents?.get?.(id)
+      return agent && (agent.status !== 'idle' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length)
+    })
     if (board.list().some(task => task.changeId)) {
       await catalog.request().catch(error => console.warn('task-board: initial scan unavailable', error))
     }
@@ -389,7 +444,9 @@ export async function apply(ctx) {
         const { board, catalog } = await getBoard()
         if (closed) return new Response(null, { status: 503 })
         if (input?.action === 'sessionMeta') {
-          return Response.json({ links: board.sessionMeta() }, { headers: { 'Cache-Control': 'no-store' } })
+          const data = Array.isArray(input.watch) && input.watch.length
+            ? await catalog.sessionPanel(input.watch) : { links: board.sessionMeta() }
+          return Response.json(data, { headers: { 'Cache-Control': 'no-store' } })
         }
         if (input?.action === 'archiveSummaries') {
           const entries = []

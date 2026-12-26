@@ -280,10 +280,43 @@ test('installed DSH defines the Spec Board colors in both light and dark themes'
     for (const token of tokens) assert.ok(theme.split(token + ':').length >= 3, token)
   })
 
-test('new changes default to Spec Manager while legacy migration uses manual creation', () => {
-  const { creationModes } = plugin.__test
-  assert.deepEqual(creationModes(draft), ['viaManager', 'manual'])
-  assert.deepEqual(creationModes({ ...draft, id: 'legacy' }), ['manual'])
+test('new change goes straight to the Manager in one workspace and never guesses among projects', async () => {
+  const actions = [], state = {}
+  const items = [{ workspaceId: 'w', path: '/work', sessionIds: [] }]
+  const { main, api, ctx } = checkPanelSources(observable({ phase: 'ready', items }), {
+    useState: init => [typeof init === 'function' ? init() : init, next => { state.page = next }],
+    useSyncExternalStore(_, read) {
+      const snapshot = read()
+      return snapshot?.tasks ? { ...snapshot, loaded: true, workspace: state.workspace } : snapshot
+    },
+  })
+  api.useCatalog = () => ({ ready: true, rows: new Map(), workspaces: items })
+  ctx.sessions.create = async opts => { actions.push(opts); return 'talk' }
+  ctx.sessions.retain = id => ({ binding: { id }, release() {} })
+  ctx.get = () => ({ input: { requestDraftInitialization({ id }, opts) {
+    assert.equal(id, 'talk')
+    actions.push(opts)
+    return 'applied'
+  } } })
+  ctx.uiWorkspace = { openSession: id => actions.push(id) }
+  const controls = () => main().children[0].children.at(-1).children
+  await controls()[0].props.onClick()
+  assert.deepEqual(actions, [{ workspaceId: 'w', agentPreset: 'spec-manager' },
+    { prompt: 'explorePrompt', whenDraftExists: 'keep' }, 'talk'])
+  actions.length = 0
+  items.push({ workspaceId: 'other', path: '/other', sessionIds: [] })
+  controls()[0].props.onClick()
+  assert.deepEqual(state.page, { mode: 'discuss' })
+  assert.deepEqual(actions, [])
+  state.workspace = 'other'
+  await controls()[0].props.onClick()
+  assert.equal(actions[0].workspaceId, 'other')
+  controls()[1].props.onClick()
+  assert.deepEqual(state.page, { mode: 'discuss' })
+  for (const lang of [0, 1]) {
+    const { explorePrompt } = plugin.__test.dictionary(lang)
+    assert.match(explorePrompt, /确认后.*绑定当前会话|confirm.*bind this session/)
+  }
 })
 
 test('exploration prepares a fresh Manager draft, releases the reference and never overwrites a draft', async () => {
@@ -315,6 +348,25 @@ test('exploration prepares a fresh Manager draft, releases the reference and nev
   assert.equal(view.get().error, 'draftError')
   assert.equal(view.get().busy, false)
   assert.deepEqual(events.slice(4), ['draft', 'release'])
+})
+
+test('a double click creates just one discussion and returns to the target Changes tab', async () => {
+  let created = 0, resolve
+  const ready = new Promise(done => { resolve = done })
+  const { explore, view } = plugin.__test.controller({
+    get: () => ({ input: { requestDraftInitialization: () => 'applied' } }),
+    sessions: { create() { created++; return ready }, retain: () => ({ binding: {}, release() {} }) },
+    uiWorkspace: { openSession: id => assert.equal(id, 'talk') },
+  }, assert.fail)
+  view.set({ tab: 'archive', workspace: '' })
+  const first = explore('w', 'Discuss', () => {})
+  await explore('other', 'Duplicate', assert.fail)
+  assert.equal(created, 1)
+  resolve('talk')
+  await first
+  assert.equal(view.get().tab, 'change')
+  assert.equal(view.get().workspace, 'w')
+  assert.equal(view.get().busy, false)
 })
 
 test('workflow recommendations and prompts cover planning, implementation, validation and archive', () => {
@@ -453,9 +505,9 @@ function checkPanelSources(workspace, overrides = {}) {
   assert.equal(column.type, 'nav')
   const main = ctx.slots.entries.get('main').fn()
   assert.equal(main.type, 'section')
-  assert.equal(main.children[0].children.at(-1).children[0], '＋ new')
+  assert.equal(main.children[0].children.at(-1).children[0].children[0], '＋ new')
   return { sidebar: ctx.slots.entries.get('sidebarCompact.column').fn,
-    main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves }
+    main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves, ctx }
 }
 
 test('only disk changes populate lanes even with an older host returning unlinked Manager sessions', () => {
@@ -856,6 +908,54 @@ test('session metadata shares one read, follows assignments, and never opens the
   dispose()
   assert.ok(events.has('timer'))
   other()
+  assert.equal(events.size, 0)
+})
+
+test('the current panel rechecks on turn end, discards an older pending response and stops probing on unmount', async () => {
+  const registry = slots(), events = new Map(), calls = []
+  const browser = { setInterval(fn) { events.set('timer', fn); return 1 }, clearInterval() { events.delete('timer') },
+    addEventListener(key, fn) { events.set(key, fn) }, removeEventListener(key) { events.delete(key) } }
+  browser.document = browser
+  let factory, subscribe, effect, finish
+  browser.__ModuleLoader__ = { load(entry) { factory = entry.factory } }
+  const code = await readFile(new URL('../plugins/task-board/client.js', import.meta.url), 'utf8')
+  const link = { workspaceId: 'w', sessionId: 'm', changeId: 'demo', role: 'Manager' }
+  const reply = done => Response.json({ links: [{ ...link, progress: { done, total: 69 } }] })
+  new Function('window', 'fetch', code)(browser, async (_, init) => {
+    calls.push(JSON.parse(init.body))
+    if (calls.length === 1) return new Promise(resolve => { finish = () => resolve(reply(68)) })
+    return reply(69)
+  })
+  factory(() => ({
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useSyncExternalStore(fn, read) { subscribe = fn; return read() },
+    useEffect(fn, deps) { effect = { fn, deps } },
+  })).apply({ slots: registry, locale, effect() {}, threadShelves: { useWorkspaceList() {}, useCatalog() {} } })
+  const section = registry.entries.get('conversation.session.panel.section').fn
+  const props = running => ({
+    sessionId: 'm', useSessions: read => read({ byId: { m: { projectionValues: { agentPreset: 'spec-manager' } } } }),
+    useSessionStatus: read => read(new Map([['m', { running }]])),
+    useWorkspaces: read => read({ items: [{ workspaceId: 'w', sessionIds: ['m'] }] }),
+  })
+  assert.equal(section(props(true)), null)
+  const notices = []
+  const dispose = subscribe(() => notices.push(section(props(false))?.props.link.progress.done))
+  const started = effect
+  const stop = started.fn()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [{ action: 'sessionMeta', watch: [{ sessionId: 'm', workspaceId: 'w' }] }])
+  stop()
+  section(props(false))
+  assert.notDeepEqual(effect.deps, started.deps)
+  const unmount = effect.fn()
+  finish()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(notices, [69])
+  assert.equal(calls.length, 2)
+  unmount()
+  await events.get('timer')()
+  assert.deepEqual(calls.at(-1), { action: 'sessionMeta' })
+  dispose()
   assert.equal(events.size, 0)
 })
 

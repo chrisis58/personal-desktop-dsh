@@ -94,7 +94,8 @@ async function summary(root, name, includeArtifacts) {
   const needsMarker = proposal === undefined && tasks === undefined
   const design = (includeArtifacts || needsMarker) && await stat(join(dir, 'design.md'))
   if (needsMarker && !(await stat(join(dir, '.openspec.yaml'))) && !design && !(await stat(join(dir, 'specs')))) return
-  const title = proposal?.match(/^#[ \t]+(.+)$/m)?.[1].trim().replace(/^Change:\s*/i, '') || name
+  const heading = proposal?.match(/^#[ \t]+(.+)$/m)?.[1].trim().replace(/^Change:\s*/i, '')
+  const title = heading && !/^(?:proposal|change proposal|提案|变更提案)$/i.test(heading) ? heading : name
   const intro = proposal?.split(/\r?\n/).find(line => line.trim() && !/^\s*(?:#|<!--|---)/.test(line))
   const result = { title: title.slice(0, 160), summary: intro?.trim().slice(0, 240) || '', progress: progress(tasks) }
   if (!includeArtifacts) return result
@@ -118,6 +119,19 @@ async function archiveNames(archive) {
   return (await readdir(archive, { withFileTypes: true }))
     .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && changeName(entry.name))
     .map(entry => entry.name).sort().reverse()
+}
+
+export const archiveSlug = name => name.replace(/^\d{4}-\d{2}-\d{2}-/, '')
+
+// Passive panel refresh. A newly archived slug may already have been reused.
+export async function currentProgress(workspace, { changeId, archiveBase }) {
+  if (!changeName(changeId)) fail('invalidChange')
+  const root = await changeRoot(workspace)
+  const dir = root && await directory(root, changeId)
+  if (!dir) return null
+  const history = await archiveNames(await directory(root, 'archive'))
+  if ((history.find(name => archiveSlug(name) === changeId) || '') !== archiveBase) return null
+  return progress(await read(dir, 'tasks.md'))
 }
 
 // Only the archive tab requests these. Never traverse historical specs on an agent step.
