@@ -95,7 +95,7 @@ test('a missing skill service identifies the Worker and retries on its next step
   assert.equal(mounted, false)
 })
 
-test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
+async function libraryPanel({ picker = true, refresh } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
   let factory, menu, selected, cursor, tree, css
   const collections = [{ id: 'spec-board', label: 'OpenSpec', skills: [
@@ -115,6 +115,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
       ] })
       calls.push(body)
       assert.equal(data.revision, body.revision)
+      if (body.action === 'refresh') return refresh ? refresh(data) : Response.json(data)
       if (body.action === 'saveRole') data.roles.push(body.role)
       if (body.action === 'assign') data.manual.push({ id: body.id, role: body.role })
       data.revision += '1'
@@ -128,6 +129,10 @@ test('role navigation, native session action, keyboard form submit and reload sh
   const SegmentedTabs = Symbol('SegmentedTabs')
   const plugin = factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? { SegmentedTabs } : ({
     useId: () => 'library',
+    useRef(initial) {
+      const index = cursor++
+      return states[index] ??= { current: initial }
+    },
     createElement(type, props, ...children) { return { type, props, children: children.flat(Infinity) } },
     useState(initial) {
       const index = cursor++
@@ -145,11 +150,15 @@ test('role navigation, native session action, keyboard form submit and reload sh
   }))
   plugin.apply({
     locale: { register() {}, bind: () => key => key }, layout: { selectPanel(id) { selected = id } },
-    slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) } },
+    slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) },
+      entries: name => picker && name === 'workspace.picker.directoryFlow' ? [{}] : [] },
     workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: ['old'] }) } },
     contextMenus: { register(input) { menu = input } }, effect(fn) { fn() },
   })
-  function render() { cursor = 0; tree = slots.get('main').component() }
+  function render() {
+    cursor = 0
+    tree = slots.get('main').component({ renderFactorySlot: (type, props) => ({ type, props, children: [] }) })
+  }
   function find(type, label, node = tree) {
     if (node?.type === type && (!label || node.children.includes(label))) return node
     for (const child of node?.children ?? []) {
@@ -164,14 +173,20 @@ test('role navigation, native session action, keyboard form submit and reload sh
     await new Promise(resolve => setImmediate(resolve))
     render()
   }
-  await mount()
   const tabs = () => find(SegmentedTabs).props
+  return { mount, tabs, render, find, calls, css, menu, slots, data, get selected() { return selected } }
+}
+
+test('role navigation, native session action, keyboard form submit and reload share the same settings', async () => {
+  const panel = await libraryPanel()
+  const { mount, tabs, render, find, calls, css, menu, slots, data } = panel
+  await mount()
   function checkTab(value) {
     assert.equal(tabs().size, 'sm')
     assert.equal(tabs().label, 'title')
     assert.equal(tabs().value, value)
     const item = tabs().items.find(item => item.value === value)
-    const panel = find('div', undefined, tree).children.find(node => node?.props?.role === 'tabpanel')
+    const panel = find('div').children.find(node => node?.props?.role === 'tabpanel')
     assert.equal(panel.props.id, item.panelId)
     assert.equal(panel.props['aria-labelledby'], item.id)
   }
@@ -268,10 +283,103 @@ test('role navigation, native session action, keyboard form submit and reload sh
   render()
   assert.deepEqual(menu.resolve({ sessionId: 'old' }), [])
   menu.resolve({ sessionId: 's' })[0].run()
-  assert.equal(selected, slots.get('sidebar.panellist').options.id)
+  assert.equal(panel.selected, slots.get('sidebar.panellist').options.id)
   render()
   await find('button', 'QA').props.onClick()
   assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
+})
+
+test('adding a skill directory uses the DSH folder chooser and saves only on submit', async () => {
+  const { mount, tabs, render, find, calls } = await libraryPanel()
+  await mount()
+  tabs().onChange('sets')
+  render()
+  find('button', 'newSet').props.onClick()
+  render()
+  const field = key => find('input', undefined, find('label', key)).props
+  function choose() {
+    const browse = find('button', 'browse')
+    assert.equal(browse.props.type, 'button')
+    browse.props.onClick()
+    render()
+    const flow = find('directory.browser').props
+    assert.equal(flow.open, true)
+    return flow
+  }
+  choose().onPicked('C:\\my skills\\工具\\')
+  render()
+  assert.equal(field('name').value, '工具')
+  assert.equal(field('path').value, 'C:\\my skills\\工具\\')
+  assert.equal(find('directory.browser'), undefined)
+  choose().onPicked('/home/me/project/skills')
+  render()
+  assert.equal(field('name').value, 'skills')
+  field('name').onChange({ target: { value: 'My skills' } })
+  render()
+  choose().onCancel()
+  render()
+  assert.equal(field('path').value, '/home/me/project/skills')
+  choose().onError('picker unavailable')
+  render()
+  assert.ok(find('p', 'pickFailed'))
+  choose().onPicked('/data/review')
+  render()
+  assert.equal(field('name').value, 'My skills')
+  assert.equal(find('p', 'pickFailed'), undefined)
+  assert.equal(calls.length, 0)
+  find('form').props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(calls, [{ action: 'addDirectory', label: 'My skills', path: '/data/review', revision: '1' }])
+})
+
+test('a missing directory picker leaves the path editable', async () => {
+  const { mount, tabs, render, find, calls } = await libraryPanel({ picker: false })
+  await mount()
+  tabs().onChange('sets')
+  render()
+  find('button', 'newSet').props.onClick()
+  render()
+  assert.equal(find('button', 'browse'), undefined)
+  for (const [key, value] of [['path', '/data/skills'], ['name', 'Local']]) {
+    find('input', undefined, find('label', key)).props.onChange({ target: { value } })
+    render()
+  }
+  find('form').props.onSubmit({ preventDefault() {} })
+  assert.equal(calls[0].path, '/data/skills')
+})
+
+test('refresh leaves the tabs, filters and list in place and never closes an editor opened meanwhile', async () => {
+  let finish
+  const { tabs, render, find, calls } = await libraryPanel({
+    refresh: data => new Promise(resolve => { finish = () => resolve(Response.json(data)) }),
+  })
+  render()
+  const list = () => find('div').children.find(node => node?.props?.role === 'tabpanel')
+  assert.equal(tabs().value, 'roles')
+  assert.ok(find('p', 'loading', list()))
+  await new Promise(resolve => setImmediate(resolve))
+  render()
+  tabs().onChange('sets')
+  render()
+  find('input').props.onChange({ target: { value: 'spec' } })
+  render()
+  const refresh = () => find('button', undefined, find('header')).props
+  const pending = refresh().onClick()
+  render()
+  assert.equal(refresh()['aria-busy'], true)
+  assert.equal(find('fieldset').props.disabled, false)
+  assert.equal(find('p', 'loading'), undefined)
+  assert.equal(tabs().value, 'sets')
+  assert.equal(find('input').props.value, 'spec')
+  assert.ok(find('h3', 'OpenSpec', list()))
+  await refresh().onClick()
+  assert.equal(calls.length, 1)
+  find('button', 'newSet').props.onClick()
+  render()
+  find('input').props.onChange({ target: { value: '/my/skills' } })
+  finish()
+  await pending
+  render()
+  assert.equal(find('input').props.value, '/my/skills')
 })
 
 const installed = { skip: !process.env.DSH_INSTALL_DIR }

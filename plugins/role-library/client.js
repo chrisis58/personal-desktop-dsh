@@ -14,7 +14,10 @@ window.__ModuleLoader__.load({
       count: ['技能', 'Skills'],
       add: ['新建角色', 'New role'], newSet: ['添加目录', 'Add directory'], refresh: ['刷新技能', 'Refresh skills'],
       save: ['保存', 'Save'], cancel: ['取消', 'Cancel'], edit: ['编辑角色', 'Edit role'],
-      name: ['名称', 'Name'], path: ['技能目录的绝对路径', 'Absolute path to skill directory'],
+      name: ['名称', 'Name'], path: ['技能目录', 'Skill directory'],
+      browse: ['选择文件夹', 'Choose folder'], pastePath: ['选择文件夹或粘贴绝对路径', 'Choose a folder or paste its absolute path'],
+      manualPath: ['粘贴目录的绝对路径', 'Paste the absolute directory path'],
+      pickFailed: ['无法打开目录选择器，请重试或粘贴绝对路径。', 'Could not open the folder picker. Retry or paste an absolute path.'],
       hint: ['扫描目录下的 技能名/SKILL.md 和 .md 文件。仅勾选的技能会挂载到会话。', 'Scans skill-name/SKILL.md and flat .md files. Only selected skills are added to a session.'],
       rolePrompt: ['角色提示词', 'Role Prompt'],
       model: ['默认模型', 'Default model'], effort: ['推理强度', 'Reasoning effort'],
@@ -34,7 +37,7 @@ window.__ModuleLoader__.load({
       assign: ['分配角色…', 'Assign role…'], clear: ['无手动角色', 'No manual role'],
       manual: ['仅调整手动分配的角色。变更内的角色由规格看板管理。', 'Only changes manual assignments. Manage change roles in Spec Board.'],
       loading: ['正在加载…', 'Loading…'], error: ['操作失败，请检查配置并刷新。', 'Request failed. Check the settings and refresh.'],
-      directory: ['请填写可访问的本机目录绝对路径。', 'Enter an accessible absolute directory path.'],
+      directory: ['请选择可访问的文件夹，或检查填写的绝对路径。', 'Choose an accessible folder or check the absolute path.'],
       duplicate: ['名称或目录重复，请检查同名技能。', 'Duplicate name or directory. Check selected skills.'],
       conflict: ['其他窗口已更新配置，请取消编辑并刷新。', 'Settings changed. Cancel and refresh before editing.'],
       search: ['搜索技能', 'Search skills'], used: ['关联角色', 'Used by'], unavailable: ['来源不可用', 'Source unavailable'],
@@ -42,6 +45,7 @@ window.__ModuleLoader__.load({
     const dict = i => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[i]]))
     const routeId = selection => selection ? JSON.stringify([selection.provider, selection.model]) : ''
     const modelLabel = item => [item.provider, item.model, item.reasoning_effort].filter(Boolean).join(' · ')
+    const folderName = path => (path.split(/[\\/]/).filter(Boolean).at(-1) || path).slice(0, 100)
     const paths = {
       plus: 'M12 5v14M5 12h14', search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
       refresh: 'M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6',
@@ -111,8 +115,16 @@ window.__ModuleLoader__.load({
           (expanded || clipped) && button(expanded ? 'hide' : 'show', () => setExpanded(!expanded),
             { className: 'rl-link', 'aria-expanded': expanded }))
       }
-      function Library() {
+      // DSH registers this slot together with the adaptive directory.browser
+      // factory, including when the desktop grants or withdraws picker access.
+      const pickerSlot = 'workspace.picker.directoryFlow'
+      const subscribePicker = notify => ctx.slots.subscribe(pickerSlot, notify)
+      const hasPicker = () => ctx.slots.entries(pickerSlot).length > 0
+      function Library({ renderFactorySlot }) {
         const session = useSyncExternalStore(subscribe, () => target)
+        const canPick = useSyncExternalStore(subscribePicker, hasPicker) && !!renderFactorySlot
+        const [picking, setPicking] = useState(false)
+        useEffect(() => { if (!canPick) setPicking(false) }, [canPick])
         const [data, setData] = useState(null)
         const [tab, setTab] = useState('roles')
         const tabsId = useId()
@@ -121,22 +133,33 @@ window.__ModuleLoader__.load({
         const [query, setQuery] = useState('')
         const [filter, setFilter] = useState('')
         const [selectedOnly, setSelectedOnly] = useState(false)
-        const [busy, setBusy] = useState(false)
+        const requestId = useRef(0)
+        const [pending, setPending] = useState('load')
+        const refreshing = pending === 'refresh'
+        const saving = pending === 'save'
         const [error, setError] = useState('')
         const [menu, setMenu] = useState(null)
-        function open(value) { setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
+        function open(value) { setPicking(false); setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
         async function send(body) {
-          if (busy) return
-          setBusy(true)
+          const refresh = body?.action === 'refresh'
+          if (saving || (refresh && pending)) return
+          // A save may supersede a background refresh while the list stays interactive.
+          const id = ++requestId.current
+          setPending(!body ? 'load' : refresh ? 'refresh' : 'save')
           setError('')
           try {
             const result = await request(body && { ...body, revision: data?.revision })
+            if (requestId.current !== id) return
             setData(result)
+            if (!body || refresh) return
             if (body?.action === 'assign') select(null)
             if (body?.action === 'addDirectory' || body?.action === 'saveRole' && !body.edit) setFilter('')
             open(null)
-          } catch (e) { setError(Object.hasOwn(labels, e.message) ? e.message : 'error') }
-          finally { setBusy(false) }
+          } catch (e) {
+            if (requestId.current === id) setError(Object.hasOwn(labels, e.message) ? e.message : 'error')
+          } finally {
+            if (requestId.current === id) setPending(null)
+          }
         }
         useEffect(() => { send() }, [])
         useEffect(() => { if (session) { open(null); setTab('roles'); setFilter('') } }, [session])
@@ -244,8 +267,13 @@ window.__ModuleLoader__.load({
                     button('selected', () => setSelectedOnly(!selectedOnly), { 'aria-pressed': selectedOnly }),
                     search('search', query, setQuery)),
                   skillList())) :
-              h('div', { className: 'rl-fields' }, field('name', { value: draft.label, maxLength: 100, onChange: e => patch({ label: e.target.value }) }),
-                field('path', { value: draft.path, onChange: e => patch({ path: e.target.value }) }), h('p', null, t('hint'))))
+              h('div', { className: 'rl-fields' },
+                h('div', { className: 'rl-folder' },
+                  field('path', { value: draft.path, title: draft.path, placeholder: t(canPick ? 'pastePath' : 'manualPath'),
+                    onChange: e => patch({ path: e.target.value }) }),
+                  canPick && button('browse', () => { setError(''); setPicking(true) }, { icon: 'folder' })),
+                field('name', { value: draft.label, maxLength: 100, onChange: e => patch({ label: e.target.value }) }),
+                h('p', null, t('hint'))))
         }
         function roleRow(role) {
           const model = role.default_model
@@ -295,25 +323,27 @@ window.__ModuleLoader__.load({
             h('p', { className: 'rl-empty' }, t(needle ? 'noResults' : roles ? 'empty' : 'noSets'))
         }
         const current = data?.manual.find(entry => entry.id === session?.sessionId)?.role || ''
-        const status = busy ? h('p', { role: 'status' }, t('loading')) : error && h('p', { role: 'alert' }, t(error))
-        return h('section', { className: 'rl-root', key: action || 'list' }, h('fieldset', { disabled: busy },
+        const status = pending && !refreshing ? h('p', { role: 'status', className: 'rl-loading' }, t('loading')) :
+          error && h('p', { role: 'alert' }, t(error))
+        const choosing = action === 'addDirectory' && picking && canPick
+        return h('section', { className: 'rl-root', key: action || 'list' }, h('fieldset', { disabled: saving || choosing },
           draft ? editor() : h('div', null,
             h('header', { className: 'rl-head' },
               h('div', null, h('h2', null, t('title')), h('p', null, t('intro'))),
               h('div', { className: 'rl-actions' },
                 h('button', { type: 'button', className: 'rl-icon', 'aria-label': t('refresh'), title: t('refresh'),
+                  'aria-busy': refreshing, 'aria-disabled': !!pending,
                   onClick: () => send({ action: 'refresh' }) }, glyph('refresh', 18)),
-                data && (tab === 'roles'
-                  ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }), { className: 'rl-primary', icon: 'plus' })
-                  : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }), { className: 'rl-primary', icon: 'plus' })))),
-            status,
+                tab === 'roles'
+                  ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }), { className: 'rl-primary', icon: 'plus', disabled: !data })
+                  : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }), { className: 'rl-primary', icon: 'plus', disabled: !data }))),
             data && session && h('article', { className: 'rl-assignment' },
               h('header', null, h('h3', null, session.displayTitle || session.sessionId), button('cancel', () => select(null))),
               h('p', null, t('manual')),
               h('div', { className: 'rl-options' }, ['', ...data.roles.map(role => role.name)].map(name =>
                 h('button', { type: 'button', key: name, 'aria-pressed': current === name,
                   onClick: () => send({ action: 'assign', id: session.sessionId, role: name }) }, name || t('clear'))))),
-            data && h('div', { className: 'rl-toolbar' },
+            h('div', { className: 'rl-toolbar' },
               h(SegmentedTabs, {
                 size: 'sm', className: 'rl-tabs', label: t('title'), value: tab,
                 onChange: value => { if (value !== tab) { setTab(value); setFilter('') } },
@@ -323,8 +353,18 @@ window.__ModuleLoader__.load({
                 }),
               }),
               search(tab === 'roles' ? 'findRole' : 'findSet', filter, setFilter)),
-            data && h('div', { className: 'rl-list', key: tab, role: 'tabpanel',
-              id: tabId + '-panel', 'aria-labelledby': tabId }, cards()))))
+            h('div', { className: 'rl-list', key: tab, role: 'tabpanel', 'aria-busy': !!pending,
+              id: tabId + '-panel', 'aria-labelledby': tabId }, status, data && cards()))),
+          choosing && renderFactorySlot('directory.browser', {
+            open: true, busy: false,
+            onCancel: () => setPicking(false),
+            onError: () => { setPicking(false); setError('pickFailed') },
+            onPicked: path => {
+              setPicking(false)
+              const autoName = !draft.label.trim() || draft.label === folderName(draft.path)
+              patch({ path, label: autoName ? folderName(path) : draft.label })
+            },
+          }))
       }
       const slot = (options, component) => ctx.slots.inject(options.name, () => ctx.slots.register(options, component))
       slot({ name: 'main', key: PANEL, locale: PANEL }, Library)
@@ -396,6 +436,12 @@ window.__ModuleLoader__.load({
 }
 .rl-root button.rl-danger { background: var(--rl-danger); color: white; }
 .rl-root button.rl-icon { width: 32px; flex: none; border: 0; padding: 0; color: var(--rl-muted); }
+@keyframes rl-refresh { to { transform: rotate(360deg); } }
+@keyframes rl-wait { from { visibility: hidden; } to { visibility: visible; } }
+.rl-root .rl-loading { animation: rl-wait 150ms step-end; }
+@media (prefers-reduced-motion: no-preference) {
+  .rl-root .rl-icon[aria-busy=true] svg { animation: rl-refresh 900ms linear 150ms infinite; }
+}
 .rl-root .rl-head { padding: 28px 0 24px; gap: 16px; }
 .rl-root .rl-head p { margin-top: 4px; }
 .rl-root .rl-toolbar { margin-bottom: 22px; gap: 12px; }
@@ -450,6 +496,9 @@ window.__ModuleLoader__.load({
 .rl-root .rl-edit-head h2 span { color: var(--rl-subtle); }
 .rl-root .rl-edit-head p { flex-basis: 100%; margin: 0; }
 .rl-root .rl-fields { display: grid; gap: 18px; }
+.rl-root .rl-folder { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.rl-root .rl-folder label { flex: 1 1 220px; }
+.rl-root .rl-folder button { min-height: 36px; }
 .rl-root .rl-fields label { display: block; font-weight: 500; }
 .rl-root label > :is(input:not([type=checkbox]), textarea, select) {
   width: 100%; display: block; margin-top: 6px; font-weight: 400; text-overflow: ellipsis;
