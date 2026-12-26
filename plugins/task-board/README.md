@@ -29,7 +29,7 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 ## 从讨论到交付
 
 1. 讨论并确认提案。Manager 在变更落盘后调用 `spec_bind` 绑定自己。接手已有变更时也可在卡片中点「新建 Spec Manager」，它会自动绑定并打开，不会自动发消息。
-2. 用 `spec_context` 读取进度、角色和模型，或在卡片中编辑共享提示词。当前 Manager 和树中各层 Worker 收到最新的共享提示词，私人备注留在看板。会话栏显示当前 Manager 关联的 Change 和最近一次扫描的进度，无清单时保留 Manager 标签。
+2. 会话会收到当前 Change 的路径、进度和共享提示词。需要查询角色、模型或补充信息时可用 `spec_context`。当前 Manager 和树中各层 Worker 收到最新的共享提示词，私人备注留在看板。会话栏显示当前 Manager 关联的 Change 和最近一次扫描的进度，无清单时保留 Manager 标签。
 3. 发送「开始实施」后，Manager 自行评估是否需要 Spec Swarm。小改动、依赖紧密或集中在同一文件的工作通常由它独立完成。有适合并行的任务或需要独立审查时，它会权衡协作成本，必要时直接组队，执行中也可以重新评估。首次派发会自动启用团队，无需单独确认组队。
 4. 在会话面板查看消息、成员分工和关系图。Manager 正在执行、等待工具审批或仍有排队输入时，团队空闲检查会跳过提醒。命令 `/spec-swarm status`、`board`、`title`、`config`、`land`、`kill` 和 `stop` 仅在 Manager 中生效。默认共享工作目录，可用 `/spec-swarm config worktree on` 隔离写入。合并前检查分支并提交修改。
 5. 用 `/spec-swarm stop` 停止团队并恢复 Manager 初始推理强度。手动修改的模型或强度优先。交接时将 Manager「移入历史」，再从卡片创建新的 Manager。移入历史不会删除会话或归档 Change。
@@ -37,6 +37,8 @@ Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立
 ### 指定执行方式
 
 直接在对话中说明偏好，Manager 会在你指定的范围内优先遵循。说「这次独立完成，不要组队」时，Manager 自行实现和检查，不派发新任务或唤醒成员。说「这个变更使用 Spec Swarm，安排独立审查」时，Manager 会优先复用合适的成员，按需补充人手。切换为独立执行不会停止已在运行的成员。提案确认、工具权限和归档规则保持不变。
+
+Manager 独立工作时按需使用 OpenSpec 官方技能。需要协作时再加载 `spec-swarm` 技能，查看分工、派发、通信和独立审查指引。团队启用且变更仍有效时，上下文会提醒 Manager 自己是协调者，恢复会话后先检查已有分工。停止团队后不再注入这条提醒。检查点和交接仍使用独立的 `spec-checkpoint` 技能。
 
 ### 在会话面板查看 OpenSpec 进度
 

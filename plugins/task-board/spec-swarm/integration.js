@@ -1,19 +1,10 @@
-const shared = [
-  'Use spec_swarm_post with @mentions for handoffs and blockers. End the turn while waiting. Do not poll or acknowledge acknowledgements.',
-  'Edit only assigned tasks.md lines by exact replacement. Re-read after conflicts. Review coherent batches once.',
-].join('\n')
-
-export const policy = [
-  'In solo mode do not delegate or wake workers. Respect existing assignments and avoid interrupting work in progress.',
-  'When using Spec Swarm on a bound Change you are @coordinator. Check spec_swarm(action="status") for roles, roster and supported efforts. Reuse suitable workers or call spec_swarm(action="add", name, brief, role) to start or extend the team. Assign disjoint work, dependencies and acceptance criteria. Use verifier mode for read-only review. Consolidate evidence for the user.',
-  'Respect user preferences. During teamwork, spec_swarm(action="effort", reasoning_effort, reason) can adjust reasoning from the next step: lighter for dispatch, stronger for planning, blockers and final review.',
-  shared,
-].join('\n')
+const coordinatorHint = 'Spec Swarm is active. You are @coordinator. On resume, use the spec-swarm skill and check existing assignments before dispatch.'
 
 export const workerPolicy = [
   'Report evidence once to your direct parent. Only writable workers may delegate within their assigned scope. Reuse workers or use spec_swarm(action="add", name, brief, role) for disjoint work.',
   'Only @coordinator may archive, on explicit user request for that Change. Workers never archive.',
-  shared,
+  'Use spec_swarm_post with @mentions for handoffs and blockers. End the turn while waiting. Do not poll or acknowledge acknowledgements.',
+  'Edit only assigned tasks.md lines by exact replacement. Re-read after conflicts. Review coherent batches once.',
 ].join('\n')
 
 // Role Library may be installed or reloaded while Spec Board is running.
@@ -66,6 +57,10 @@ export function integration(ctx, readState, resolveRoot) {
     name: 'spec-swarm:change', order: 505, interpolate: false,
     text({ session }) {
       if (!session) return ''
+      const agent = ctx.agents.get(session.id)
+      if (eligible(agent)) {
+        return readState(agent.session).enabled && change(agent.id)?.change_id ? coordinatorHint : ''
+      }
       const link = membership(session.id)
       if (!link?.member.changeId) return ''
       const current = change(link.root.id)

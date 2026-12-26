@@ -67,7 +67,10 @@ async function setup(t, optional = true) {
     } },
     agents: { list: () => [...sessions.values()], get: id => sessions.get(id) },
     agentPresets: { composedPreset: scope => [...sessions.values()].find(a => a.ctx === scope)?.session.header.agentPreset },
-    systemPrompt: { context: c => { contexts.change = c.text }, section: s => { contexts.policy = s.text } },
+    systemPrompt: {
+      context(c) { contexts.runtime = c; contexts.change = c.text },
+      section(s) { contexts.section = s; contexts.policy = s.text },
+    },
     provide(name, service) { services[name] = service },
     get: name => services[name],
     effect(f) { cleanups.push(f()) },
@@ -139,7 +142,7 @@ test('stall timer waits for real Manager idle and ignores running or queued work
 })
 
 test('remount restores projected membership and tools without cancelling the team or sending messages', async t => {
-  const { ctx, root, child, unload, stopped, sent, events, services } = await setup(t)
+  const { ctx, root, child, unload, stopped, sent, events, services, contexts } = await setup(t)
   t.mock.timers.enable({ apis: ['setTimeout'] })
   await root.call({ action: 'add', name: 'review', role: 'reviewer', brief: 'Review' })
   const reviewer = child(0)
@@ -155,6 +158,8 @@ test('remount restores projected membership and tools without cancelling the tea
   assert.equal(root.tools().length, 2)
   assert.equal(reviewer.tools().length, 2)
   assert.equal(services.specSwarm.parent(reviewer.id), root.id)
+  assert.match(contexts.change(root), /@coordinator.*spec-swarm/)
+  assert.equal(contexts.policy({ agent: root }), '')
   assert.equal(root.session.state, state)
   assert.equal(events.length, before)
   assert.deepEqual(stopped, [])
@@ -173,6 +178,7 @@ test('Spec Swarm is scoped to Manager, with no tools, intercepts or writes in ex
   for (const agent of [other, agy, existing]) {
     assert.deepEqual(agent.tools(), [])
     assert.equal(contexts.policy({ agent }), '')
+    assert.equal(contexts.change(agent), '')
     assert.equal(await handlers['tools/pre-execute']({ agent, name: 'session_send_message' }, () => true), true)
   }
   assert.equal((await handlers['tools/pre-execute']({ agent: root, name: 'session_send_message' }, assert.fail)).kind, 'deny')
@@ -185,30 +191,75 @@ test('Spec Swarm is scoped to Manager, with no tools, intercepts or writes in ex
 
 test('assessing a bound Change is passive and the first dispatch starts the team without a manual toggle', async t => {
   const { root, contexts, services, events, started, sent, stopped } = await setup(t)
-  const policy = contexts.policy({ agent: root })
-  assert.match(policy, /spec_swarm\(action="add"/)
+  assert.equal(contexts.policy({ agent: root }), '')
+  assert.equal(contexts.change(root), '')
   assert.deepEqual((await root.call({ action: 'status' })).members, [])
+  assert.equal(contexts.change(root), '')
   assert.equal(services.specSwarm.summary(root.id), undefined)
   assert.deepEqual(events, [])
   assert.deepEqual(started, [])
   await root.call({ action: 'add', name: 'review', mode: 'verifier', brief: 'Review the change' })
   assert.equal(services.specSwarm.summary(root.id).members[0].mode, 'verifier')
-  assert.equal(contexts.policy({ agent: root }), policy)
+  assert.equal(contexts.policy({ agent: root }), '')
+  assert.match(contexts.change(root), /@coordinator.*spec-swarm/)
+  assert.doesNotMatch(contexts.change(root), /action=|spec_swarm_post|shared_prompt/)
   const count = events.length
   assert.equal((await root.call({ action: 'status' })).members.length, 1)
   assert.equal(events.length, count)
   assert.equal(started.length, 1)
   assert.deepEqual(sent, [])
   assert.deepEqual(stopped, [])
+  await root.run('stop')
+  assert.equal(contexts.change(root), '')
+  assert.equal(contexts.policy({ agent: root }), '')
 })
+
+test('the bundled skill examples dispatch a worker, assign a read-only review and wake just the owner', async t => {
+  const { root, child, started, sent, services, handlers } = await setup(t)
+  const body = await readFile(new URL('../plugins/task-board/skills/spec-swarm/SKILL.md', import.meta.url), 'utf8')
+  const [work, review, followup] = [...body.matchAll(/```json\s+([\s\S]*?)```/g)].map(match => JSON.parse(match[1]))
+  await root.call(work)
+  await root.call(review)
+  assert.deepEqual(services.specSwarm.summary(root.id).members.map(member => member.mode), ['worker', 'verifier'])
+  assert.equal((await handlers['tools/pre-execute']({ agent: child(1), name: 'write_file' }, assert.fail)).kind, 'deny')
+  const result = await root.call(followup, 'spec_swarm_post')
+  assert.deepEqual(result.delivered, [work.name])
+  assert.deepEqual(sent.map(call => call[1]), [child(0).id])
+  assert.equal(started.length, 2)
+})
+
+test('DSH refreshes the coordinator hint on the same accepted prompt without changing cached sections',
+  { skip: !load }, async t => {
+    const { root, contexts } = await setup(t)
+    const { Context } = load('@deepseek-ai/cordis')
+    const { SystemPrompt, renderPrompt, renderContextSnapshot } = load('@deepseek-ai/dsh-system-prompt')
+    const ctx = new Context()
+    ctx.provide('sessionProjections', { register: async spec => ({ stateOf: () => spec.init() }) })
+    const fiber = ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
+    await fiber.await()
+    t.after(() => fiber.dispose())
+    const prompt = ctx.systemPrompt
+    prompt.section(contexts.section)
+    prompt.context(contexts.runtime)
+    const input = { session: root.session, agent: root }
+    const before = await prompt.assemble(input)
+    assert.equal(renderPrompt(before), '')
+    assert.equal(renderContextSnapshot(before), '')
+    await root.call({ action: 'add', name: 'dev', brief: 'Implement' })
+    const active = prompt.refreshContext(before, input)
+    assert.match(renderContextSnapshot(active), /@coordinator.*spec-swarm/)
+    assert.equal(renderPrompt(await prompt.assemble(input)), '')
+    await root.run('stop')
+    assert.equal(renderContextSnapshot(prompt.refreshContext(active, input)), '')
+  })
 
 test('role exists before activation, shared instructions refresh, notices target only named children', async t => {
   const { root, services, assigned, started, child, contexts, handlers, change, resolve, sent, stopped } = await setup(t)
   const args = { action: 'add', role: 'reviewer', name: 'review', brief: 'Review batch' }
   await root.call(args)
   const review = child(0)
-  assert.match(contexts.policy({ agent: root }), /you are @coordinator/)
-  assert.doesNotMatch(contexts.policy({ agent: root }), /direct parent|Workers never archive/)
+  assert.equal(contexts.policy({ agent: root }), '')
+  assert.doesNotMatch(contexts.change(review), /spec-swarm|@coordinator/)
   assert.match(contexts.policy({ agent: review }), /Workers never archive/)
   assert.doesNotMatch(contexts.policy({ agent: review }), /action="effort"|you are @coordinator/)
   assert.deepEqual(assigned[0], [{ role: 'Reviewer', context: 'demo' }])
@@ -418,7 +469,7 @@ test('dock stays hidden until enabled, opens scoped panel and renders board, ros
 })
 
 test('no dispatch without a bound Change and no stale team messages after archive', async t => {
-  const { root, services, started, events } = await setup(t)
+  const { root, services, started, events, contexts, child } = await setup(t)
   const board = services.specBoard
   const args = { action: 'add', name: 'dev', brief: 'Implement' }
   delete services.specBoard
@@ -429,6 +480,8 @@ test('no dispatch without a bound Change and no stale team messages after archiv
   await root.call(args)
   assert.equal(started.length, 1)
   delete services.specBoard
+  assert.equal(contexts.change(root), '')
+  assert.match(contexts.change(child(0)), /unavailable or reassigned/)
   await assert.rejects(root.call({ message: '@dev hello' }, 'spec_swarm_post'), /Change/)
   assert.equal((await root.run('stop')).kind, 'success')
 })

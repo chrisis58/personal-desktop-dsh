@@ -1,8 +1,8 @@
 ---
 name: spec-checkpoint
-description: Record progress, verify delivery and prepare a handover or archive.
+description: Record an OpenSpec checkpoint for handover or resumption.
 ---
 
-Compare spec_context(include_models=false), tasks.md and actual tests. For team work also check spec_swarm(action="board"). Reconcile unfinished work, unresolved reviews, preserved worktrees and validation gaps. Summarize evidence and next steps. Do not mark unchecked work complete. For a handover ask the user to stop any active team with /spec-swarm stop and move this Manager to history.
+Use the injected Change context and `tasks.md`. For missing details use `spec_context(include_models=false)`. For teams, check `spec_swarm(action="board")` for open reviews and preserved worktrees. Record verified progress, remaining tasks and validation gaps.
 
-Completion alone does not authorize archiving. When the user explicitly requests or confirms archiving this Change, the Manager runs openspec-archive-change and reports the verified archive path. Reuse the user's decisions. Ask only about outstanding issues such as unsynced specs or unfinished tasks.
+For a Manager handover, ask the user to stop the active team with `/spec-swarm stop` and move this Manager to history. For an explicit archive request, the Manager runs `openspec-archive-change` and reports the verified archive path.

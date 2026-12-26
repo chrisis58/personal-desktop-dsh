@@ -6,11 +6,11 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply as board } from '../plugins/task-board/index.js'
 import { apply as manager } from '../plugins/task-board/manager.js'
-import { policy, workerPolicy } from '../plugins/task-board/spec-swarm/integration.js'
+import { workerPolicy } from '../plugins/task-board/spec-swarm/integration.js'
 
 const change = { change_id: 'add-import' }
 const toolNames = ['spec_bind', 'spec_context']
-const collaboration = ['spec-checkpoint', 'spec-dispatch', 'spec-review', 'spec-team-planning']
+const collaboration = ['spec-checkpoint', 'spec-swarm']
 const official = ['openspec-apply-change', 'openspec-archive-change', 'openspec-explore', 'openspec-propose',
   'openspec-sync-specs', 'openspec-update-change', 'openspec-verify-change']
 const bundle = new URL('../plugins/task-board/', import.meta.url)
@@ -26,13 +26,6 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
   assert.deepEqual((await readdir(new URL('skills/', bundle))).sort(), collaboration)
   const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
   assert.doesNotMatch(patch, /spec-planner|spec_assign|spec_spawn|spec_contact|session_send_message/)
-  const persona = patch.split('prefix: |-')[1].split('- id: agent-instructions')[0]
-  for (const name of [...official, ...collaboration]) assert.ok(persona.includes(name), name)
-  assert.match(persona, /openspec-explore \(read-only\).*openspec-propose \(after approval\)/)
-  assert.match(persona, /If unbound, use spec_bind/)
-  assert.match(persona, /actual change_id immediately after creating the approved Change on disk/)
-  assert.match(persona, /Verify the binding before reporting success/)
-  assert.match(persona, /spec_context\(include_models=false\)/)
   for (const name of collaboration) {
     const skill = await readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')
     const lines = skill.split(/\r?\n/)
@@ -44,35 +37,25 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
   }
 })
 
-test('Manager chooses solo or Swarm within the requested scope and respects explicit overrides across skills', async () => {
+test('Manager keeps binding and execution preferences in the persona and dispatch details in the skill', async () => {
   const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
   const persona = patch.split('prefix: |-')[1].split('- id: agent-instructions')[0]
-  const skills = await Promise.all(['spec-team-planning', 'spec-dispatch', 'spec-review'].map(name =>
-    readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')))
-  const [planning, dispatch, review] = skills
-  assert.match(persona, /explicit choice of solo work or Spec Swarm for the scope they specify/)
-  assert.match(persona, /choose and reassess .*without asking for separate team approval/)
-  assert.match(persona, /small or tightly coupled tasks/)
-  assert.match(persona, /bound Change when parallel work or independent review outweighs coordination costs/)
-  assert.match(planning, /Honor the user's choice.*reassess/)
-  assert.match(dispatch, /In solo mode, do the work directly/)
-  assert.match(review, /In solo mode, verify directly/)
-  assert.match(review, /mode="verifier"/)
-  assert.match(policy, /In solo mode do not delegate or wake workers/)
-  assert.doesNotMatch([persona, policy, ...skills].join('\n'),
-    /delegate only with user approval|only delegate with user approval|for authorized teamwork|once authorized|with approval,/i)
+  assert.match(persona, /Explore read-only.*Propose after approval/)
+  assert.match(persona, /bind this session.*spec_bind.*change_id.*Verify the binding/)
+  assert.match(persona, /Honor explicit solo or team requests/)
+  assert.match(persona, /parallel work or independent review.*load spec-swarm.*autonomously/)
+  assert.doesNotMatch(persona, /spec_context|spec_swarm|@coordinator|spec-(?:team-planning|dispatch|review)/)
 })
 
 test('explicit archive requests authorize the Manager alone across preset, Swarm and checkpoint', async () => {
   const patch = await readFile(new URL('cordis.patch.yml', bundle), 'utf8')
   const checkpoint = await readFile(new URL('skills/spec-checkpoint/SKILL.md', bundle), 'utf8')
-  assert.match(patch, /Archive only on an explicit user request for this Change/)
-  assert.match(patch, /perform the archive yourself and verify the archive path/)
+  assert.match(patch, /Archive only on explicit request/)
+  assert.match(patch, /archive the Change yourself and verify its path/)
   assert.match(workerPolicy, /Only @coordinator may archive, on explicit user request/)
   assert.match(workerPolicy, /Workers never archive/)
-  assert.match(checkpoint, /Completion alone does not authorize archiving/)
-  assert.match(checkpoint, /Manager runs openspec-archive-change/)
-  assert.doesNotMatch([patch, policy, workerPolicy, checkpoint].join('\n'), /Leave acceptance and archiving to the user|User owns final acceptance and archive/)
+  assert.match(checkpoint, /explicit archive request.*Manager runs .openspec-archive-change/)
+  assert.doesNotMatch([patch, workerPolicy, checkpoint].join('\n'), /Leave acceptance and archiving to the user|User owns final acceptance and archive/)
 })
 
 test('installed DSH resolves the Manager skill directory alongside project OpenSpec skills',
@@ -96,18 +79,30 @@ test('installed DSH resolves the Manager skill directory alongside project OpenS
       await writeFile(join(dir, 'SKILL.md'), ['---', 'name: ' + name, 'description: Project skill',
         '---', 'Project instructions'].join('\n'))
     }
-    const provider = new FileSystemSkillProvider(new Context(), {
-      signal: new AbortController().signal, invalidate() {},
-    }, { ...config, watch: false, dshHome: cwd, agentsHome: cwd, bundledSkillDir: cwd })
+    const ctx = new Context()
+    const { SkillRegistry } = require('@deepseek-ai/dsh-skill')
+    const registry = new SkillRegistry(ctx)
+    const dispose = registry.registerProvider(control => new FileSystemSkillProvider(ctx, control,
+      { ...config, watch: false, dshHome: cwd, agentsHome: cwd, bundledSkillDir: cwd }))
+    let tool
+    ctx.provide('tools', { register(definition) { tool = definition } })
+    ctx.provide('workingDirectory', { host: () => undefined, ensure: async () => cwd })
+    require('@deepseek-ai/dsh-tool-skill').apply(ctx)
+    const agent = { session: { id: 'manager' } }
+    const exec = { agent, signal: new AbortController().signal }
     try {
-      const candidates = await provider.list({ cwd })
+      const candidates = await registry.list({ cwd, scope: agent })
       assert.deepEqual(candidates.map(item => item.name).sort(), [...official, ...collaboration])
+      const swarm = candidates.find(item => item.name === 'spec-swarm')
+      assert.equal(swarm.content, undefined)
+      assert.doesNotMatch(swarm.description, /spec_swarm_post|action=/)
       for (const candidate of candidates) {
-        const skill = await provider.get(candidate, { cwd })
+        const skill = await tool.execute({ name: candidate.name }, exec)
         assert.equal(skill.name, candidate.name)
         assert.match(skill.content, official.includes(skill.name) ? /Project instructions/ : /spec_context/)
+        if (candidate === swarm) assert.match(skill.content, /spec_swarm_post/)
       }
-    } finally { await provider.dispose() }
+    } finally { dispose() }
   })
 
 async function fixture(t) {
