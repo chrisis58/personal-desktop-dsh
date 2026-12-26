@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { isAbsolute, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { installWorkers } from './workers.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'skills']
@@ -102,6 +103,23 @@ export async function openSettings(storageDomain) {
     await domain.close()
     throw error
   }
+}
+
+// Provider paths belong to the current listing only. Keep them separate from
+// managed directories, which can be disabled or removed by the user.
+function collectionView(dir, result) {
+  const skills = (result.candidates ?? result).map(({ name, description, path, resourceBase }) => {
+    const local = resourceBase?.host == null && typeof path === 'string' && isAbsolute(path)
+    return local ? { name, description, path } : { name, description }
+  })
+  const roots = skills.map(({ path }) => {
+    if (!path) return undefined
+    return basename(path).toLowerCase() === 'skill.md' ? dirname(dirname(path)) : dirname(path)
+  })
+  const rootPath = dir.path ?? (roots.every(root => root === roots[0]) ? roots[0] : undefined)
+  const rel = rootPath && relative(tmpdir(), rootPath)
+  const temporary = rel !== undefined && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+  return { ...dir, skills, rootPath, temporary, unavailable: result.complete === false }
 }
 
 export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvider }) {
@@ -230,9 +248,7 @@ export function createLibrary(ctx, table, { scopeParentOf, FileSystemSkillProvid
       if (!set) return { ...dir, skills: [] }
       try {
         if (dir.path) await stat(dir.path)
-        const result = await set.provider.list({})
-        const skills = (result.candidates ?? result).map(({ name, description }) => ({ name, description }))
-        return { ...dir, skills, unavailable: result.complete === false }
+        return collectionView(dir, await set.provider.list({}))
       } catch { return { ...dir, skills: [], unavailable: true } }
     }))
     return { ...snapshot, collections }

@@ -11,7 +11,9 @@ window.__ModuleLoader__.load({
       noResults: ['没有匹配的结果', 'No matching results'], selected: ['只看已选', 'Selected only'],
       provided: ['插件提供', 'Plugin source'], show: ['展开说明', 'Show description'], hide: ['收起说明', 'Collapse description'],
       noPrompt: ['未设置角色提示词', 'No role prompt'], noSkills: ['未挂载技能', 'No skills assigned'],
-      count: ['技能', 'Skills'],
+      details: ['技能详情', 'Skill details'], temporary: ['临时目录，重新生成后路径可能变化', 'Temporary folder. Its path may change on regeneration.'],
+      noPath: ['未提供本地路径', 'No local path provided'], separate: ['各技能的文件路径见下方详情', 'See individual file paths below'],
+      copyPath: ['复制路径', 'Copy path'], copied: ['已复制', 'Copied'], copyFailed: ['请选中路径手动复制', 'Select the path to copy it manually'],
       add: ['新建角色', 'New role'], newSet: ['添加目录', 'Add directory'], refresh: ['刷新技能', 'Refresh skills'],
       save: ['保存', 'Save'], cancel: ['取消', 'Cancel'], edit: ['编辑角色', 'Edit role'],
       name: ['名称', 'Name'], path: ['技能目录', 'Skill directory'],
@@ -52,6 +54,7 @@ window.__ModuleLoader__.load({
       trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
       layers: 'm3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
       folder: 'M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11H3zM3 10h18',
+      copy: 'M9 9h12v12H9zM15 6V3H3v12h3',
       planner: 'M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h4',
       developer: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
       reviewer: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5M7.5 10.5l2 2 4-4',
@@ -139,6 +142,12 @@ window.__ModuleLoader__.load({
         const saving = pending === 'save'
         const [error, setError] = useState('')
         const [menu, setMenu] = useState(null)
+        const [copy, setCopy] = useState(null)
+        useEffect(() => {
+          if (!copy) return
+          const timer = setTimeout(() => setCopy(null), 2200)
+          return () => clearTimeout(timer)
+        }, [copy])
         function open(value) { setPicking(false); setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
         async function send(body) {
           const refresh = body?.action === 'refresh'
@@ -296,20 +305,35 @@ window.__ModuleLoader__.load({
               title: [role.name, role.role_prompt, model && modelLabel(model), ...skills].filter(Boolean).join('\n') }, glyph('designer')),
             remove('removeRole', role.name, role.name))
         }
+        function pathLine(path, name) {
+          const feedback = copy?.path === path && t(copy.message)
+          return h('div', { className: 'rl-path' }, h('code', { title: path }, path),
+            button('copyPath', async () => {
+              try {
+                await navigator.clipboard.writeText(path)
+                setCopy({ path, message: 'copied' })
+              } catch { setCopy({ path, message: 'copyFailed' }) }
+            }, { className: 'rl-link', icon: 'copy', 'aria-label': t('copyPath') + ' · ' + name }),
+            h('span', { 'aria-live': 'polite' }, feedback))
+        }
         function setRow(set) {
           const count = set.skills.length
+          const root = set.rootPath || set.path
           return h('article', { key: set.id, className: 'rl-source' },
             h('div', { className: 'rl-row' }, tile(set.path ? 'folder' : 'layers'),
               h('div', { className: 'rl-main' },
                 h('div', { className: 'rl-title' }, h('h3', { title: set.label }, set.label),
                   !count && h('small', null, t(set.enabled === false ? 'disabled' : set.unavailable ? 'missing' : 'none'))),
-                h('p', { title: set.path || set.id }, set.path || t('provided') + ' · ' + set.id)),
+                !set.path && h('p', { title: set.id }, t('provided') + ' · ' + set.id),
+                root ? pathLine(root, set.label) : h('small', null, t(set.skills.some(s => s.path) ? 'separate' : 'noPath')),
+                set.temporary && h('small', null, t('temporary'))),
               set.path && button(set.enabled ? 'disable' : 'enable', () => send({ action: 'toggleDirectory', id: set.id })),
               set.path && remove('removeDirectory', set.id, set.label)),
-            count > 0 && h('details', null, h('summary', null, t('count') + ' · ' + count), set.skills.map(s => {
+            count > 0 && h('details', null, h('summary', null, t('details') + ' · ' + count), set.skills.map(s => {
               const users = data.roles.filter(role => role.skills.some(ref => ref.source === set.id && ref.name === s.name))
               return h('section', { key: s.name }, h('h4', null, s.name),
                 s.description && h(Description, { text: s.description }),
+                s.path ? pathLine(s.path, s.name) : h('small', null, t('noPath')),
                 users.length > 0 && h('small', { className: 'rl-used' }, t('used') + ' · ' + users.map(role => role.name).join(', ')))
             })))
         }
@@ -317,7 +341,7 @@ window.__ModuleLoader__.load({
           const needle = filter.toLowerCase().trim()
           const roles = tab === 'roles'
           const all = roles ? data.roles : data.collections
-          const matches = all.filter(item => [item.name, item.label, item.path, ...item.skills.map(s => s.name)]
+          const matches = all.filter(item => [item.name, item.label, item.rootPath || item.path, ...item.skills.flatMap(s => [s.name, s.path])]
             .join(' ').toLowerCase().includes(needle))
           return matches.length ? matches.map(roles ? roleRow : setRow) :
             h('p', { className: 'rl-empty' }, t(needle ? 'noResults' : roles ? 'empty' : 'noSets'))
@@ -484,7 +508,11 @@ window.__ModuleLoader__.load({
 .rl-root .rl-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--dsw-radius-xl, 14px); }
 .rl-root .rl-remove { position: relative; margin-left: -8px; }
 .rl-root details { padding: 0 0 12px 62px; }
-.rl-root summary { color: var(--rl-muted); width: fit-content; font-size: 12px; }
+.rl-root summary { color: var(--rl-accent); width: fit-content; font-size: 13px; line-height: 26px; }
+.rl-root .rl-path { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: var(--rl-muted); }
+.rl-root .rl-path code { font: 12px/18px ui-monospace, monospace; white-space: pre-wrap; user-select: text; cursor: text; }
+.rl-root .rl-path button { flex: none; }
+.rl-root details .rl-path { margin-top: 5px; }
 .rl-root details section { padding-block: 12px; border-bottom: .5px solid var(--rl-line); }
 .rl-root .rl-used { margin-top: 4px; color: var(--rl-muted); }
 

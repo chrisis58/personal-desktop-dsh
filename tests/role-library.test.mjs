@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import * as library from '../plugins/role-library/index.js'
@@ -95,7 +95,33 @@ test('a missing skill service identifies the Worker and retries on its next step
   assert.equal(mounted, false)
 })
 
-async function libraryPanel({ picker = true, refresh } = {}) {
+test('plugin paths follow each listing without registering directories or exposing opaque locators', async t => {
+  const table = storage()
+  const ctx = { agents: { list: () => [] }, systemPrompt: { context() {} }, on() {}, effect(fn) { t.after(fn()) } }
+  const { api, request } = library.createLibrary(ctx, table, {})
+  let root = join(tmpdir(), 'spec-board-first', '.agents', 'skills')
+  const skill = name => ({ name, description: 'Fixture', path: join(root, name, 'SKILL.md'), locator: 'internal' })
+  api.registerSkillSet('spec-board', 'OpenSpec', () => ({ list: () => [skill('explore'), skill('verify')] }))
+  api.registerSkillSet('mixed', 'Mixed', () => ({ list: () => ({ candidates: [
+    skill('local'), { name: 'flat', path: join(tmpdir(), 'elsewhere', 'flat.md') },
+    { name: 'virtual', path: 'relative.md', locator: 'internal' },
+    { ...skill('remote'), resourceBase: { kind: 'directory', host: 'remote' } },
+  ] }) }))
+  const { collections: [plugin, mixed] } = await request({})
+  assert.equal(plugin.rootPath, root)
+  assert.equal(plugin.temporary, true)
+  assert.equal(plugin.path, undefined)
+  assert.deepEqual(plugin.skills[0], { name: 'explore', description: 'Fixture', path: skill('explore').path })
+  assert.equal(mixed.rootPath, undefined)
+  assert.deepEqual(mixed.skills.map(s => s.path), [skill('local').path, join(tmpdir(), 'elsewhere', 'flat.md'), undefined, undefined])
+  root = join(tmpdir(), 'spec-board-second', '.agents', 'skills')
+  const refreshed = await request({ action: 'refresh' })
+  assert.equal(refreshed.collections[0].rootPath, root)
+  assert.deepEqual(refreshed.directories, [])
+  assert.equal(table.size, 0)
+})
+
+async function libraryPanel({ picker = true, refresh, clipboard } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
   let factory, menu, selected, cursor, tree, css
   const collections = [{ id: 'spec-board', label: 'OpenSpec', skills: [
@@ -122,9 +148,9 @@ async function libraryPanel({ picker = true, refresh } = {}) {
     }
     return Response.json(data)
   }
-  new Function('window', 'document', 'fetch', client)({
+  new Function('window', 'document', 'fetch', 'navigator', client)({
     __ModuleLoader__: { load(entry) { factory = entry.factory } },
-  }, { createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch)
+  }, { createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch, { clipboard })
   const states = [], slots = new Map()
   const SegmentedTabs = Symbol('SegmentedTabs')
   const plugin = factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? { SegmentedTabs } : ({
@@ -287,6 +313,48 @@ test('role navigation, native session action, keyboard form submit and reload sh
   render()
   await find('button', 'QA').props.onClick()
   assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
+})
+
+test('skill details expose copyable directory and file paths but no plugin management actions', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const copied = []
+  const { mount, tabs, render, find, calls, data } = await libraryPanel({ clipboard: { writeText: path => copied.push(path) } })
+  const root = join(tmpdir(), 'spec board', 'skills')
+  const path = join(root, 'explore', 'SKILL.md')
+  const set = data.collections[0]
+  Object.assign(set, { rootPath: root, temporary: true })
+  set.skills[0].path = path
+  set.skills[1].path = join(root, 'verify', 'SKILL.md')
+  await mount()
+  tabs().onChange('sets')
+  render()
+  assert.ok(find('code', root))
+  assert.ok(find('small', 'temporary'))
+  assert.ok(find('summary', 'details · 2'))
+  assert.ok(find('code', path, find('details')))
+  assert.equal(find('button', 'disable'), undefined)
+  assert.equal(find('button', 'remove'), undefined)
+  await find('button', 'copyPath').props.onClick()
+  await find('button', 'copyPath', find('details')).props.onClick()
+  assert.deepEqual(copied, [root, path])
+  assert.deepEqual(calls, [])
+  find('input').props.onChange({ target: { value: path } })
+  render()
+  assert.ok(find('h3', 'OpenSpec'))
+  assert.ok(find('span', 'copied'))
+  t.mock.timers.tick(3000)
+  render()
+  assert.equal(find('span', 'copied'), undefined)
+})
+
+test('a virtual plugin still exposes skill details without a misleading copy action', async () => {
+  const { mount, tabs, render, find } = await libraryPanel()
+  await mount()
+  tabs().onChange('sets')
+  render()
+  assert.ok(find('small', 'noPath'))
+  assert.ok(find('h4', 'openspec-explore', find('details')))
+  assert.equal(find('button', 'copyPath'), undefined)
 })
 
 test('adding a skill directory uses the DSH folder chooser and saves only on submit', async () => {
@@ -480,6 +548,9 @@ test('DSH directory skills are opt-in, preserve project and parent priority, and
     const { request, api } = library.createLibrary(host.ctx, storage(), library.hostModules())
     const send = async body => request({ ...body, revision: (await request({})).revision })
     const { collections: [set] } = await send({ action: 'addDirectory', label: 'Data', path: dir })
+    assert.equal(set.rootPath, dir)
+    assert.equal(set.skills.find(s => s.name === 'csv').path, await realpath(join(dir, 'csv', 'SKILL.md')))
+    assert.equal(set.skills.find(s => s.name === 'sql').path, await realpath(join(dir, 'sql.md')))
     assert.deepEqual(set.skills.map(s => s.name).sort(), ['csv', 'more', 'sql'])
     const get = async (name, path = cwd, scope = agent) => (await ctx.skills.get(name, { scope, cwd: path }))?.content
     assert.equal(await get('sql'), undefined)
