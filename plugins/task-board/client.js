@@ -2387,6 +2387,16 @@ window.__ModuleLoader__.load({
       return task.kind === tab || (tab === 'legacy' && task.kind === 'missing')
     }
 
+    const archiveKey = item => JSON.stringify([item.workspaceId, item.changeId])
+    function archiveInfo(task) {
+      const id = task.changeId || task.title
+      const match = /^(\d{4}-\d{2}-\d{2})-(.+)$/.exec(id)
+      const slug = match?.[2] || id
+      const title = task.title && task.title !== id && !/^(?:proposal|change proposal|提案|变更提案)$/i.test(task.title)
+        ? task.title : slug
+      return { title, slug, date: match?.[1] }
+    }
+
     function workspaceName(item) {
       // Keep the board usable during a staggered update from Thread Shelves 1.1.1.
       return item.workspaceLabel || item.displayTitle || item.path?.split(/[\\/]/).filter(Boolean).at(-1) || item.workspaceId
@@ -2873,7 +2883,7 @@ window.__ModuleLoader__.load({
         const entries = [...(task.history || [])]
         if (task.kind !== 'change' && task.managerId) entries.push({ sessionId: task.managerId, role: 'Manager' })
         if (!entries.length && !task.previousPrompt) return null
-        return h('details', { className: 'tb-shared' },
+        return h('details', { className: 'tb-shared', open: task.kind === 'archive' },
           h('summary', null, t('previous') + ' · ' + entries.length),
           h('div', { className: 'tb-list' }, entries.reverse().map(({ sessionId, role, instructions }) => {
             const row = localRow(task, model.rows, sessionId)
@@ -2955,6 +2965,28 @@ window.__ModuleLoader__.load({
             manager && manager.state !== 'archived' && button(t('openDraft'), openManager)))
       }
 
+      function ArchiveCard({ task, name, open, files }) {
+        const { title, date, slug } = archiveInfo(task)
+        const { done, total } = task.progress || {}
+        const specs = task.artifacts?.specs
+        const sessions = (task.history?.length || 0) + (task.managerId ? 1 : 0)
+        return h('article', { className: 'tb-archive' },
+          h('button', { type: 'button', className: 'tb-archive-body', onClick: open },
+            h('small', null, h('span', { title: name }, name), date && h('time', { dateTime: date }, date)),
+            h('strong', null, title),
+            title !== slug && h('small', { title: slug }, slug),
+            task.summary && h('span', { className: 'tb-excerpt', title: task.summary }, task.summary)),
+          h('footer', null,
+            total > 0 && h('span', null,
+              done === total && h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none',
+                stroke: 'currentColor', strokeWidth: 1.5, 'aria-hidden': true },
+                h('circle', { cx: 8, cy: 8, r: 6.5 }), h('path', { d: 'M5 8l2 2 4-4' })),
+              t('items') + ' ' + done + '/' + total),
+            specs > 0 && h('span', null, t('specs') + ' ' + specs),
+            sessions > 0 && button(t('previous') + ' ' + sessions, open),
+            button(t('files'), files, 'tb-archive-files')))
+      }
+
       function CliNotice() {
         const [status, setStatus] = useState(null)
         const pending = useRef(false)
@@ -2995,6 +3027,19 @@ window.__ModuleLoader__.load({
         const spaces = useWorkspaceNavigation(model.workspaces)
         const names = new Map(spaces.map(w => [w.workspaceId, workspaceName(w)]))
         const scope = names.has(workspace) ? workspace : ''
+        const [summaries, setSummaries] = useState(() => new Map())
+        const [revision, reloadArchives] = useState(0)
+        // A normal 20s poll replaces task objects even when the archive list hasn't changed.
+        const archives = tab === 'archive' ? tasks.filter(item => item.kind === 'archive'
+          && (!scope || item.workspaceId === scope)).map(archiveKey).join('\n') : ''
+        useEffect(() => {
+          if (!archives) return
+          let current = true
+          request({ action: 'archiveSummaries', workspaceId: scope }).then(({ entries }) => {
+            if (current) setSummaries(new Map(entries.map(item => [archiveKey(item), item])))
+          }).catch(() => { /* Keep directory-only records usable with older hosts. */ })
+          return () => { current = false }
+        }, [archives, scope, revision])
         useEffect(() => {
           refresh()
           const onFocus = () => { if (!view.get().error && !document.hidden) refresh() }
@@ -3068,8 +3113,9 @@ window.__ModuleLoader__.load({
         const sources = projects.filter(item => !scope || item.workspaceId === scope)
         const problems = sources.filter(item => item.error || item.warnings?.length)
         const uninitialized = sources.length && sources.every(item => !item.initialized && !item.error)
-        const visible = scoped.filter(item => inTab(item, tab)
-          && [item.title, item.changeId, item.summary, item.description].join(' ').toLowerCase().includes(needle))
+        const visible = scoped.filter(item => inTab(item, tab))
+          .map(item => tab === 'archive' ? { ...item, ...summaries.get(archiveKey(item)) } : item)
+          .filter(item => [item.title, item.changeId, item.summary, item.description].join(' ').toLowerCase().includes(needle))
         if (tab === 'change') {
           const teams = new Map()
           for (const { id, workspaceId, swarm } of managers) {
@@ -3098,7 +3144,10 @@ window.__ModuleLoader__.load({
                 'aria-pressed': tab === key, onClick: () => { setQuery(''); view.set({ tab: key }) } },
                 t(key) + ' · ' + count) : null
             }),
-            h(CliNotice), button(t('refresh'), refresh, 'tb-refresh', busy)),
+            h(CliNotice), button(t('refresh'), () => {
+              if (tab === 'archive') reloadArchives(n => n + 1)
+              refresh()
+            }, 'tb-refresh', busy)),
           roleLibrary && !roleLibrary.registered && later !== roleLibrary.available &&
             h('div', { className: 'tb-alert', role: 'status' },
               h('span', null, roleLibrary.available ? t('roleOffer') + ' ' + roleLibrary.suggested.join(' · ') : t('roleMissing')),
@@ -3110,10 +3159,13 @@ window.__ModuleLoader__.load({
           !ready ? !error && h('p', null, t('loading')) :
             !visible.length ? h('div', { className: 'tb-empty' }, h('h3', null, t(needle || tab !== 'change' ? 'noMatches' : 'empty')),
               !needle && tab === 'change' && h('p', null, t(!spaces.length ? 'unavailable' : uninitialized ? 'initialize' : 'hint'))) :
-              tab !== 'change' ? h('div', { className: 'tb-records' }, visible.map(item =>
+              tab !== 'change' ? h('div', { className: 'tb-records', 'data-tab': tab }, visible.map(item =>
+                tab === 'archive' ? h(ArchiveCard, { key: item.id, task: item,
+                  name: names.get(item.workspaceId) || t('missing'), open: () => detail(item.id),
+                  files: () => setPage({ mode: 'files', id: item.id }) }) :
                 h('button', { type: 'button', key: item.id, onClick: () => detail(item.id) },
                   h('small', null, names.get(item.workspaceId) || t('missing')), h('strong', null, item.title),
-                  h('span', null, t(tab === 'archive' ? 'files' : 'bind'))))) :
+                  h('span', null, t('bind'))))) :
               h('div', { className: 'tb-lanes' }, lanes.map(key =>
                 h('section', { key, 'data-phase': key }, h('h3', null, h('i'), t(key), h('small', null, groups[key].length)),
                   h('div', { className: 'tb-cards' }, groups[key])))),
@@ -3458,8 +3510,34 @@ window.__ModuleLoader__.load({
 .tb-table :is(th,td) { min-width: 6em; border: 1px solid var(--tb-line); padding: 5px 10px; text-align: start; }
 .tb-table th { background: var(--tb-hover); }
 .tb-records { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
-.tb-records button { display: flex; gap: 12px; text-align: start; flex-wrap: wrap; overflow-wrap: anywhere; }
-.tb-records span { margin-left: auto; color: var(--tb-accent); }
+.tb-records > button { display: flex; gap: 12px; text-align: start; flex-wrap: wrap; overflow-wrap: anywhere; }
+.tb-records > button span { margin-left: auto; color: var(--tb-accent); }
+.tb-records[data-tab=archive] {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+  align-content: start; gap: 14px; min-height: 0;
+}
+.tb-archive {
+  display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--tb-line);
+  border-radius: 12px; background: var(--tb-surface); font-variant-numeric: tabular-nums;
+}
+.tb-archive:is(:hover,:focus-within) { border-color: var(--tb-accent); }
+.tb-archive button.tb-archive-body {
+  flex: 1; display: flex; flex-direction: column; align-items: stretch; gap: 6px; border: 0;
+  padding: 14px 16px; text-align: start; overflow-wrap: anywhere; border-radius: 11px 11px 0 0;
+}
+.tb-archive-body small { display: flex; justify-content: space-between; gap: 12px; }
+.tb-archive-body small span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tb-archive-body time { flex: none; }
+.tb-archive-body strong { font-size: 16px; }
+.tb-archive-body .tb-excerpt { -webkit-line-clamp: 2; line-height: 1.65; }
+.tb-archive footer {
+  flex-wrap: wrap; gap: 4px 14px; padding: 8px 0; margin: 0 16px; border-top: 1px solid var(--tb-line);
+  font-size: 12px; color: var(--tb-sub);
+}
+.tb-archive footer span { display: inline-flex; align-items: center; gap: 5px; }
+.tb-archive footer svg { color: var(--dsw-alias-state-success-primary, var(--tb-accent)); }
+.tb-archive footer button { border: 0; padding: 4px 6px; margin: 0 -6px; }
+.tb-archive footer .tb-archive-files { color: var(--tb-accent); margin-left: auto; }
 `
     return {
       inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],

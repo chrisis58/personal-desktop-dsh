@@ -1,12 +1,21 @@
-// Role Library may be installed or reloaded while Spec Board is running.
-export const policy = [
-  'Spec Manager can use Spec Swarm after binding a Change and obtaining user approval to delegate. The root session is @coordinator. Use spec_swarm(action="status") to discover roles and teammates.',
-  'Coordinator only: check status for supported reasoning efforts. Use spec_swarm(action="effort", reasoning_effort, reason) at phase boundaries when useful. Prefer lighter reasoning for routine dispatch and progress checks, stronger reasoning for planning, blockers and final review. Changes apply next step. Avoid switching for a single acknowledgement. Respect user preferences.',
-  'The coordinator and writable workers decide whether to delegate within their assigned scope using spec_swarm(action="add", name, brief, role). Reuse workers. Give disjoint file and task ownership, dependencies and acceptance criteria. Use verifier mode for read-only review.',
-  'Use spec_swarm_post with @mentions for handoffs and blockers. Use one shared tree. Report to your direct parent, who consolidates results. Report evidence once, end the turn while waiting, and do not poll or acknowledge acknowledgements.',
-  'For OpenSpec, bind one approved Change in Spec Board. Edit only your assigned tasks.md lines by exact replacement, re-read after conflicts. Review a coherent batch once. Only @coordinator may archive, on explicit user request for that Change. Workers never archive.',
+const shared = [
+  'Use spec_swarm_post with @mentions for handoffs and blockers. End the turn while waiting. Do not poll or acknowledge acknowledgements.',
+  'Edit only assigned tasks.md lines by exact replacement. Re-read after conflicts. Review coherent batches once.',
 ].join('\n')
 
+export const policy = [
+  'For authorized teamwork on a bound Change you are @coordinator. Use spec_swarm(action="status") for roles, roster and supported efforts. Reuse workers or add via spec_swarm(action="add", name, brief, role). Assign disjoint work, dependencies and acceptance criteria. Use verifier mode for read-only review. Consolidate evidence for the user.',
+  'Respect user preferences. At phase boundaries spec_swarm(action="effort", reasoning_effort, reason) can adjust reasoning from the next step: lighter for dispatch, stronger for planning, blockers and final review.',
+  shared,
+].join('\n')
+
+export const workerPolicy = [
+  'Report evidence once to your direct parent. Only writable workers may delegate within their assigned scope. Reuse workers or use spec_swarm(action="add", name, brief, role) for disjoint work.',
+  'Only @coordinator may archive, on explicit user request for that Change. Workers never archive.',
+  shared,
+].join('\n')
+
+// Role Library may be installed or reloaded while Spec Board is running.
 export function integration(ctx, readState, resolveRoot) {
   const pending = new Map()
   const installed = new Map()

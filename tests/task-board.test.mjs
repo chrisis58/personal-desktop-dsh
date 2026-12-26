@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { readFile, mkdtemp, realpath, rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -481,6 +481,25 @@ test('only disk changes populate lanes even with an older host returning unlinke
   assert.deepEqual(lanes.flatMap(lane => lane.children[1].children[0].map(card => card.props.key)), ['disk'])
   tab = 'archive'
   assert.deepEqual(find('tb-records').children[0].map(record => record.props.key), ['old'])
+  const record = find('tb-records').children[0][0]
+  const render = task => record.type({ ...record.props, task })
+  const fallback = render(record.props.task)
+  assert.equal(fallback.children[0].children[1].children[0], 'Old')
+  assert.equal(fallback.children[0].children[0].children[1], undefined)
+  let opened = ''
+  const card = record.type({ ...record.props, open: () => { opened = 'detail' }, files: () => { opened = 'files' },
+    task: { changeId: '2026-12-26-demo', title: 'Proposal', summary: 'Read CSV', managerId: 'm',
+      artifacts: { specs: 7 }, progress: { done: 69, total: 69 } } })
+  const [body, footer] = card.children
+  assert.equal(body.children[0].children[1].props.dateTime, '2026-12-26')
+  assert.equal(body.children[1].children[0], 'demo')
+  assert.equal(body.children.at(-1).children[0], 'Read CSV')
+  assert.equal(footer.children[0].children.at(-1), 'items 69/69')
+  assert.equal(footer.children[1].children[0], 'specs 7')
+  footer.children[2].props.onClick()
+  assert.equal(opened, 'detail')
+  footer.children[3].props.onClick()
+  assert.equal(opened, 'files')
   tab = 'legacy'
   assert.deepEqual(find('tb-records').children[0].map(record => record.props.key), ['missing'])
 })
@@ -689,6 +708,32 @@ test('member reports ignore automatic notices, reset on reassignment and use ind
   assert.deepEqual(age(now - 120000), [-2, 'minute'])
   assert.deepEqual(age(now - 3600000), [-1, 'hour'])
   assert.deepEqual(age(now - 86400000), [-1, 'day'])
+})
+
+test('archive summaries are scoped and on demand, without reading broken archives into the board', async t => {
+  const workspace = await project(t)
+  const name = '2026-12-26-add-import'
+  const archive = join(workspace.get('w').path, 'openspec', 'changes', 'archive')
+  const dir = join(archive, name)
+  await mkdir(join(dir, 'specs', 'import'), { recursive: true })
+  await writeFile(join(dir, 'specs', 'import', 'spec.md'), 'Spec body')
+  await writeFile(join(dir, 'proposal.md'), '# Change: Import\n\n## Why\n\nRead CSV')
+  await writeFile(join(dir, 'tasks.md'), '- [x] Done\n- [ ] Remaining')
+  await mkdir(join(archive, 'broken', 'tasks.md'), { recursive: true })
+  const table = makeTable()
+  const api = route({ async open() { return { table: () => table, close() {} } } }, undefined, workspace)
+  await api.ready
+  t.after(api.close)
+  const { tasks } = await (await api.call()).json()
+  assert.equal(tasks.length, 2)
+  assert.ok(tasks.every(task => task.kind === 'archive' && !task.progress))
+  const load = async workspaceId => (await (await api.call({ action: 'archiveSummaries', workspaceId })).json()).entries
+  assert.deepEqual(await load('other'), [])
+  assert.deepEqual(await load('w'), [{ workspaceId: 'w', changeId: name, title: 'Import', summary: 'Read CSV',
+    progress: { done: 1, total: 2 }, artifacts: { proposal: true, design: false, tasks: true, specs: 1 } }])
+  await writeFile(join(dir, 'tasks.md'), '- [x] Done\n- [x] Remaining')
+  assert.equal((await load(''))[0].progress.done, 2)
+  assert.equal(table.size, 0)
 })
 
 test('session metadata shares one read, follows assignments, and never opens the board or scans per row', async t => {

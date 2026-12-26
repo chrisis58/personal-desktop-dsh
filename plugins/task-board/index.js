@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createCli } from './cli.js'
 import { connectRoles } from './roles.js'
-import { changeName, discover, documents, scaffold } from './openspec.js'
+import { archiveSummaries, changeName, discover, documents, scaffold } from './openspec.js'
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
@@ -390,6 +390,14 @@ export async function apply(ctx) {
         if (closed) return new Response(null, { status: 503 })
         if (input?.action === 'sessionMeta') {
           return Response.json({ links: board.sessionMeta() }, { headers: { 'Cache-Control': 'no-store' } })
+        }
+        if (input?.action === 'archiveSummaries') {
+          const entries = []
+          for (const workspace of ctx.workspaceRegistry.list()) {
+            if (input.workspaceId && input.workspaceId !== workspace.id) continue
+            entries.push(...await archiveSummaries(workspace).catch(() => []))
+          }
+          return Response.json({ entries }, { headers: { 'Cache-Control': 'no-store' } })
         }
         if (input?.action === 'registerRoles') await roles.register()
         const result = await catalog.request(input?.action === 'registerRoles' ? undefined : input)

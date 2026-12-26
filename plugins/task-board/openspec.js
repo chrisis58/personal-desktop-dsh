@@ -113,17 +113,34 @@ async function summary(root, name, includeArtifacts) {
   return { ...result, artifacts }
 }
 
+async function archiveNames(archive) {
+  if (!archive) return []
+  return (await readdir(archive, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && changeName(entry.name))
+    .map(entry => entry.name).sort().reverse()
+}
+
+// Only the archive tab requests these. Never traverse historical specs on an agent step.
+export async function archiveSummaries(workspace) {
+  const root = await changeRoot(workspace)
+  const archive = root && await directory(root, 'archive')
+  const entries = []
+  for (const changeId of await archiveNames(archive)) {
+    try {
+      const data = await summary(archive, changeId, true)
+      if (data) entries.push({ workspaceId: workspace.id, changeId, ...data })
+    } catch {
+      // The directory entry remains usable even if one document cannot be read.
+    }
+  }
+  return entries
+}
+
 export async function discover(workspace, { includeArtifacts = true } = {}) {
   const root = await changeRoot(workspace)
   const result = { active: [], archives: [], initialized: !!root, warnings: [] }
   if (!root) return result
-  const archive = await directory(root, 'archive')
-  if (archive) {
-    for (const entry of await readdir(archive, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink() && changeName(entry.name)) result.archives.push(entry.name)
-    }
-    result.archives.sort().reverse()
-  }
+  result.archives = await archiveNames(await directory(root, 'archive'))
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!changeName(entry.name)) continue
     if (entry.isSymbolicLink()) { result.warnings.push(entry.name); continue }

@@ -188,6 +188,10 @@ test('role exists before activation, shared instructions refresh, notices target
   const args = { action: 'add', role: 'reviewer', name: 'review', brief: 'Review batch' }
   await root.call(args)
   const review = child(0)
+  assert.match(contexts.policy({ agent: root }), /you are @coordinator/)
+  assert.doesNotMatch(contexts.policy({ agent: root }), /direct parent|Workers never archive/)
+  assert.match(contexts.policy({ agent: review }), /Workers never archive/)
+  assert.doesNotMatch(contexts.policy({ agent: review }), /action="effort"|you are @coordinator/)
   assert.deepEqual(assigned[0], [{ role: 'Reviewer', context: 'demo' }])
   assert.deepEqual(resolve(review.id), assigned[0])
   assert.deepEqual(started[0].agentOptions, { provider: 'p', model: 'review', reasoningEffort: 'high' })

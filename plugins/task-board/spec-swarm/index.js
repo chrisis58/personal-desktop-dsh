@@ -1,6 +1,6 @@
 // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See LICENSE.
 
-import { integration, policy } from './integration.js';
+import { integration, policy, workerPolicy } from './integration.js';
 import { randomUUID } from 'node:crypto';
 import { loadDefineTool, loadSessionRecordApi, registerConditionalTool, resolveHostModule } from './adapters.js';
 
@@ -749,12 +749,15 @@ export async function apply(ctx, config = {}) {
     worktreeRepos.clear();
   }, 'spec-swarm: lifecycle');
 
-  // ── System Prompt Section (0 tokens when OFF, 100% static when ON) ───────────
+  // Keep the cached section static for each role, including before the first dispatch.
   ctx.systemPrompt.section({
     name: 'spec-swarm:policy',
     order: (ctx.systemPrompt.getSectionOrder?.('TEAM_POLICY') ?? 600) + 10,
     interpolate: false,
-    text: ({ agent }) => (isSwarmActive(agent) ? policy : ''),
+    text: ({ agent }) => {
+      if (!isSwarmActive(agent)) return '';
+      return bridge.eligible(agent) ? policy : workerPolicy;
+    },
   });
 
   // ── Conditional Spec Swarm Tools (Manager and team descendants) ─────────────────────

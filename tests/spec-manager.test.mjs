@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { apply as board } from '../plugins/task-board/index.js'
 import { apply as manager } from '../plugins/task-board/manager.js'
-import { policy } from '../plugins/task-board/spec-swarm/integration.js'
+import { policy, workerPolicy } from '../plugins/task-board/spec-swarm/integration.js'
 
 const change = { change_id: 'add-import' }
 const toolNames = ['spec_bind', 'spec_context']
 const collaboration = ['spec-checkpoint', 'spec-dispatch', 'spec-review', 'spec-team-planning']
-const official = ['openspec-apply-change', 'openspec-archive-change', 'openspec-explore', 'openspec-propose']
+const official = ['openspec-apply-change', 'openspec-archive-change', 'openspec-explore', 'openspec-propose',
+  'openspec-sync-specs', 'openspec-update-change', 'openspec-verify-change']
 const bundle = new URL('../plugins/task-board/', import.meta.url)
 
 test('Manager ships only collaboration skills and routes OpenSpec work to project skills', async () => {
@@ -27,6 +28,10 @@ test('Manager ships only collaboration skills and routes OpenSpec work to projec
   assert.doesNotMatch(patch, /spec-planner|spec_assign|spec_spawn|spec_contact|session_send_message/)
   const persona = patch.split('prefix: |-')[1].split('- id: agent-instructions')[0]
   for (const name of [...official, ...collaboration]) assert.ok(persona.includes(name), name)
+  assert.match(persona, /openspec-explore \(read-only\).*openspec-propose \(after approval\)/)
+  assert.match(persona, /If unbound, use spec_bind/)
+  assert.match(persona, /spec_context\(include_models=false\)/)
+  assert.match(persona, /Delegate only with user approval/)
   for (const name of collaboration) {
     const skill = await readFile(new URL('skills/' + name + '/SKILL.md', bundle), 'utf8')
     const lines = skill.split(/\r?\n/)
@@ -43,11 +48,11 @@ test('explicit archive requests authorize the Manager alone across preset, Swarm
   const checkpoint = await readFile(new URL('skills/spec-checkpoint/SKILL.md', bundle), 'utf8')
   assert.match(patch, /Archive only on an explicit user request for this Change/)
   assert.match(patch, /perform the archive yourself and verify the archive path/)
-  assert.match(policy, /Only @coordinator may archive, on explicit user request/)
-  assert.match(policy, /Workers never archive/)
+  assert.match(workerPolicy, /Only @coordinator may archive, on explicit user request/)
+  assert.match(workerPolicy, /Workers never archive/)
   assert.match(checkpoint, /Completion alone does not authorize archiving/)
   assert.match(checkpoint, /Manager runs openspec-archive-change/)
-  assert.doesNotMatch([patch, policy, checkpoint].join('\n'), /Leave acceptance and archiving to the user|User owns final acceptance and archive/)
+  assert.doesNotMatch([patch, policy, workerPolicy, checkpoint].join('\n'), /Leave acceptance and archiving to the user|User owns final acceptance and archive/)
 })
 
 test('installed DSH resolves the Manager skill directory alongside project OpenSpec skills',
