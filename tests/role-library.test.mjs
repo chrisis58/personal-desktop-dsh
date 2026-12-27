@@ -213,9 +213,10 @@ test('stored appearance survives reload, follows changed plugin defaults and nev
   assert.equal(state.styles, undefined)
 })
 
-async function libraryPanel({ picker = true, load, refresh, clipboard, menuError = false, sessionMeta } = {}) {
+async function libraryPanel({ compact = true, picker = true, load, refresh, clipboard, menuError = false, sessionMeta } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
-  let factory, menu, selected, cursor, tree, css, subscribe
+  let factory, menu, cursor, tree, css, subscribe, main, column, target = null, toggles = 0, subscribeColumn
+  const visits = []
   const events = new Map()
   const eventTarget = {
     addEventListener(name, fn) { events.set(name, fn) },
@@ -293,22 +294,42 @@ async function libraryPanel({ picker = true, load, refresh, clipboard, menuError
         states[index] = { deps, cleanup: fn() }
       }
     },
-    useSyncExternalStore(fn, read) { subscribe = fn; return read() },
+    useSyncExternalStore(fn, read) {
+      subscribe = fn
+      const snapshot = read()
+      if (snapshot === target) subscribeColumn = fn
+      return snapshot
+    },
   }
   const plugin = factory(name => {
+    if (name === 'react-dom') return { createPortal(children, node) {
+      assert.equal(node, target)
+      assert.equal(column, undefined, 'there can only be one navigation list')
+      column = children
+      return null
+    } }
     assert.equal(name, 'react')
     return React
   })
   plugin.apply({
-    locale: { register() {}, bind: () => key => key }, layout: { selectPanel(id) { selected = id } },
+    locale: { register() {}, bind: () => key => key },
+    layout: { selectPanel(id) { visits.push(id) }, toggleSidebar() { toggles++ } },
     slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) },
       entries: name => picker && name === 'workspace.picker.directoryFlow' ? [{}] : [] },
     workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: ['old'] }) } },
     contextMenus: { register(input) { menu = input }, notify(...args) { notices.push(args) } }, effect(fn) { fn() },
   })
+  function setColumn(present) {
+    const outlet = slots.get('sidebarCompact.column').component({})
+    target = present ? {} : null
+    outlet.props.ref(target)
+  }
+  if (compact) setColumn(true)
   function render() {
     cursor = 0
-    tree = slots.get('main').component({ renderFactorySlot: (type, props) => ({ type, props, children: [] }) })
+    column = undefined
+    main = slots.get('main').component({ renderFactorySlot: (type, props) => ({ type, props, children: [] }) })
+    tree = { children: [column, main] }
   }
   function find(type, label, node = tree) {
     if (node?.type === type && (!label || node.children.includes(label) || node.props?.['aria-label'] === label)) return node
@@ -333,8 +354,10 @@ async function libraryPanel({ picker = true, load, refresh, clipboard, menuError
       onChange: name => find('button', name, list).props.onClick(),
     }
   }
-  return { mount, tabs, render, find, calls, css, menu, notices, slots, data, events,
-    get subscribe() { return subscribe }, get selected() { return selected } }
+  return { mount, tabs, render, find, calls, css, menu, notices, slots, data, events, visits, setColumn,
+    watchColumn: callback => subscribeColumn(callback),
+    get column() { return column }, get main() { return main }, get toggles() { return toggles },
+    get subscribe() { return subscribe }, get selected() { return visits.at(-1) } }
 }
 
 test('Role Library registers a sidebar glyph for its main panel and the More menu', async () => {
@@ -342,6 +365,10 @@ test('Role Library registers a sidebar glyph for its main panel and the More men
   const { options, component } = slots.get('sidebar.panellist')
   assert.equal(options.id, 'local-role-library')
   assert.equal(options.id, slots.get('main').options.key)
+  assert.equal(options.id, slots.get('sidebarCompact.page').options.id)
+  assert.equal(options.id, slots.get('sidebarCompact.column').options.key)
+  assert.equal(slots.get('sidebarCompact.page').component({}), null)
+  assert.ok(!slots.has('sidebar.workspaces'), 'only sidebar-compact routes the session column')
   for (const size of [22, 16]) {
     const icon = component({ size, active: true })
     assert.equal(icon.type, 'svg')
@@ -415,7 +442,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
     const item = find('button', value, tabs().list).props
     assert.equal(item.role, 'tab')
     assert.equal(item.tabIndex, 0)
-    const panel = find('div').children.find(node => node?.props?.role === 'tabpanel')
+    const panel = find('nav').children.find(node => node?.props?.role === 'tabpanel')
     assert.equal(panel.props.id, item['aria-controls'])
     assert.equal(panel.props['aria-labelledby'], item.id)
   }
@@ -511,15 +538,68 @@ test('role navigation, native session action, keyboard form submit and reload sh
   find('button', 'cancel').props.onClick()
   render()
   assert.deepEqual(await menu.resolve({ sessionId: 'old' }), [])
+  const visitsBeforeMenu = panel.visits.length
   const [entry] = await menu.resolve({ sessionId: 's' })
   await entry.children.find(item => item.label === 'QA').run()
   assert.deepEqual(data.manual, [{ id: 's', role: 'QA' }])
-  assert.equal(panel.selected, undefined)
+  assert.equal(panel.visits.length, visitsBeforeMenu)
   entry.children.find(item => item.id === 'manage').run()
+  assert.equal(panel.visits.length, visitsBeforeMenu + 1)
   assert.equal(panel.selected, slots.get('sidebar.panellist').options.id)
 })
 
-test('split view selects one detail, remembers each tab, and follows skill and role links', async () => {
+test('sidebar-compact can attach, detach and reconnect without a duplicate list, losing drafts or reloading', async () => {
+  let reads = 0
+  const panel = await libraryPanel({ compact: false, load(data) { reads++; return Response.json(data) } })
+  const { mount, render, find, setColumn, data, css, calls } = panel
+  data.roles.push(role, { ...role, name: 'QA' })
+  await mount()
+  assert.ok(find('nav', undefined, panel.main))
+  assert.equal(panel.column, undefined)
+  find('input', 'findRole').props.onChange({ target: { value: 'csv' } })
+  render()
+  const unsubscribe = panel.watchColumn(render)
+  setColumn(true)
+  assert.ok(find('nav', undefined, panel.column))
+  assert.equal(find('nav', undefined, panel.main), undefined)
+  assert.equal(find('article', undefined, panel.column), undefined)
+  assert.equal(find('input', 'findRole', panel.column).props.value, 'csv')
+  assert.ok(find('h2', 'Developer', panel.main))
+  assert.ok(find('small', role.role_prompt, panel.column))
+  assert.equal(panel.toggles, 0, 'column placement is owned by the shell')
+  find('button', find('span', 'QA', panel.column), panel.column).props.onClick()
+  render()
+  assert.ok(find('h2', 'QA', panel.main))
+  assert.equal(panel.selected, panel.slots.get('main').options.key)
+  assert.match(css, /\[data-sidebar-collapsed\] \.rl-root \.rl-when-folded/)
+  assert.match(css, /@container scroll-state\(scrollable: bottom\)\s*\{\s*\.rl-column \.rl-list/)
+  find('button', 'expand', panel.main).props.onClick()
+  assert.equal(panel.toggles, 1)
+  find('button', 'edit QA', panel.main).props.onClick()
+  render()
+  find('textarea').props.onChange({ target: { value: 'Changes in progress' } })
+  render()
+  setColumn(false)
+  assert.equal(panel.column, undefined)
+  assert.equal(find('textarea', undefined, panel.main).props.value, 'Changes in progress')
+  setColumn(true)
+  assert.equal(find('textarea', undefined, panel.main).props.value, 'Changes in progress')
+  assert.ok(find('input', 'findRole', panel.column).props.disabled)
+  find('button', 'cancel').props.onClick()
+  render()
+  assert.equal(find('input', 'findRole', panel.column).props.value, 'csv')
+  assert.ok(find('h2', 'QA', panel.main))
+  setColumn(false)
+  assert.ok(find('button', 'back', panel.main))
+  assert.ok(find('h2', 'QA', panel.main))
+  unsubscribe()
+  setColumn(true)
+  assert.equal(panel.column, undefined, 'a disposed main panel is not notified')
+  assert.equal(reads, 1)
+  assert.deepEqual(calls, [])
+})
+
+test('sidebar-compact selects one detail, remembers each tab, and follows skill and role links', async () => {
   const { data, mount, tabs, find, render, calls } = await libraryPanel()
   data.roles.push(role, {
     name: 'QA', role_prompt: 'Verify the tests.\nReport failures.',
@@ -571,8 +651,9 @@ test('split view selects one detail, remembers each tab, and follows skill and r
   assert.deepEqual(calls.map(call => call.action), ['refresh'])
 })
 
-test('tabs support keys and narrow views can return from a selected skill set to the filtered list', async () => {
-  const { mount, render, tabs, find, css } = await libraryPanel()
+test('without a sidebar-compact outlet the list and details take turns in main and preserve the filter', async () => {
+  const panel = await libraryPanel({ compact: false })
+  const { mount, render, tabs, find } = panel
   await mount()
   let focus
   const navigate = key => {
@@ -585,29 +666,31 @@ test('tabs support keys and narrow views can return from a selected skill set to
   }
   navigate('ArrowRight')
   assert.equal(tabs().value, 'sets')
-  const workspace = () => find('div').children.find(node => node?.props?.role === 'tabpanel').props
-  assert.equal(workspace()['data-detail'], false)
+  assert.ok(find('nav', undefined, panel.main))
+  assert.equal(find('article'), undefined)
   find('input', 'findSet').props.onChange({ target: { value: 'spec' } })
   render()
-  find('button', undefined, find('nav')).props.onClick()
+  const selected = find('button', find('span', 'OpenSpec'), find('nav'))
+  selected.props.onClick()
   render()
-  assert.equal(workspace()['data-detail'], true)
+  assert.equal(find('nav'), undefined)
+  assert.ok(find('h2', 'OpenSpec'))
   let restored = false
-  find('button', undefined, find('nav')).props.ref.current = {
+  selected.props.ref.current = {
     focus() { restored = true }, scrollIntoView() {},
   }
   assert.equal(find('button', 'back').props.autoFocus, true)
   find('button', 'back').props.onClick()
   render()
   assert.equal(restored, true)
-  assert.equal(workspace()['data-detail'], false)
+  assert.ok(find('nav'))
+  assert.equal(find('article'), undefined)
   assert.equal(find('input', 'findSet').props.value, 'spec')
   navigate('Home')
   assert.equal(tabs().value, 'roles')
   navigate('End')
   assert.equal(find('input', 'findSet').props.value, 'spec')
-  assert.match(css, /\.rl-workspace \{[^}]*grid-template-columns:/)
-  assert.match(css, /@container role-library [^{]+\{[^@]*\[data-detail=true\] nav/)
+  assert.deepEqual(panel.visits, [])
 })
 
 test('new items become current, removing or disabling them never leaves stale detail actions', async () => {
@@ -682,11 +765,17 @@ test('editing under a search preserves it unless the saved role no longer matche
 test('load and refresh errors stay visible above both panes until retry, including on narrow screens', async () => {
   let fail = true
   const get = data => fail ? Response.json({ error: 'error' }, { status: 503 }) : Response.json(data)
-  const { mount, tabs, find, render } = await libraryPanel({ load: get, refresh: get })
-  await mount()
+  const panel = await libraryPanel({ load: get, refresh: get })
+  const { tabs, find, render } = panel
+  render()
+  assert.ok(find('p', 'loading', panel.main))
+  assert.ok(find('p', 'loading', panel.column))
+  await new Promise(resolve => setImmediate(resolve))
+  render()
   const alert = () => find('p', 'error', find('header'))
   const retry = async () => { await find('button', 'refresh').props.onClick(); render() }
   assert.equal(alert().props.role, 'alert')
+  assert.equal(find('p', 'error', panel.main).props.role, 'alert')
   tabs().onChange('sets')
   render()
   assert.ok(alert())
@@ -713,6 +802,7 @@ test('session submenu switches and clears the clicked session without disrupting
   render()
   find('input', undefined, find('label', 'name')).props.onChange({ target: { value: 'Draft' } })
   render()
+  const beforeMenu = panel.visits.length
   const entries = async () => (await menu.resolve({ sessionId: 'other' }))[0].children
   const items = await entries()
   assert.equal(items[0].disabled, true)
@@ -724,7 +814,7 @@ test('session submenu switches and clears the clicked session without disrupting
   assert.deepEqual(data.manual, [{ id: 'active', role: 'QA' }])
   assert.equal((await entries()).some(item => item.id === 'clear'), false)
   assert.deepEqual(notices, [['assigned · QA', true], ['cleared', true]])
-  assert.equal(panel.selected, undefined)
+  assert.equal(panel.visits.length, beforeMenu)
   render()
   find('form').props.onSubmit({ preventDefault() {} })
   assert.equal(calls.at(-1).role.name, 'Draft')
@@ -922,7 +1012,7 @@ test('refresh leaves the tabs, filters and list in place and never closes an edi
     refresh: data => new Promise(resolve => { finish = () => resolve(Response.json(data)) }),
   })
   render()
-  const list = () => find('div').children.find(node => node?.props?.role === 'tabpanel')
+  const list = () => find('nav').children.find(node => node?.props?.role === 'tabpanel')
   assert.equal(tabs().value, 'roles')
   assert.ok(find('p', 'loading', list()))
   await new Promise(resolve => setImmediate(resolve))
@@ -939,7 +1029,8 @@ test('refresh leaves the tabs, filters and list in place and never closes an edi
   assert.equal(find('p', 'loading'), undefined)
   assert.equal(tabs().value, 'sets')
   assert.equal(find('input').props.value, 'spec')
-  assert.ok(find('h2', 'OpenSpec', list()))
+  assert.ok(find('span', 'OpenSpec', list()))
+  assert.ok(find('h2', 'OpenSpec'))
   await refresh().onClick()
   assert.equal(calls.length, 1)
   find('button', 'newSet').props.onClick()
