@@ -1,0 +1,3 @@
+- insert:
+    - id: seasonal-touches
+      name: '@local/seasonal-touches'

@@ -34,6 +34,15 @@
       }
     },
     {
+      "name": "@local/seasonal-touches",
+      "category": "ui",
+      "title": { "en": "Seasonal touches", "zh": "四季点缀" },
+      "description": {
+        "en": "Decorate the composer with 12 seasonal scenes, monthly rotation and adjustable motion.",
+        "zh": "为输入框上沿添加 12 款四季点缀，支持按月自动切换和动效调节。"
+      }
+    },
+    {
       "name": "@local/file-browser",
       "category": "ui",
       "title": { "en": "File browser", "zh": "文件浏览" },
