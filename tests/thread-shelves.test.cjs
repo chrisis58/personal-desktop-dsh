@@ -104,6 +104,7 @@ check('no storage write at load', [...store.keys()], [])
 
 const registrations = []
 const disposers = []
+const dictionaries = {}
 const ctx = {
   provide(name, api) { this[name] = api },
   effect(run) {
@@ -111,7 +112,10 @@ const ctx = {
     if (typeof dispose === 'function') disposers.push(dispose)
     return () => { if (typeof dispose === 'function') dispose() }
   },
-  locale: { register: () => () => {}, bind: () => (key) => key },
+  locale: {
+    register(name, messages) { if (name === 'threadShelves') Object.assign(dictionaries, messages) },
+    bind: () => (key) => key,
+  },
   slots: {
     subscribe() { return () => {} },
     inject(_name, produce) { return produce() },
@@ -981,6 +985,8 @@ async function testWorkspaces() {
   const options = () => elements(popup(), n => n.props?.row && n.props?.onSelect)
   const keys = () => options().map(n => n.props.row.id)
   const row = id => options().find(n => n.props.row.id === id)
+  const activityLabels = id => css(row(id), 'ts-ws-activity')[0].children.filter(Boolean).map(n => n.children[0])
+  const translate = lang => (key, vars) => dictionaries[lang][key]?.replace(/\{(\w+)\}/g, (_, k) => vars?.[k]) ?? key
   const rowEvents = id => css(row(id), 'ts-ws-row')[0].props
   const highlights = () => css(popup(), 'ts-ws-row').filter(n => n.props['data-highlighted']).map(n => n.props.id)
   const activeResult = () => css(popup(), 'ts-search-input')[0].props['aria-activedescendant']
@@ -1006,6 +1012,12 @@ async function testWorkspaces() {
     emptyAction().props.onClick(triggerEvent)
     check('empty: new session starts in the selected workspace', starts.pop(), 'b')
     open()
+    overrides.t = translate('zh')
+    check('workspace: parked sessions are excluded from idle and remain visible in the tooltip',
+      [activityLabels('a'), activityLabels('b'), activityLabels(null),
+        rowEvents('a')['aria-label'].includes('稍后提醒 1'), rowEvents('b')['aria-label'].includes('已收尾 1')],
+      [['暂无活跃会话'], ['暂无活跃会话'], ['空闲 1'], true, true])
+    delete overrides.t
     pick('a', true)
     press('Escape')
     check('empty: selected workspaces with only parked sessions share one prompt',
@@ -1020,7 +1032,7 @@ async function testWorkspaces() {
     view().action('wake')
     check('empty: one active session in either workspace removes the prompt', emptyTitle(sidebar()), undefined)
 
-    // The only session moves across the divider without leaving the active total.
+    // A session changes status without leaving the sidebar's active shelf.
     store.clear()
     legacy('filter', { workspaceId: 'b' })
     const single = new Map()
@@ -1029,15 +1041,32 @@ async function testWorkspaces() {
     open()
     const activityDuringTurn = status => {
       single.set('two', status)
-      const { active, working, review } = row('b').props.activity
-      return [active, working, review, !!emptyAction()]
+      const { review, idle, running } = row('b').props.activity
+      return [review, idle, running, !!emptyAction()]
     }
-    check('workspace: a single running session stays active through review and completion',
+    check('workspace: the only session changes buckets without triggering the empty state',
       [activityDuringTurn({ running: true }),
         activityDuringTurn({ running: true, pendingInteraction: { kind: 'approval' } }),
+        activityDuringTurn({ running: true, pendingInteraction: { kind: 'question' } }),
         activityDuringTurn({ running: true }),
         activityDuringTurn({ completionUnread: true })],
-      [[1, 1, 0, false], [1, 0, 1, false], [1, 1, 0, false], [1, 0, 0, false]])
+      [[0, 0, 1, false], [1, 0, 0, false], [0, 1, 0, false], [0, 0, 1, false], [0, 1, 0, false]])
+    overrides.t = translate('zh')
+    const singleLabels = status => {
+      single.set('two', status)
+      return activityLabels('b')
+    }
+    check('workspace: a single session shows just its current status with no total or zero counts',
+      [singleLabels({ running: true }), singleLabels({ running: true, pendingInteraction: { kind: 'approval' } }),
+        singleLabels({ completionUnread: true })],
+      [['进行中 1'], ['待审核 1'], ['空闲 1']])
+    check('workspace: review takes precedence over running and an unread completion',
+      singleLabels({ running: true, completionUnread: true, pendingInteraction: { kind: 'plan-review' } }), ['待审核 1'])
+    check('workspace: the same single session never contributes to two columns',
+      [singleLabels({ running: true, completionUnread: true }), singleLabels({ running: true, pendingInteraction: true }),
+        singleLabels({ pendingInteraction: { kind: 'question' } }), singleLabels({})],
+      [['进行中 1'], ['空闲 1'], ['空闲 1'], ['空闲 1']])
+    delete overrides.t
     delete overrides.useSessionStatus
 
     store.clear()
@@ -1108,7 +1137,7 @@ async function testWorkspaces() {
     check('workspace: tabbing to multi-select clears the row highlight', highlights(), [])
     search('default-workspace')
     check('workspace: path search reveals the matching directory and keeps its stats',
-      [keys(), css(row('home'), 'ts-ws-path')[0].children[0].children[0], row('home').props.activity.active, selectionCount()],
+      [keys(), css(row('home'), 'ts-ws-path')[0].children[0].children[0], row('home').props.activity.idle, selectionCount()],
       [['home'], home.path, 1, 0])
     search('')
     check('workspace: default identity stays locked', css(row('home'), 'ts-ws-glyph')[0].children[0].type.name, 'WorkspaceIcon')
@@ -1317,7 +1346,7 @@ async function testWorkspaces() {
     const statuses = new Map([['one', { running: true }], ['two', { running: true, pendingInteraction: true }],
       ['three', { completionUnread: true }]])
     overrides.useSessionStatus = select => select(statuses)
-    const counts = (active, working, snoozed = 0, settled = 0, review = 0) => ({ active, working, snoozed, settled, review })
+    const counts = (values = {}) => ({ review: 0, idle: 0, running: 0, snoozed: 0, settled: 0, ...values })
     const stats = id => row(id).props.activity
     const reviewText = node => css(node, 'ts-ws-review').map(n => n.children[0])
     const footerReviews = () => reviewText(css(popup(), 'ts-ws-footer')[0])
@@ -1329,26 +1358,47 @@ async function testWorkspaces() {
     list.phase = 'ready'
     check('workspace: loading membership suppresses misleading totals', stats(null), undefined)
     state.phase = 'ready'
-    check('workspace: running and pinned sessions count toward Active, drafts, archived and subagents excluded',
-      stats('a'), counts(2, 1, 1, 2))
-    check('workspace: pending interaction and unread completion belong to active, empty workspace stays zero',
-      [stats('b'), stats('home'), stats('new')], [counts(1, 0), counts(1, 0), counts(0, 0)])
-    check('workspace: all includes sessions outside the current filter', stats(null), counts(4, 1, 1, 2))
+    check('workspace: pinned idle and running sessions are separate, drafts, archived and subagents excluded',
+      stats('a'), counts({ idle: 1, running: 1, snoozed: 1, settled: 2 }))
+    check('workspace: untyped pending interactions and unread completions count as idle',
+      [stats('b'), stats('home'), stats('new')], [counts({ idle: 1 }), counts({ idle: 1 }), counts()])
+    check('workspace: all includes sessions outside the current filter',
+      stats(null), counts({ idle: 3, running: 1, snoozed: 1, settled: 2 }))
     check('workspace: old untyped pending and unread flags do not create false reviews',
       [reviewText(row(null)), footerReviews()], [[], []])
     const approval = { running: true, pendingInteraction: { kind: 'approval' } }
     statuses.set('two', approval)
     statuses.set('three', { pendingInteraction: { kind: 'question' } })
     for (const id of ['child', 'hidden', 'draft']) statuses.set(id, approval)
-    check('workspace: approvals are active even while running and plain questions are not reviews',
-      [stats('b'), stats('home'), stats(null)], [counts(1, 0, 0, 0, 1), counts(1, 0), counts(4, 1, 1, 2, 1)])
+    check('workspace: approvals override running and ordinary questions are idle',
+      [stats('b'), stats('home'), stats(null)], [counts({ review: 1 }), counts({ idle: 1 }),
+        counts({ review: 1, idle: 2, running: 1, snoozed: 1, settled: 2 })])
     check('workspace: a review outside the selection appears on its row and All only',
       [reviewText(row('b')), reviewText(row(null)), footerReviews()], [['workspace.review 1'], ['workspace.review 1'], []])
     statuses.set('pinned', { pendingInteraction: { kind: 'plan-review' } })
-    check('workspace: a plan review counts once inside active, with a scope summary and accessible details',
-      [stats('a'), footerReviews(), row('a').children[0].props['aria-label'].includes('workspace.review 1'),
-        css(row('a'), 'ts-ws-select')[0].props.title.includes('workspace.reviewHint')],
-      [counts(2, 1, 1, 2, 1), ['workspace.review 1'], true, true])
+    overrides.t = translate('zh')
+    check('workspace: a plan review counts once, with a scope summary and accessible details',
+      [stats('a'), footerReviews(), css(row('a'), 'ts-ws-select')[0].props.title.includes('操作审批和计划审阅')],
+      [counts({ review: 1, running: 1, snoozed: 1, settled: 2 }), ['待审核 1'], true])
+    check('workspace: show only nonzero categories in review, idle, running order',
+      [activityLabels('a'), activityLabels(null), activityLabels('new')],
+      [['待审核 1', '进行中 1'], ['待审核 2', '空闲 1', '进行中 1'], ['暂无活跃会话']])
+    check('workspace: tooltip and accessible row omit the active total but retain parked counts',
+      [css(row(null), 'ts-ws-select')[0].props.title, rowEvents(null)['aria-label']].map(label =>
+        !label.includes('活跃') && label.includes('待审核 2 · 空闲 1 · 进行中 1 · 稍后提醒 1 · 已收尾 2')), [true, true])
+    statuses.set('pinned', { running: true })
+    check('workspace: several running sessions share one count', activityLabels('a'), ['进行中 2'])
+    statuses.set('pinned', { pendingInteraction: { kind: 'plan-review' } })
+    statuses.set('one', approval)
+    check('workspace: all awaiting review uses one number and preserves the numeric footer',
+      [activityLabels('a'), footerReviews()], [['待审核 2'], ['待审核 2']])
+    overrides.t = translate('en')
+    check('workspace: English uses a single review count',
+      [activityLabels('a'), activityLabels('b')], [['To review 2'], ['To review 1']])
+    statuses.set('one', { running: true })
+    check('workspace: English uses three exclusive statuses',
+      activityLabels(null), ['To review 2', 'Idle 1', 'Running 1'])
+    delete overrides.t
     pick('b', true)
     search('shared')
     check('workspace: a directory query cannot hide reviews in a multi-selection footer',
@@ -1376,33 +1426,35 @@ async function testWorkspaces() {
     open()
     pick('a', true)
     statuses.delete('pinned')
-    check('workspace: resolved reviews vanish from the row and footer without changing Active',
-      [stats('a'), reviewText(row('a')), footerReviews()], [counts(2, 1, 1, 2), [], []])
-    check('workspace: compact active and working text, detailed hint and accessible row',
-      [css(row('a'), 'ts-ws-activity')[0].children[0].children[0], css(row('a'), 'ts-ws-running')[0].children[0],
-        css(row('b'), 'ts-ws-running').length, css(row('a'), 'ts-ws-select')[0].props.title.split('\n')[1],
-        css(row('a'), 'ts-ws-select')[0].props.title.includes('workspace.workingHint'),
-        row('a').children[0].props['aria-label'].includes('shelf.settled 2')],
-      ['workspace.active 2', 'shelf.working 1', 0, 'workspace.active 2 · shelf.working 1 · shelf.snoozed 1 · shelf.settled 2', true, true])
+    check('workspace: resolved reviews move back to idle and vanish from the footer',
+      [stats('a'), reviewText(row('a')), footerReviews()],
+      [counts({ idle: 1, running: 1, snoozed: 1, settled: 2 }), [], []])
+    overrides.t = translate('zh')
+    check('workspace: compact idle and running text, detailed hint and accessible row',
+      [activityLabels('a'), css(row('b'), 'ts-ws-running').length, css(row('a'), 'ts-ws-select')[0].props.title.split('\n')[1],
+        rowEvents('a')['aria-label'].includes('已收尾 2')],
+      [['空闲 1', '进行中 1'], 0, '空闲 1 · 进行中 1 · 稍后提醒 1 · 已收尾 2', true])
+    delete overrides.t
     press('Escape')
     css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: 'no matches' } })
     open()
     search('shared')
     check('workspace: session and directory searches leave metrics unchanged', [keys(), stats('a')],
-      [['a'], counts(2, 1, 1, 2)])
+      [['a'], counts({ idle: 1, running: 1, snoozed: 1, settled: 2 })])
     statuses.set('one', { running: false, completionUnread: true })
     statuses.set('snooze', { completionUnread: true })
     check('workspace: completion and early wake refresh counts before the queue animation ends',
-      stats('a'), counts(3, 0, 0, 2))
+      stats('a'), counts({ idle: 3, settled: 2 }))
     statuses.set('two', { running: true })
     statuses.set('done', { running: true })
     search('')
     check('workspace: approval and reopening refresh all totals even outside the filter',
-      [stats('a'), stats('b'), stats(null)], [counts(4, 1, 0, 1), counts(1, 1), counts(6, 2, 0, 1)])
+      [stats('a'), stats('b'), stats(null)], [counts({ idle: 3, running: 1, settled: 1 }),
+        counts({ running: 1 }), counts({ idle: 4, running: 2, settled: 1 })])
     mount()
     open()
     check('workspace: totals after remount are derived from restored lifecycle and current status',
-      stats(null), counts(6, 2, 0, 1))
+      stats(null), counts({ idle: 4, running: 2, settled: 1 }))
     state.items = Array.from({ length: 10 }, (_, i) => ({ workspaceId: 'project-' + i, title: 'Project ' + i, sessionIds: [] }))
     legacy('filter', { workspaceId: null, workspaceIds: state.items.map(item => item.workspaceId) })
     overrides.t = (key, vars) => key === 'workspace.selected' ? key + ' ' + vars.count : key

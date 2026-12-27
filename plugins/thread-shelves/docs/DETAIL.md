@@ -20,13 +20,18 @@ A 36px toolbar sits above the shelves:
 
 ## Workspace picker
 
-**Active** counts sessions on both sides of the Working divider. The blue **Working** count shows
-how many of those sessions are running independently. The amber **To review** count shows how many
-need an operation approval or plan review. An ordinary question counts only toward **Active**.
-A single session moving between Working and To review keeps the Active total at one.
+Each session on the main shelf contributes to exactly one count in the workspace list.
+
+- **To review** (amber) covers operation approvals and plan reviews, even when the turn is still running.
+- **Idle** (gray) includes sessions waiting for an ordinary reply and completed sessions, read or unread.
+- **Running** (blue) covers agents working without a pending interaction.
+
+The picker hides zero counts. For example, **To review 1 · Idle 2 · Running 1** represents four
+sessions. When all three counts are zero, the row says **No active sessions**. Switching between
+these states keeps a session on the main shelf, so the sidebar's empty message stays hidden.
 
 The filter footer totals reviews across the selected workspaces, or across all workspaces when the
-filter is clear. Review counts disappear at zero. Hover over a row for full paths and counts, including
+filter is clear. Hover over a row for full paths and counts, including
 **Snoozed** and **Settled**. Rows show each workspace's totals regardless of the filter. Both search
 fields leave counts unchanged. Counts appear once the session and workspace lists are ready, update
 with live session state and exclude blank drafts, archived sessions and subagents.

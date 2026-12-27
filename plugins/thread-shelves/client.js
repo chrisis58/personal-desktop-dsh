@@ -227,10 +227,11 @@ window.__ModuleLoader__.load({
       'workspace.multi': 'Multi-select',
       'workspace.multiHint': 'Shift + click or Shift + Enter to toggle a workspace',
       'workspace.selected': '{count} selected',
-      'workspace.active': 'Active',
-      'workspace.workingHint': 'Working sessions are included in Active.',
+      'workspace.running': 'Running',
+      'workspace.noActivity': 'No active sessions',
+      'workspace.idleHint': 'Idle includes sessions waiting for a reply and completed sessions still on the main shelf.',
       'workspace.review': 'To review',
-      'workspace.reviewHint': 'Approvals and plan reviews are included in Active.',
+      'workspace.reviewHint': 'To review includes approvals and plan reviews.',
       'workspace.reviewScope': 'Sessions awaiting approval or plan review in the current workspace filter',
       'workspace.checked': 'Selected in the workspace filter',
       'workspace.folders': '{count} folders',
@@ -338,10 +339,11 @@ window.__ModuleLoader__.load({
       'workspace.multi': '多选',
       'workspace.multiHint': '按住 Shift 点击或按 Shift + Enter 增减工作区',
       'workspace.selected': '已选 {count} 个工作区',
-      'workspace.active': '活跃',
-      'workspace.workingHint': '进行中的会话已计入活跃总数。',
+      'workspace.running': '进行中',
+      'workspace.noActivity': '暂无活跃会话',
+      'workspace.idleHint': '等待你回答问题或已完成但尚未收尾的会话也计为空闲。',
       'workspace.review': '待审核',
-      'workspace.reviewHint': '待审核包含操作审批和计划审阅，已计入活跃。',
+      'workspace.reviewHint': '待审核包含操作审批和计划审阅。',
       'workspace.reviewScope': '当前工作区筛选范围内等待操作审批或计划审阅的会话',
       'workspace.checked': '已选中此工作区',
       'workspace.folders': '{count} 个目录',
@@ -775,6 +777,15 @@ window.__ModuleLoader__.load({
     function catalogState(shelf, status) {
       if (shelf !== 'working') return shelf
       return isBusyRow({ status }) ? 'working' : 'active'
+    }
+
+    // Give each session exactly one picker status. A running turn can pause
+    // for approval, a plan review or an ordinary question.
+    function workspaceSessionState(shelf, status) {
+      if (shelf !== 'working') return shelf
+      const kind = status.pendingInteraction?.kind
+      if (kind === 'approval' || kind === 'plan-review') return 'review'
+      return isBusyRow({ status }) ? 'running' : 'idle'
     }
 
     // Public hook for alternate views. Independent of sidebar search, workspace
@@ -1272,10 +1283,11 @@ window.__ModuleLoader__.load({
 }
 .ts-ws-list { min-height: 0; }
 .ts-ws-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   position: relative;
   align-items: center;
-  gap: 4px;
+  column-gap: 4px;
   padding: 0 5px;
   border-radius: var(--dsw-radius-sm, 6px);
 }
@@ -1319,21 +1331,25 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb);
   outline-offset: -2px;
 }
-.ts-ws-main { flex: 1; min-width: 0; }
+/* Share the action column with the name line only. Hovering a row must not
+   narrow the counts below it and push the next workspace down. */
+.ts-ws-main, .ts-ws-select {
+  display: grid;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+.ts-ws-main { grid-area: 1 / 2 / 2 / -1; }
 .ts-ws-select {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  width: 100%;
+  grid-column: 1 / -1;
+  align-content: center;
   min-height: 32px;
   padding: 5px 2px;
   text-align: left;
 }
 /* Let the primary button cover the row except its explicit action buttons. */
 .ts-ws-select::before { content: ""; position: absolute; inset: 0; }
-/* Keep folder and selection indicators on the name line, leaving the
-   full line below for activity even while the row actions are visible. */
-.ts-ws-heading { display: flex; align-items: center; gap: 6px; }
+.ts-ws-heading { grid-column: 1; display: flex; align-items: center; gap: 6px; }
+.ts-ws-activity, .ts-ws-path { grid-column: 1 / -1; }
 .ts-ws-title { flex: 1; font-size: 13px; line-height: 18px; font-weight: 500; }
 .ts-ws-check, .ts-ws-count { position: relative; }
 .ts-ws-path, .ts-ws-suffix, .ts-ws-count, .ts-ws-activity {
@@ -1345,12 +1361,12 @@ window.__ModuleLoader__.load({
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  column-gap: 8px;
+  column-gap: 10px;
   font-variant-numeric: tabular-nums;
 }
 .ts-ws-activity > span { white-space: nowrap; }
-.ts-ws-running, .ts-ws-review { display: inline-flex; align-items: center; gap: 4px; }
-.ts-ws-running::before, .ts-ws-review::before {
+.ts-ws-review, .ts-ws-idle, .ts-ws-running { display: inline-flex; align-items: center; gap: 4px; }
+.ts-ws-review::before, .ts-ws-idle::before, .ts-ws-running::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -1358,6 +1374,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-state-business-primary, #2f6feb);
 }
 .ts-ws-review::before { background: var(--dsw-alias-state-warn-primary, #d99119); }
+.ts-ws-idle::before { background: var(--dsw-alias-label-tertiary, #9ca3af); }
 /* Truncate the parent segments first. The inner bdi keeps Windows paths LTR. */
 .ts-ws-path { direction: rtl; text-align: left; }
 .ts-ws-count {
@@ -1368,7 +1385,15 @@ window.__ModuleLoader__.load({
 }
 .ts-ws-count[data-extra=true] { color: var(--dsw-alias-state-business-primary, #2f6feb); }
 .ts-ws-check { width: 16px; color: var(--dsw-alias-state-business-primary, #2f6feb); }
-.ts-ws-actions { color: var(--dsw-alias-label-secondary, #6b7280); }
+.ts-ws-glyph, .ts-ws-actions {
+  align-self: start;
+  margin-top: 2px;
+  min-height: 24px;
+}
+.ts-ws-actions {
+  grid-area: 1 / 3;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+}
 @media (hover: hover) {
   .ts-ws-row:not([data-highlighted=true], :focus-within) .ts-ws-actions .ts-ws-action { display: none; }
   .ts-ws-row[data-pinned=true] .ts-ws-actions .ts-ws-action:last-child { display: inline-flex; }
@@ -2117,7 +2142,7 @@ window.__ModuleLoader__.load({
       const showActivity = wsMenu !== null && !wsMenu.editId && listsReady
       const workspaceActivity = useMemo(() => {
         if (!showActivity) return null
-        const empty = () => ({ active: 0, working: 0, snoozed: 0, settled: 0, review: 0 })
+        const empty = () => ({ review: 0, idle: 0, running: 0, snoozed: 0, settled: 0 })
         const total = empty()
         const counts = new Map([[null, total]])
         for (const item of workspaces) counts.set(item.workspaceId, empty())
@@ -2126,22 +2151,10 @@ window.__ModuleLoader__.load({
           if (!summary || summary.blank || summary.origin === 'subagent' || archived.has(id)) continue
           const status = statuses.get(id) ?? summary
           const info = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, pinnedRank.has(id), now)
-          const state = catalogState(info.shelf, status)
+          const state = workspaceSessionState(info.shelf, status)
           total[state]++
           const count = counts.get(workspaceOf.get(id))
           if (count) count[state]++
-          // The catalog distinguishes the two queues. Active in the picker spans both.
-          if (state === 'working') {
-            total.active++
-            if (count) count.active++
-          }
-          // Reviews are a subset of Active. Plain questions also need the
-          // user, but do not ask for a decision on an operation or plan.
-          const kind = status.pendingInteraction?.kind
-          if (kind === 'approval' || kind === 'plan-review') {
-            total.review++
-            if (count) count.review++
-          }
         }
         return counts
       }, [showActivity, workspaces, sessions, byId, archived, statuses, threads, pinnedRank, now, workspaceOf])
@@ -3713,6 +3726,21 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function workspaceActivityLabels(activity, t) {
+      if (!activity) return {}
+      const label = (key, count) => count ? t(key) + ' ' + count : null
+      const review = label('workspace.review', activity.review)
+      const idle = label('status.idle', activity.idle)
+      const running = label('workspace.running', activity.running)
+      const empty = !review && !idle && !running ? t('workspace.noActivity') : null
+      const summary = [
+        review, idle, running, empty,
+        t('shelf.snoozed') + ' ' + activity.snoozed,
+        t('shelf.settled') + ' ' + activity.settled,
+      ].filter(Boolean).join(' · ')
+      return { review, idle, running, empty, summary }
+    }
+
     function WorkspaceOption({ row, activity, creating, selected, highlighted, tabIndex, domId, locked, identity, t, useWorkspaceAccess,
       onPointerMove, onPointerLeave, onFocus, onSelect, onStyle, onEdit, onPin, onStart }) {
       const { id, name, paths, path, pinned, suffix } = row
@@ -3724,12 +3752,8 @@ window.__ModuleLoader__.load({
       }, icon)
       const glyph = h(WorkspaceIcon, { identity, size: 15 })
       const extra = path !== paths[0]
-      const active = activity && t('workspace.active') + ' ' + activity.active
-      const working = activity && t('shelf.working') + ' ' + activity.working
-      const review = activity?.review ? t('workspace.review') + ' ' + activity.review : null
-      const summary = activity && [active, working, review, t('shelf.snoozed') + ' ' + activity.snoozed,
-        t('shelf.settled') + ' ' + activity.settled].filter(Boolean).join(' · ')
-      const hint = [name, summary, activity?.working > 0 && t('workspace.workingHint'), review && t('workspace.reviewHint'),
+      const { review, idle, running, empty, summary } = workspaceActivityLabels(activity, t)
+      const hint = [name, summary, review && t('workspace.reviewHint'), idle && t('workspace.idleHint'),
         paths.length > 1 ? t('workspace.startPath', { path: paths[0] }) : paths[0],
         ...paths.slice(1), suffix && id].filter(Boolean).join('\n')
       return h('div', {
@@ -3762,9 +3786,10 @@ window.__ModuleLoader__.load({
                 className: 'ts-ws-check', title: t(id === null ? 'workspace.all' : 'workspace.checked'),
               }, h(CheckIcon))),
             activity && h('span', { className: 'ts-ws-activity' },
-              h('span', null, active),
-              activity.working > 0 && h('span', { className: 'ts-ws-running' }, working),
-              review && h('span', { className: 'ts-ws-review' }, review)),
+              review && h('span', { className: 'ts-ws-review' }, review),
+              idle && h('span', { className: 'ts-ws-idle' }, idle),
+              running && h('span', { className: 'ts-ws-running' }, running),
+              empty && h('span', null, empty)),
             path && (row.showPath || creating || !activity) &&
               h('span', { className: 'ts-ws-path' }, h('bdi', { dir: 'ltr' }, path)),
           ),
