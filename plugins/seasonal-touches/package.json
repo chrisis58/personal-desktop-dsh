@@ -1,7 +1,7 @@
 {
   "name": "@local/seasonal-touches",
   "description": "Seasonal artwork for the DSH conversation composer",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "engines": { "dsh": "^0.4.0-rc.1" },

@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({
   id: '@local/seasonal-touches',
   factory(require) {
-    const { createElement: h, Fragment, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
+    const { createElement: h, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
     const NS = 'local.seasonal-touches'
     const KEY = NS + '.view.v1'
     const scenes = ['sakura', 'rain', 'seeds', 'meteor', 'tide', 'firefly',
@@ -42,6 +42,78 @@ window.__ModuleLoader__.load({
     function resolveView(state, dark, reduced) {
       const scene = state.scene === 'auto' ? months[state.month] : state.scene
       return { scene, dark, reduced, state, level: reduced ? 'still' : state.level }
+    }
+
+    // Session changes remount Scenery. Only a new scene needs a new canvas within it.
+    function layerProps(scene, level) {
+      return { key: scene, 'aria-hidden': true, 'data-sst-enter': level === 'still' ? undefined : '' }
+    }
+
+    // Keep one phase per window, even if a different main panel stays open for hours.
+    // Draft effects and send bursts always belong to their own session.
+    const handoffs = new WeakMap()
+    function takePhase(doc, scene, now) {
+      const prev = handoffs.get(doc)
+      handoffs.delete(doc)
+      if (prev?.scene === scene) return { phase: prev.phase, continuous: now - prev.at < 1500 }
+    }
+
+    // Wait until near the next paint instead of waking on every monitor refresh.
+    function frameQueue(win, paint) {
+      let timer = null, frame = null, due = 0
+      function arm() {
+        timer = null
+        frame = win.requestAnimationFrame(fire)
+      }
+      function fire(now) {
+        frame = null
+        if (now + 1 < due) arm()
+        else paint(now)
+      }
+      return {
+        request(at) {
+          if (timer !== null || frame !== null) return
+          due = at
+          const wait = due - win.performance.now() - 8
+          if (wait > 4) timer = win.setTimeout(arm, wait)
+          else arm()
+        },
+        cancel() {
+          if (timer !== null) win.clearTimeout(timer)
+          if (frame !== null) win.cancelAnimationFrame(frame)
+          timer = frame = null
+        },
+      }
+    }
+
+    function motionLoop(win, level, advance) {
+      const period = 1000 / (level === 'lively' ? 30 : 20)
+      let active = false, last = 0, activity = 0, running = false
+      const queue = frameQueue(win, now => {
+        const idle = now - activity
+        if (idle >= 30_000) { running = false; return }
+        const dt = min(.1, (now - last) / 1000)
+        last = now
+        advance(dt)
+        queue.request(now + period * (idle >= 8000 ? 2 : 1))
+      })
+      function wake() {
+        if (!active) return
+        activity = win.performance.now()
+        if (running) return
+        running = true
+        last = activity
+        queue.request(last + period)
+      }
+      return {
+        wake,
+        setActive(next) {
+          if (level === 'still' || active === next) return
+          active = next
+          if (active) wake()
+          else { queue.cancel(); running = false }
+        },
+      }
     }
 
     // A shared view preference, not part of the transcript or the agent configuration.
@@ -173,19 +245,34 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function edge(c, scene, w, t, color, strength, mini) {
+    // Snowbanks are static. Retain only the two paths at the current canvas width.
+    function snowbanks(Path, w) {
+      return [-1, 1].map(side => {
+        const path = new Path()
+        path.moveTo(0, 1)
+        for (let x = 0; x <= w; x += 2) {
+          const rise = 2.3 + 1.3*sin(x/18) + .7*cos(x/6 + side) + noise(x)*.65
+          path.lineTo(x, -rise * min(1, x/12, (w-x)/12))
+        }
+        path.lineTo(w, 1)
+        return path
+      })
+    }
+
+    function edge(c, scene, w, t, color, strength, mini, banks) {
       c.save(); c.fillStyle = c.strokeStyle = color
       c.globalAlpha = strength
-      if (scene === 'snow' || scene === 'tide') {
-        const sea = scene === 'tide'
+      if (scene === 'snow') {
+        c.globalAlpha = strength*.46
+        for (const path of banks ?? snowbanks(c.canvas.ownerDocument.defaultView.Path2D, w)) c.fill(path)
+      } else if (scene === 'tide') {
         for (const side of [-1, 1]) {
           c.beginPath(); c.moveTo(0, 1)
           for (let x = 0; x <= w; x += 2) {
-            const rise = sea ? 3 + 2*sin(x/14 + side*t) + sin(x/7 - t)
-              : 2.3 + 1.3*sin(x/18) + .7*cos(x/6 + side) + noise(x)*.65
+            const rise = 3 + 2*sin(x/14 + side*t) + sin(x/7 - t)
             c.lineTo(x, -rise * min(1, x/12, (w-x)/12))
           }
-          c.lineTo(w, 1); c.globalAlpha = strength*(sea ? .36 : .46); c.fill()
+          c.lineTo(w, 1); c.globalAlpha = strength*.36; c.fill()
         }
       } else if (scene === 'lights') {
         const n = max(1, Math.round(w/92)), span = w/n
@@ -223,13 +310,13 @@ window.__ModuleLoader__.load({
     }
 
     // Normalized trajectories keep their phases across resizes. The baseline is the card rim.
-    function paint(c, w, height, scene, dark, t, lively, quiet, burst, mini = false) {
+    function paint(c, w, height, scene, dark, t, lively, quiet, burst, mini = false, banks) {
       c.clearRect(0, 0, w, height)
       const color = ink[scene][Number(dark)]
       const base = height - (mini ? 4 : 7)
       const strength = 1 - .63*quiet
       c.save(); c.translate(0, base); c.lineCap = 'round'
-      edge(c, scene, w, t, color, strength, mini)
+      edge(c, scene, w, t, color, strength, mini, banks)
       const count = mini ? 7 : min(84, Math.ceil(w/(lively ? 11 : 19)))
       const leaf = ['sakura', 'maple', 'ginkgo', 'seeds'].includes(scene)
       for (let i = 0; i < count; i++) {
@@ -292,46 +379,71 @@ window.__ModuleLoader__.load({
       c.restore()
     }
 
-    function animate(canvas, scene, dark, level) {
+    function animate(canvas, scene, dark, level, phase = 1.3) {
       const doc = canvas.ownerDocument, win = doc.defaultView, c = canvas.getContext('2d')
       if (!c) return
       const still = level === 'still', lively = level === 'lively'
-      let w = 0, h = 0, visible = false, frame = 0, last = 0, t = 1.3
+      let w = 0, h = 0, visible = false, t = phase, banks, painted = false
       let quiet = 0, target = 0, burst = 1, breeze = 0
-      function draw() { paint(c, w, h, scene, dark, t, lively, quiet, burst) }
-      function tick(now) {
-        frame = win.requestAnimationFrame(tick)
-        if (now - last < (lively ? 32 : 48)) return
-        const dt = min(.1, (now-last)/1000); last = now
+      function draw() {
+        if (scene === 'snow') banks ??= snowbanks(win.Path2D, w)
+        paint(c, w, h, scene, dark, t, lively, quiet, burst, false, banks)
+        painted = true
+      }
+      const loop = motionLoop(win, level, dt => {
         quiet += (target-quiet)*min(1, dt*6)
         t += dt*((lively ? 1.1 : .7) + breeze); breeze *= .76
         burst = min(1, burst + dt*1.24)
         draw()
+      })
+      const events = ['pointermove', 'pointerdown', 'keydown', 'wheel']
+      let listening = false, disposed = false
+      function setActive(active) {
+        if (still || active === listening) return
+        listening = active
+        loop.setActive(active)
+        for (const event of events) {
+          if (active) win.addEventListener(event, loop.wake, { passive: true, capture: true })
+          else win.removeEventListener(event, loop.wake, true)
+        }
       }
-      function resume() {
-        win.cancelAnimationFrame(frame); frame = 0
-        if (!w || !visible || doc.hidden) return
-        last = win.performance.now(); draw()
-        if (!still) frame = win.requestAnimationFrame(tick)
+      function sync() {
+        // A visibility notification may already be queued when the panel unmounts.
+        if (disposed) return
+        const ready = w > 0 && h > 0 && !doc.hidden
+        // Repaint a cleared bitmap immediately, before intersection catches up.
+        if (ready && !painted) draw()
+        setActive(ready && visible && doc.hasFocus())
       }
       const resize = new win.ResizeObserver(([entry]) => {
+        if (w !== entry.contentRect.width) banks = undefined
         w = entry.contentRect.width; h = entry.contentRect.height
         const ratio = min(2, win.devicePixelRatio || 1)
-        canvas.width = Math.round(w*ratio); canvas.height = Math.round(h*ratio)
-        c.setTransform(ratio, 0, 0, ratio, 0, 0); resume()
+        const width = Math.round(w*ratio), height = Math.round(h*ratio)
+        if (canvas.width !== width) canvas.width = width
+        if (canvas.height !== height) canvas.height = height
+        c.setTransform(ratio, 0, 0, ratio, 0, 0)
+        painted = false
+        sync()
       })
-      const view = new win.IntersectionObserver(([entry]) => { visible = entry.isIntersecting; resume() })
-      resize.observe(canvas); view.observe(canvas); doc.addEventListener('visibilitychange', resume)
+      const view = still ? null : new win.IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync() })
+      resize.observe(canvas); view?.observe(canvas); doc.addEventListener('visibilitychange', sync)
+      if (!still) { win.addEventListener('focus', sync); win.addEventListener('blur', sync) }
       return {
+        get phase() { return t },
         input(length, sent, changed) {
           if (still) return
           target = min(1, length/24)
+          if (!painted) quiet = target
           if (sent) burst = 0
           else if (changed) breeze = .42
+          if (sent || changed) loop.wake()
         },
         dispose() {
-          view.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', resume)
-          win.cancelAnimationFrame(frame)
+          disposed = true
+          setActive(false)
+          view?.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', sync)
+          win.removeEventListener('focus', sync); win.removeEventListener('blur', sync)
         },
       }
     }
@@ -1604,28 +1716,34 @@ window.__ModuleLoader__.load({
         const ctx = canvas.getContext('2d')
         if (!card || !ctx) return
         let width = 0, height = 0, topRightRadius, bottomLeftRadius
-        let frame = 0, grow, goal, start, from
+        const doc = canvas.ownerDocument, queue = frameQueue(win, step)
+        let grow, goal, start, from, last = 0
         function draw() {
-          if (!width || !height || grow === undefined) return
+          if (!width || !height || grow === undefined || doc.hidden) return
           renderCornerLayer({ ctx, width, height, grow, topRightRadius, bottomLeftRadius,
             presetId: cornerPresets[scene], themeMode: dark ? 'dark' : 'light' })
         }
-        function step(now) {
-          const t = clamp01((now - start) / (goal > from ? 460 : 240))
-          grow = lerp(from, goal, easeOutCubic(t))
+        function settle() {
+          queue.cancel()
+          grow = goal
           draw()
-          frame = t < 1 ? win.requestAnimationFrame(step) : 0
+        }
+        function step(now) {
+          last = now
+          const t = clamp01((now - start) / (goal > from ? 460 : 240))
+          grow = t === 1 ? goal : lerp(from, goal, easeOutCubic(t))
+          draw()
+          if (t < 1) queue.request(now + 1000 / 30)
         }
         update.current = next => {
           if (next === goal) return
-          win.cancelAnimationFrame(frame)
           goal = next
-          if (grow === undefined || level === 'still') {
-            grow = goal
-            draw()
+          if (grow === undefined || level === 'still' || !width || !height || doc.hidden || !doc.hasFocus()) {
+            settle()
           } else {
             start = win.performance.now(); from = grow
-            frame = win.requestAnimationFrame(step)
+            // Retarget the pending paint instead of restarting the queue on every key.
+            queue.request(last + 1000 / 30)
           }
         }
         const observer = new win.ResizeObserver(([entry]) => {
@@ -1636,39 +1754,70 @@ window.__ModuleLoader__.load({
           bottomLeftRadius = parseFloat(style.borderBottomLeftRadius) || 0
           canvas.style.borderRadius = style.borderRadius
           const ratio = min(2, win.devicePixelRatio || 1)
-          canvas.width = Math.round(width*ratio); canvas.height = Math.round(height*ratio)
+          const px = Math.round(width*ratio), py = Math.round(height*ratio)
+          if (canvas.width !== px) canvas.width = px
+          if (canvas.height !== py) canvas.height = py
           canvas.style.height = height + 'px'
           ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-          draw()
+          if (!width || !height) settle()
+          else draw()
         })
+        function blur() { if (grow !== goal) settle() }
+        doc.addEventListener('visibilitychange', settle)
+        win.addEventListener('blur', blur)
         observer.observe(card, { box: 'border-box' })
         return () => {
-          observer.disconnect(); win.cancelAnimationFrame(frame); update.current = null
+          doc.removeEventListener('visibilitychange', settle)
+          win.removeEventListener('blur', blur)
+          observer.disconnect(); queue.cancel(); update.current = null
         }
       }, [scene, dark, level, preview])
       useLayoutEffect(() => { update.current?.(target) }, [target, scene, dark, level, preview])
-      return h('canvas', { ref, 'aria-hidden': true, style: {
+      return h('canvas', { ref, ...layerProps(scene, level), style: {
         position: 'absolute', inset: '0 0 auto', width: '100%', height: 0,
         pointerEvents: 'none', userSelect: 'none',
       } })
     }
 
+    const entranceCss = `
+      @keyframes sst-enter { from { opacity:0; } to { opacity:1; } }
+      @media (prefers-reduced-motion: no-preference) {
+        canvas[data-sst-enter] { animation:sst-enter 240ms ease-out; }
+        /* DSH mounts a hidden composer while replaying a session. Start on reveal. */
+        :is([data-phase="settling"], [data-content-phase="settling"], [data-sst-continuous]) canvas[data-sst-enter] { animation:none; }
+      }
+    `
+
     function Scenery({ useInput, scene, level, dark }) {
-      const canvas = useRef(null), engine = useRef(null), previous = useRef(null)
+      const root = useRef(null), canvas = useRef(null), engine = useRef(null), previous = useRef(null)
       const length = useInput(s => s.draft.length)
       const sending = useInput(s => s.phase === 'sending')
       useLayoutEffect(() => {
-        const instance = animate(canvas.current, scene, dark, level)
+        const doc = canvas.current.ownerDocument, clock = doc.defaultView.performance
+        const prior = takePhase(doc, scene, clock.now())
+        root.current.toggleAttribute('data-sst-continuous', !!prior?.continuous)
+        const instance = animate(canvas.current, scene, dark, level, prior?.phase)
         engine.current = instance
-        return () => instance?.dispose()
+        return () => {
+          if (!instance) return
+          handoffs.set(doc, { scene, phase: instance.phase, at: clock.now() })
+          instance.dispose()
+        }
       }, [scene, dark, level])
       useLayoutEffect(() => {
         const prev = previous.current
         engine.current?.input(length, sending && prev?.sending === false, !!prev && length !== prev.length)
         previous.current = { length, sending }
       }, [length, sending, scene, dark, level])
-      return h(Fragment, null, h(CornerLayer, { scene, level, dark, length }),
-        h('canvas', { ref: canvas, 'aria-hidden': true, style: {
+      return h('div', {
+        ref: root, style: { display: 'contents' },
+        // A cached composer can be shown again without remounting Scenery.
+        onAnimationEnd(e) {
+          if (e.animationName === 'sst-enter') e.currentTarget.setAttribute('data-sst-continuous', '')
+        },
+      },
+        h('style', null, entranceCss), h(CornerLayer, { scene, level, dark, length }),
+        h('canvas', { ref: canvas, ...layerProps(scene, level), style: {
           position: 'absolute', top: -32, left: 14, width: 'calc(100% - 28px)', height: 39,
           pointerEvents: 'none', userSelect: 'none',
           // Fade before reaching the adjacent task/queue row. Keep the rim crisp.
@@ -1693,10 +1842,11 @@ window.__ModuleLoader__.load({
         const instance = animate(ref.current, scene, dark, level)
         return () => instance?.dispose()
       }, [scene, dark, level])
-      return h('canvas', { ref, className: 'sst-live', 'aria-hidden': true })
+      return h('canvas', { ref, className: 'sst-live', ...layerProps(scene, level) })
     }
 
     const css = `
+      ${entranceCss}
       .sst-panel { color:var(--dsw-alias-label-primary); font-size:13px; line-height:1.5; min-width:0; }
       .sst-panel .sst-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
       .sst-panel strong { margin-inline-end:auto; font-size:14px; font-weight:600; }

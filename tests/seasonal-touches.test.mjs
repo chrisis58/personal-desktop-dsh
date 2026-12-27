@@ -8,9 +8,9 @@ const source = readFileSync(new URL('../plugins/seasonal-touches/client.js', imp
 const start = source.indexOf('const NS =')
 const end = source.indexOf('function dot(')
 assert.ok(start > 0 && end > start)
-const { preferences, resolveView, scenes, cornerPresets, ink, en, zh, KEY } = vm.runInNewContext(
-  source.slice(start, end) + '\n;({ preferences, resolveView, scenes, cornerPresets, ink, en, zh, KEY })',
-)
+const model = vm.runInNewContext(source.slice(start, end) +
+  '\n;({ preferences, resolveView, layerProps, handoffs, takePhase, frameQueue, motionLoop, scenes, cornerPresets, ink, en, zh, KEY })')
+const { preferences, resolveView, layerProps, scenes, cornerPresets, ink, en, zh, KEY } = model
 const agy = vm.runInNewContext(source.slice(source.indexOf('// BEGIN AGY corners'), source.indexOf('// END AGY corners')) +
   '\n;({ targetGrowFromTextLen, CORNER_PALETTES, getWinterCornerData })')
 
@@ -93,6 +93,110 @@ test('monthly mode covers twelve illustrated, bilingual scenes and follows local
   for (const name of scenes) {
     assert.ok(en[name] && zh[name]); assert.equal(ink[name].length, 2)
   }
+})
+
+test('entrance follows scene identity and respects still and reduced motion', () => {
+  function layer(scene, level, reduced = false) {
+    const view = resolveView({ scene, level, month: 11 }, true, reduced)
+    return layerProps(view.scene, view.level)
+  }
+  const snow = layer('auto', 'soft')
+  assert.equal(snow['data-sst-enter'], '')
+  assert.deepEqual(layer('snow', 'lively'), snow)
+  assert.notEqual(layer('rain', 'soft').key, snow.key)
+  assert.equal(layer('snow', 'still')['data-sst-enter'], undefined)
+  assert.equal(layer('snow', 'lively', true)['data-sst-enter'], undefined)
+})
+
+test('switch sessions seamlessly and resume a paused phase after visiting other panels', () => {
+  const doc = {}, prior = { scene: 'snow', phase: 8.4, at: 100 }
+  model.handoffs.set(doc, prior)
+  assert.equal(model.takePhase({}, 'snow', 120), undefined)
+  assert.deepEqual({ ...model.takePhase(doc, 'snow', 120) }, { phase: 8.4, continuous: true })
+  assert.equal(model.takePhase(doc, 'snow', 130), undefined)
+  model.handoffs.set(doc, prior)
+  assert.equal(model.takePhase(doc, 'rain', 150), undefined)
+  model.handoffs.set(doc, prior)
+  assert.deepEqual({ ...model.takePhase(doc, 'snow', 3600000) }, { phase: 8.4, continuous: false })
+})
+
+// Deterministic timer and display ticks only; no DOM or simulated canvas.
+function clock(hz) {
+  const tasks = new Map()
+  let now = 0, id = 0, frames = 0, timers = 0
+  function at(time, fn) { tasks.set(++id, { time, fn }); return id }
+  return {
+    performance: { now: () => now },
+    setTimeout: (fn, delay) => at(now + delay, () => { timers++; fn() }),
+    clearTimeout: key => tasks.delete(key),
+    requestAnimationFrame(fn) {
+      const next = Math.floor(now * hz / 1000 + 1e-6) + 1
+      return at(next * 1000 / hz, () => { frames++; fn(now) })
+    },
+    cancelAnimationFrame: key => tasks.delete(key),
+    until(end) {
+      while (tasks.size) {
+        assert.equal(tasks.size, 1, 'only one outstanding timer or display callback')
+        const [key, { time, fn }] = tasks.entries().next().value
+        if (time > end) break
+        tasks.delete(key); now = time; fn()
+      }
+      now = end
+    },
+    get pending() { return tasks.size },
+    get frames() { return frames },
+    get timers() { return timers },
+  }
+}
+
+test('animation limits drawing on fast displays, coasts, parks and wakes without a time jump', t => {
+  for (const hz of [60, 120, 144]) for (const level of ['soft', 'lively']) {
+    const win = clock(hz), times = [], fps = level === 'soft' ? 20 : 30
+    const loop = model.motionLoop(win, level, dt => times.push(dt))
+    loop.setActive(true)
+    win.until(8000)
+    const active = times.length
+    assert.ok(active <= fps * 8 + 1 && active >= fps * 6.5)
+    win.until(16000)
+    assert.ok(times.length - active <= fps * 4 + 1)
+    win.until(30100)
+    assert.equal(win.pending, 0)
+    const stopped = times.length
+    t.diagnostic(`${hz} Hz ${level}, 30 s unattended: ${stopped} advances, ${win.frames} frame callbacks, ${win.timers} timers`)
+    assert.ok(win.frames + win.timers < hz * 30)
+    win.until(90000)
+    assert.equal(times.length, stopped)
+    loop.wake(); loop.wake(); win.until(90100)
+    assert.ok(times.length > stopped && times[stopped] < .08)
+    loop.setActive(false); loop.wake()
+    assert.equal(win.pending, 0)
+    assert.ok(win.frames < hz * 30 / 2)
+  }
+  const win = clock(120), still = model.motionLoop(win, 'still', () => assert.fail())
+  still.setActive(true); still.wake()
+  assert.equal(win.pending, 0)
+})
+
+test('teardown cancels both delayed and ready frames, including rapid panel changes', () => {
+  const win = clock(120)
+  const loop = model.motionLoop(win, 'soft', () => assert.fail('background animation'))
+  for (let i = 0; i < 100; i++) {
+    loop.setActive(true)
+    win.until(i * 100 + (i % 2 ? 45 : 10))
+    loop.setActive(false)
+    assert.equal(win.pending, 0)
+    win.until(i * 100 + 100)
+  }
+})
+
+test('rapid draft changes share one pending corner redraw', () => {
+  const win = clock(144)
+  let paints = 0
+  const queue = model.frameQueue(win, () => paints++)
+  for (let i = 0; i < 24; i++) queue.request(1000 / 30)
+  win.until(45)
+  assert.equal(paints, 1)
+  assert.equal(win.pending, 0)
 })
 
 test('fixed, off, automatic and reduced motion do not overwrite each other', () => {
