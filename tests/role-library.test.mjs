@@ -213,7 +213,7 @@ test('stored appearance survives reload, follows changed plugin defaults and nev
   assert.equal(state.styles, undefined)
 })
 
-async function libraryPanel({ picker = true, refresh, clipboard, menuError = false, sessionMeta } = {}) {
+async function libraryPanel({ picker = true, load, refresh, clipboard, menuError = false, sessionMeta } = {}) {
   const client = await readFile(new URL('../plugins/role-library/client.js', import.meta.url), 'utf8')
   let factory, menu, selected, cursor, tree, css, subscribe
   const events = new Map()
@@ -231,6 +231,7 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
   async function fetch(url, options) {
     assert.equal(url, '/api/local-role-library/settings')
     assert.equal(options.headers['x-role-library'], '1')
+    if (!options.body && load) return load(data)
     if (options.body) {
       const body = JSON.parse(options.body)
       if (body.action === 'sessionMeta') return sessionMeta(data, options.signal)
@@ -246,7 +247,20 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
       calls.push(body)
       assert.equal(data.revision, body.revision)
       if (body.action === 'refresh') return refresh ? refresh(data) : Response.json(data)
-      if (body.action === 'saveRole') data.roles.push(body.role)
+      if (body.action === 'saveRole') {
+        const index = data.roles.findIndex(role => role.name === body.role.name)
+        if (index >= 0) data.roles[index] = body.role
+        else data.roles.push(body.role)
+      }
+      if (body.action === 'removeRole') data.roles = data.roles.filter(role => role.name !== body.id)
+      if (body.action === 'addDirectory') {
+        data.collections.unshift({ id: 'dir-test', label: body.label, path: body.path, enabled: true, skills: [] })
+      }
+      if (body.action === 'removeDirectory') data.collections = data.collections.filter(set => set.id !== body.id)
+      if (body.action === 'toggleDirectory') {
+        const set = data.collections.find(item => item.id === body.id)
+        set.enabled = !set.enabled
+      }
       if (body.action === 'assign') {
         data.manual = data.manual.filter(entry => entry.id !== body.id)
         if (body.role) data.manual.push({ id: body.id, role: body.role })
@@ -260,8 +274,7 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     __ModuleLoader__: { load(entry) { factory = entry.factory } },
   }, { ...eventTarget, createElement: () => ({}), head: { appendChild(style) { css = style.textContent } } }, fetch, { clipboard })
   const states = [], slots = new Map()
-  const SegmentedTabs = Symbol('SegmentedTabs')
-  const plugin = factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? { SegmentedTabs } : ({
+  const React = {
     useId: () => 'library',
     useRef(initial) {
       const index = cursor++
@@ -281,7 +294,11 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
       }
     },
     useSyncExternalStore(fn, read) { subscribe = fn; return read() },
-  }))
+  }
+  const plugin = factory(name => {
+    assert.equal(name, 'react')
+    return React
+  })
   plugin.apply({
     locale: { register() {}, bind: () => key => key }, layout: { selectPanel(id) { selected = id } },
     slots: { inject(name, fn) { fn() }, register(options, component) { slots.set(options.name, { options, component }) },
@@ -307,7 +324,15 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     await new Promise(resolve => setImmediate(resolve))
     render()
   }
-  const tabs = () => find(SegmentedTabs).props
+  const tabs = () => {
+    const list = find('div', 'title')
+    assert.equal(list.props.role, 'tablist')
+    return {
+      list,
+      value: list.children.find(node => node.props['aria-selected']).children[0],
+      onChange: name => find('button', name, list).props.onClick(),
+    }
+  }
   return { mount, tabs, render, find, calls, css, menu, notices, slots, data, events,
     get subscribe() { return subscribe }, get selected() { return selected } }
 }
@@ -386,15 +411,15 @@ test('role navigation, native session action, keyboard form submit and reload sh
   const { mount, tabs, render, find, calls, css, menu, slots, data } = panel
   await mount()
   function checkTab(value) {
-    assert.equal(tabs().size, 'sm')
-    assert.equal(tabs().label, 'title')
     assert.equal(tabs().value, value)
-    const item = tabs().items.find(item => item.value === value)
+    const item = find('button', value, tabs().list).props
+    assert.equal(item.role, 'tab')
+    assert.equal(item.tabIndex, 0)
     const panel = find('div').children.find(node => node?.props?.role === 'tabpanel')
-    assert.equal(panel.props.id, item.panelId)
+    assert.equal(panel.props.id, item['aria-controls'])
     assert.equal(panel.props['aria-labelledby'], item.id)
   }
-  assert.deepEqual(tabs().items.map(item => item.label), ['roles', 'sets'])
+  assert.deepEqual(tabs().list.children.map(item => item.children[0]), ['roles', 'sets'])
   checkTab('roles')
   tabs().onChange('sets')
   render()
@@ -405,7 +430,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
     render()
   }
   filter('spec')
-  assert.ok(find('h3', 'OpenSpec'))
+  assert.ok(find('h2', 'OpenSpec'))
   filter('not-here')
   assert.ok(find('p', 'noResults'))
   tabs().onChange('sets')
@@ -430,7 +455,7 @@ test('role navigation, native session action, keyboard form submit and reload sh
   assert.equal(picker('effort').props.value, '')
   change('model', firstModel)
   change('effort', 'high')
-  find('input').props.onChange({ target: { value: 'QA' } })
+  find('input', undefined, find('label', 'name')).props.onChange({ target: { value: 'QA' } })
   render()
   assert.ok(find('label', 'rolePrompt'))
   assert.equal(find('textarea').props['aria-describedby'], find('small', 'promptHint').props.id)
@@ -463,8 +488,8 @@ test('role navigation, native session action, keyboard form submit and reload sh
   filter('openspec-verify')
   assert.equal(find('article'), undefined)
   filter('EXPLORE')
-  assert.ok(find('h3', 'QA'))
-  const remove = find('article').children.find(child => child?.props?.['aria-label'] === 'remove QA')
+  assert.ok(find('h2', 'QA'))
+  const remove = find('button', 'remove QA', find('article'))
   remove.props.onClick()
   render()
   assert.equal(find('button', 'confirm').props.type, 'submit')
@@ -492,6 +517,190 @@ test('role navigation, native session action, keyboard form submit and reload sh
   assert.equal(panel.selected, undefined)
   entry.children.find(item => item.id === 'manage').run()
   assert.equal(panel.selected, slots.get('sidebar.panellist').options.id)
+})
+
+test('split view selects one detail, remembers each tab, and follows skill and role links', async () => {
+  const { data, mount, tabs, find, render, calls } = await libraryPanel()
+  data.roles.push(role, {
+    name: 'QA', role_prompt: 'Verify the tests.\nReport failures.',
+    skills: [{ source: 'spec-board', name: 'openspec-verify-change' }],
+    default_model: { provider: 'a', model: 'one', reasoning_effort: 'high' },
+  })
+  data.collections.push({ id: 'sample', label: 'Samples', skills: [{ name: 'csv' }] })
+  data.styles = [{ kind: 'role', id: 'QA', icon: 'tester', color: 'red' }]
+  await mount()
+  const entry = name => find('button', find('span', name, find('nav')), find('nav'))
+  const click = node => { node.props.onClick(); render() }
+  const filter = value => { find('input', 'findRole').props.onChange({ target: { value } }); render() }
+  assert.equal(entry('Developer').props['aria-current'], 'page')
+  assert.equal(entry('QA').children[0].props['data-color'], 'red')
+  assert.equal(entry('QA').children[0].props['data-kind'], 'tester')
+  assert.ok(find('h2', 'Developer'))
+  assert.equal(find('h2', 'QA'), undefined)
+  click(entry('QA'))
+  assert.equal(entry('QA').props['aria-current'], 'page')
+  assert.equal(entry('Developer').props['aria-current'], undefined)
+  assert.equal(find('form'), undefined)
+  assert.ok(find('p', data.roles[1].role_prompt))
+  assert.ok(find('dd', 'one'))
+  assert.ok(find('dd', 'high'))
+  assert.ok(find('h4', 'openspec-verify-change'))
+  filter('csv')
+  assert.ok(find('h2', 'Developer'))
+  filter('no-such-skill')
+  assert.equal(find('article'), undefined)
+  click(find('button', 'clearSearch'))
+  assert.equal(find('input', 'findRole').props.value, '')
+  assert.ok(find('h2', 'QA'))
+  await find('button', 'refresh').props.onClick()
+  render()
+  assert.ok(find('h2', 'QA'))
+  click(find('button', 'OpenSpec', find('article')))
+  assert.equal(tabs().value, 'sets')
+  assert.equal(entry('OpenSpec').props['aria-current'], 'page')
+  assert.ok(find('details').props.open)
+  click(find('button', 'QA', find('details')))
+  assert.ok(find('h2', 'QA'))
+  click(find('button', 'edit QA'))
+  assert.ok(find('nav'))
+  assert.ok(entry('Developer').props.disabled)
+  assert.ok(find('input', 'findRole').props.disabled)
+  assert.ok(find('button', 'sets').props.disabled)
+  click(find('button', 'cancel'))
+  assert.ok(find('h2', 'QA'))
+  assert.deepEqual(calls.map(call => call.action), ['refresh'])
+})
+
+test('tabs support keys and narrow views can return from a selected skill set to the filtered list', async () => {
+  const { mount, render, tabs, find, css } = await libraryPanel()
+  await mount()
+  let focus
+  const navigate = key => {
+    const { list } = tabs()
+    list.props.onKeyDown({ key, preventDefault() {}, currentTarget: {
+      querySelectorAll: () => list.children.map(node => ({ focus: () => { focus = node.children[0] } })),
+    } })
+    render()
+    assert.equal(focus, tabs().value)
+  }
+  navigate('ArrowRight')
+  assert.equal(tabs().value, 'sets')
+  const workspace = () => find('div').children.find(node => node?.props?.role === 'tabpanel').props
+  assert.equal(workspace()['data-detail'], false)
+  find('input', 'findSet').props.onChange({ target: { value: 'spec' } })
+  render()
+  find('button', undefined, find('nav')).props.onClick()
+  render()
+  assert.equal(workspace()['data-detail'], true)
+  let restored = false
+  find('button', undefined, find('nav')).props.ref.current = {
+    focus() { restored = true }, scrollIntoView() {},
+  }
+  assert.equal(find('button', 'back').props.autoFocus, true)
+  find('button', 'back').props.onClick()
+  render()
+  assert.equal(restored, true)
+  assert.equal(workspace()['data-detail'], false)
+  assert.equal(find('input', 'findSet').props.value, 'spec')
+  navigate('Home')
+  assert.equal(tabs().value, 'roles')
+  navigate('End')
+  assert.equal(find('input', 'findSet').props.value, 'spec')
+  assert.match(css, /\.rl-workspace \{[^}]*grid-template-columns:/)
+  assert.match(css, /@container role-library [^{]+\{[^@]*\[data-detail=true\] nav/)
+})
+
+test('new items become current, removing or disabling them never leaves stale detail actions', async () => {
+  const { data, mount, render, tabs, find } = await libraryPanel()
+  data.roles.push(role)
+  await mount()
+  const click = label => { find('button', label).props.onClick(); render() }
+  const submit = async () => {
+    find('form').props.onSubmit({ preventDefault() {} })
+    await new Promise(resolve => setImmediate(resolve))
+    render()
+  }
+  const field = (name, value) => {
+    find('input', undefined, find('label', name)).props.onChange({ target: { value } })
+    render()
+  }
+  click('add')
+  assert.equal(find('input', undefined, find('label', 'name')).props.autoFocus, true)
+  field('name', 'New role')
+  await submit()
+  assert.ok(find('h2', 'New role'))
+  click('remove New role')
+  assert.equal(find('button', 'cancel').props.autoFocus, true)
+  await submit()
+  assert.ok(find('h2', 'Developer'))
+  tabs().onChange('sets')
+  render()
+  click('newSet')
+  assert.equal(find('input', undefined, find('label', 'path')).props.autoFocus, true)
+  field('path', '/skills')
+  field('name', 'Local')
+  await submit()
+  assert.ok(find('h2', 'Local'))
+  await find('button', 'disable').props.onClick()
+  render()
+  assert.ok(find('button', 'enable'))
+  click('remove Local')
+  await submit()
+  assert.ok(find('h2', 'OpenSpec'))
+  assert.equal(find('button', 'remove Local'), undefined)
+})
+
+test('editing under a search preserves it unless the saved role no longer matches', async () => {
+  const { data, mount, render, find } = await libraryPanel()
+  data.roles.push(role)
+  await mount()
+  const filter = () => find('input', 'findRole').props
+  filter().onChange({ target: { value: 'CSV' } })
+  render()
+  const edit = () => { find('button', 'edit Developer').props.onClick(); render() }
+  const save = async () => {
+    find('form').props.onSubmit({ preventDefault() {} })
+    await new Promise(resolve => setImmediate(resolve))
+    render()
+    assert.ok(find('h2', 'Developer'))
+  }
+  edit()
+  assert.equal(find('textarea').props.autoFocus, true)
+  find('textarea').props.onChange({ target: { value: 'Revised prompt' } })
+  render()
+  await save()
+  assert.ok(find('p', 'Revised prompt'))
+  assert.equal(filter().value, 'CSV')
+  edit()
+  find('input', undefined, find('label', find('span', 'csv'))).props.onChange({ target: { checked: false } })
+  render()
+  await save()
+  assert.equal(filter().value, '')
+  assert.ok(find('p', 'noSkills'))
+})
+
+test('load and refresh errors stay visible above both panes until retry, including on narrow screens', async () => {
+  let fail = true
+  const get = data => fail ? Response.json({ error: 'error' }, { status: 503 }) : Response.json(data)
+  const { mount, tabs, find, render } = await libraryPanel({ load: get, refresh: get })
+  await mount()
+  const alert = () => find('p', 'error', find('header'))
+  const retry = async () => { await find('button', 'refresh').props.onClick(); render() }
+  assert.equal(alert().props.role, 'alert')
+  tabs().onChange('sets')
+  render()
+  assert.ok(alert())
+  fail = false
+  await retry()
+  assert.equal(alert(), undefined)
+  assert.ok(find('h2', 'OpenSpec'))
+  fail = true
+  await retry()
+  assert.ok(alert())
+  assert.ok(find('span', 'OpenSpec', find('nav')))
+  fail = false
+  await retry()
+  assert.equal(alert(), undefined)
 })
 
 test('session submenu switches and clears the clicked session without disrupting the active editor', async () => {
@@ -632,7 +841,7 @@ test('skill details expose copyable directory and file paths but no plugin manag
   assert.deepEqual(calls, [])
   find('input').props.onChange({ target: { value: path } })
   render()
-  assert.ok(find('h3', 'OpenSpec'))
+  assert.ok(find('h2', 'OpenSpec'))
   assert.ok(find('span', 'copied'))
   t.mock.timers.tick(3000)
   render()
@@ -722,7 +931,7 @@ test('refresh leaves the tabs, filters and list in place and never closes an edi
   render()
   find('input').props.onChange({ target: { value: 'spec' } })
   render()
-  const refresh = () => find('button', undefined, find('header')).props
+  const refresh = () => find('button', 'refresh', find('header')).props
   const pending = refresh().onClick()
   render()
   assert.equal(refresh()['aria-busy'], true)
@@ -730,16 +939,17 @@ test('refresh leaves the tabs, filters and list in place and never closes an edi
   assert.equal(find('p', 'loading'), undefined)
   assert.equal(tabs().value, 'sets')
   assert.equal(find('input').props.value, 'spec')
-  assert.ok(find('h3', 'OpenSpec', list()))
+  assert.ok(find('h2', 'OpenSpec', list()))
   await refresh().onClick()
   assert.equal(calls.length, 1)
   find('button', 'newSet').props.onClick()
   render()
-  find('input').props.onChange({ target: { value: '/my/skills' } })
+  const pathField = () => find('input', undefined, find('label', 'path')).props
+  pathField().onChange({ target: { value: '/my/skills' } })
   finish()
   await pending
   render()
-  assert.equal(find('input').props.value, '/my/skills')
+  assert.equal(pathField().value, '/my/skills')
 })
 
 const installed = { skip: !process.env.DSH_INSTALL_DIR }

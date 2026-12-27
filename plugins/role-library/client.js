@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: '@local/role-library',
   factory(require) {
     const { createElement: h, useId, useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
-    const { SegmentedTabs } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const PANEL = 'local-role-library'
     const labels = {
       title: ['角色库', 'Role Library'], roles: ['角色', 'Roles'], sets: ['技能集', 'Skill sets'],
@@ -17,7 +16,9 @@ window.__ModuleLoader__.load({
       'folder-open-outline': ['文件夹', 'Folder'], 'followsystem-outline': ['显示器', 'Display'], 'database-outline': ['数据库', 'Database'],
       'goal-outline': ['目标', 'Target'], 'inspect-outline': ['检查', 'Inspect'], 'shield-outline': ['盾牌', 'Shield'],
       'drag-handle-outline': ['点阵', 'Dots'], 'workspace-tree-outline': ['目录树', 'Tree'],
-      intro: ['管理角色提示词、默认模型和按需挂载的技能。', 'Manage role prompts, model defaults and optional skills.'],
+      back: ['返回列表', 'Back to list'], reload: ['刷新', 'Refresh'],
+      clearSearch: ['清空搜索', 'Clear search'],
+      skillCount: ['技能数', 'Skills'], provider: ['提供商', 'Provider'], modelSettings: ['模型设置', 'Model settings'],
       findRole: ['搜索角色或技能', 'Search roles or skills'], findSet: ['搜索技能集或目录', 'Search skill sets or directories'],
       noResults: ['没有匹配的结果', 'No matching results'], selected: ['只看已选', 'Selected only'],
       provided: ['插件提供', 'Plugin source'], show: ['展开说明', 'Show description'], hide: ['收起说明', 'Collapse description'],
@@ -65,6 +66,7 @@ window.__ModuleLoader__.load({
     const folderName = path => (path.split(/[\\/]/).filter(Boolean).at(-1) || path).slice(0, 100)
     const paths = {
       plus: 'M12 5v14M5 12h14', search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+      back: 'M20 12H4m7-7-7 7 7 7',
       refresh: 'M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6',
       trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
       layers: 'm3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
@@ -111,11 +113,12 @@ window.__ModuleLoader__.load({
     }
     const folderDefaults = { icon: 'folder-open-outline', color: 'orange' }
     const pluginDefaults = { icon: 'layers-outline', color: 'violet' }
+    const setDefaults = set => set.path ? folderDefaults : { ...pluginDefaults, ...set.defaultAppearance }
     const roleStyle = role => ({ ...roleDefaults(role), ...role.appearance })
     const artwork = (icon, size) => icon === 'custom' ? h(Icon, { size }) : glyph(icon, size)
-    function tile({ icon, color }, props) {
+    function tile({ icon, color }, props, size = 24) {
       return h(props ? 'button' : 'span', { className: 'rl-tile', 'data-kind': icon, 'data-color': color,
-        style: { '--ink': palette[color] }, ...props }, artwork(icon, 24))
+        style: { '--ink': palette[color] }, ...props }, artwork(icon, size))
     }
     function Icon({ size = 21 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -222,13 +225,19 @@ window.__ModuleLoader__.load({
         useEffect(() => { if (!canPick) setPicking(false) }, [canPick])
         const [data, setData] = useState(null)
         const [tab, setTab] = useState('roles')
+        const [selection, setSelection] = useState({})
+        const [detailOpen, setDetailOpen] = useState(false)
+        const selectedEntry = useRef(null)
+        const openPage = useRef(null)
         const tabsId = useId()
         const tabId = tabsId + '-' + tab
         const [draft, setDraft] = useState(null)
         const [styling, setStyling] = useState(null)
         const styleTrigger = useRef(null)
         const [query, setQuery] = useState('')
-        const [filter, setFilter] = useState('')
+        const [filters, setFilters] = useState({ roles: '', sets: '' })
+        const filter = filters[tab]
+        const setFilter = value => setFilters(prev => ({ ...prev, [tab]: value }))
         const [selectedOnly, setSelectedOnly] = useState(false)
         const requestId = useRef(0)
         const [pending, setPending] = useState('load')
@@ -243,6 +252,19 @@ window.__ModuleLoader__.load({
           return () => clearTimeout(timer)
         }, [copy])
         function open(value) { setStyling(null); setPicking(false); setDraft(value); setQuery(''); setSelectedOnly(false); setError('') }
+        function matchesFilter(item, needle) {
+          return !needle || [item.name, item.label, item.rootPath || item.path, ...item.skills.flatMap(s => [s.name, s.path])]
+            .join(' ').toLowerCase().includes(needle)
+        }
+        function showItem(page, item) {
+          const key = page === 'roles' ? item.name : item.id
+          setFilters(prev => matchesFilter(item, prev[page].trim().toLowerCase()) ? prev : { ...prev, [page]: '' })
+          setSelection(prev => ({ ...prev, [page]: key }))
+          setTab(page)
+          setDetailOpen(true)
+          setError('')
+          setCopy(null)
+        }
         async function send(body) {
           const refresh = body?.action === 'refresh'
           if (saving || (refresh && pending)) return
@@ -257,7 +279,14 @@ window.__ModuleLoader__.load({
             if (refresh || body?.action === 'saveRole' || body?.action === 'removeRole'
               || body?.action === 'saveAppearance' && body.kind === 'role') badges.refresh()
             if (!body || refresh) return
-            if (body?.action === 'addDirectory' || body?.action === 'saveRole' && !body.edit) setFilter('')
+            if (body.action === 'addDirectory') {
+              const added = result.collections.find(set => set.path && !data.collections.some(old => old.id === set.id))
+              if (added) showItem('sets', added)
+            } else if (body.action === 'saveRole') {
+              showItem('roles', { ...body.role, name: body.role.name.trim() })
+            } else if (body.action === 'removeRole' || body.action === 'removeDirectory') {
+              setDetailOpen(false)
+            }
             open(null)
           } catch (e) {
             if (requestId.current === id) setError(Object.hasOwn(labels, e.message) ? e.message : 'error')
@@ -285,11 +314,11 @@ window.__ModuleLoader__.load({
         }, [action])
         const removing = action === 'removeRole' || action === 'removeDirectory'
         const field = (label, props) => h('label', null, t(label), h('input', { ...props, required: true }))
-        const search = (label, value, change) => h('div', { className: 'rl-search' }, glyph('search'),
-          h('input', { type: 'search', 'aria-label': t(label), placeholder: t(label), value, onChange: e => change(e.target.value),
+        const search = (label, value, change, disabled = false) => h('div', { className: 'rl-search' }, glyph('search'),
+          h('input', { type: 'search', 'aria-label': t(label), placeholder: t(label), disabled, value, onChange: e => change(e.target.value),
             onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() } }))
-        const remove = (action, id, label) => h('button', { type: 'button', className: 'rl-icon rl-remove',
-          title: t('remove'), 'aria-label': t('remove') + ' ' + label, onClick: () => open({ action, id, label }) }, glyph('trash'))
+        const remove = (action, id, label) => button('remove', () => open({ action, id, label }),
+          { className: 'rl-remove', icon: 'trash', 'aria-label': t('remove') + ' ' + label })
         const updateRole = delta => patch({ role: { ...draft.role, ...delta } })
         function modelFields(selection) {
           const models = menu?.models ?? []
@@ -411,17 +440,17 @@ window.__ModuleLoader__.load({
           const heading = removing ? draft.label : t(role ? draft.edit ? 'edit' : 'add' : 'newSet')
           return h('form', { onSubmit: e => { e.preventDefault(); send(draft) } },
             h('header', { className: 'rl-edit-head' },
-              h('h2', null, h('span', null, t('title'), ' / '), heading),
-              h('div', { className: 'rl-actions' }, button('cancel', () => open(null)),
+              h('h2', null, heading),
+              h('div', { className: 'rl-actions' }, button('cancel', () => open(null), { autoFocus: removing }),
                 button(removing ? 'confirm' : 'save', undefined, { type: 'submit', className: removing ? 'rl-danger' : 'rl-primary' })),
               status),
             removing ? h('p', null, t(action === 'removeRole' ? 'removeRole' : 'keepFiles')) :
               role ? h('div', { className: 'rl-fields' },
-                field('name', { maxLength: 48, value: role.name, disabled: draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
+                field('name', { maxLength: 48, value: role.name, disabled: draft.edit, autoFocus: !draft.edit, onChange: e => updateRole({ name: e.target.value }) }),
                 stylePicker(roleDefaults(role), draft.appearance, appearance => patch({ appearance })),
                 h('div', null,
                   h('label', null, t('rolePrompt'), h('textarea', { rows: 3, value: role.role_prompt, maxLength: 1000,
-                    'aria-describedby': 'rl-prompt-hint', onChange: e => updateRole({ role_prompt: e.target.value }) })),
+                    autoFocus: draft.edit, 'aria-describedby': 'rl-prompt-hint', onChange: e => updateRole({ role_prompt: e.target.value }) })),
                   h('small', { id: 'rl-prompt-hint' }, t('promptHint'))),
                 modelFields(role.default_model),
                 h('div', { className: 'rl-picker' },
@@ -431,34 +460,48 @@ window.__ModuleLoader__.load({
                   skillList())) :
               h('div', { className: 'rl-fields' },
                 h('div', { className: 'rl-folder' },
-                  field('path', { value: draft.path, title: draft.path, placeholder: t(canPick ? 'pastePath' : 'manualPath'),
+                  field('path', { autoFocus: true, value: draft.path, title: draft.path, placeholder: t(canPick ? 'pastePath' : 'manualPath'),
                     onChange: e => patch({ path: e.target.value }) }),
                   canPick && button('browse', () => { setError(''); setPicking(true) }, { icon: 'folder' })),
                 field('name', { value: draft.label, maxLength: 100, onChange: e => patch({ label: e.target.value }) }),
                 stylePicker(folderDefaults, draft.appearance, appearance => patch({ appearance })),
                 h('p', null, t('hint'))))
         }
-        function roleRow(role) {
+        function related(page, item) {
+          return h('button', { key: page === 'roles' ? item.name : item.id, type: 'button',
+            className: 'rl-link', disabled: !!styling, onClick: () => showItem(page, item) },
+            page === 'roles' ? item.name : item.label)
+        }
+        function roleDetail(role) {
           const model = role.default_model
-          const skills = role.skills.map(ref => {
-            const found = data.collections.some(c => c.id === ref.source && c.skills.some(item => item.name === ref.name))
-            return found ? ref.name : ref.name + ' (' + t('missing') + ')'
-          })
           const edit = () => open({ action: 'saveRole', role, edit: true, appearance: storedStyle('role', role.name) })
           const style = rowStyle('role', role.name, role.name, roleDefaults(role))
-          return h('div', { key: role.name }, h('article', { className: 'rl-row rl-role' },
+          return h('article', null,
             style.trigger,
-            h('div', { className: 'rl-main' },
-              h('div', { className: 'rl-title' },
-                h('h3', { title: role.name }, role.name),
-                model && h('small', null, modelLabel(model))),
-              h('p', { title: role.role_prompt }, role.role_prompt || t('noPrompt')),
-              h('div', { className: 'rl-meta' }, glyph('layers', 14),
-                h('small', { title: skills.join('\n') }, skills.join(' · ') || t('noSkills')))),
-            h('button', { type: 'button', className: 'rl-icon rl-open', onClick: edit,
-              'aria-label': t('edit') + ' ' + role.name,
-              title: [role.name, role.role_prompt, model && modelLabel(model), ...skills].filter(Boolean).join('\n') }, glyph('designer')),
-            remove('removeRole', role.name, role.name)), style.panel)
+            h('h2', null, role.name),
+            h('p', { className: 'rl-intro' }, role.role_prompt || t('noPrompt')),
+            style.panel || h('div', { className: 'rl-actions' },
+              button('edit', edit, { icon: 'designer', 'aria-label': t('edit') + ' ' + role.name }),
+              remove('removeRole', role.name, role.name)),
+            h('div', { className: 'rl-info' },
+              h('section', null,
+                h('h3', null, t('skills'), h('small', null, role.skills.length)),
+                !role.skills.length && h('p', { className: 'rl-note' }, t('noSkills')),
+                role.skills.map(ref => {
+                  const set = data.collections.find(item => item.id === ref.source)
+                  const skill = set?.skills.find(item => item.name === ref.name)
+                  return h('section', { key: ref.name, className: 'rl-item' },
+                    h('header', null, h('h4', null, ref.name),
+                      set && related('sets', set)),
+                    !skill ? h('small', null, t('missing')) :
+                      skill.description && h(Description, { text: skill.description }))
+                })),
+              h('section', { className: 'rl-facts' },
+                h('h3', null, t('modelSettings')),
+                h('dl', null,
+                  model && h('dt', null, t('provider')), model && h('dd', null, model.provider),
+                  h('dt', null, t('model')), h('dd', null, model?.model || t('followDefault')),
+                  h('dt', null, t('effort')), h('dd', null, model?.reasoning_effort || t('autoEffort'))))))
         }
         function pathLine(path, name) {
           const feedback = copy?.path === path && t(copy.message)
@@ -471,64 +514,120 @@ window.__ModuleLoader__.load({
             }, { className: 'rl-link', icon: 'copy', 'aria-label': t('copyPath') + ' · ' + name }),
             h('span', { 'aria-live': 'polite' }, feedback))
         }
-        function setRow(set) {
-          const count = set.skills.length
+        function setDetail(set) {
           const root = set.rootPath || set.path
-          const style = rowStyle('set', set.id, set.label, set.path ? folderDefaults : { ...pluginDefaults, ...set.defaultAppearance })
-          return h('article', { key: set.id, className: 'rl-source' },
-            h('div', { className: 'rl-row' }, style.trigger,
-              h('div', { className: 'rl-main' },
-                h('div', { className: 'rl-title' }, h('h3', { title: set.label }, set.label),
-                  !count && h('small', null, t(set.enabled === false ? 'disabled' : set.unavailable ? 'missing' : 'none'))),
-                !set.path && h('p', { title: set.id }, t('provided') + ' · ' + set.id),
-                root ? pathLine(root, set.label) : h('small', null, t(set.skills.some(s => s.path) ? 'separate' : 'noPath')),
-                set.temporary && h('small', null, t('temporary'))),
-              set.path && button(set.enabled ? 'disable' : 'enable', () => send({ action: 'toggleDirectory', id: set.id })),
-              set.path && remove('removeDirectory', set.id, set.label)),
-            style.panel,
-            count > 0 && h('details', null, h('summary', null, t('details') + ' · ' + count), set.skills.map(s => {
-              const users = data.roles.filter(role => role.skills.some(ref => ref.source === set.id && ref.name === s.name))
-              return h('section', { key: s.name }, h('h4', null, s.name),
-                s.description && h(Description, { text: s.description }),
-                s.path ? pathLine(s.path, s.name) : h('small', null, t('noPath')),
-                users.length > 0 && h('small', { className: 'rl-used' }, t('used') + ' · ' + users.map(role => role.name).join(', ')))
-            })))
+          const style = rowStyle('set', set.id, set.label, setDefaults(set))
+          return h('article', null,
+            style.trigger,
+            h('h2', null, set.label),
+            !set.path && h('p', { className: 'rl-intro' }, t('provided') + ' · ' + set.id),
+            root ? pathLine(root, set.label) : h('small', null, t(set.skills.some(s => s.path) ? 'separate' : 'noPath')),
+            set.temporary && h('small', null, t('temporary')),
+            style.panel || set.path && h('div', { className: 'rl-actions' },
+              button(set.enabled ? 'disable' : 'enable', () => send({ action: 'toggleDirectory', id: set.id })),
+              remove('removeDirectory', set.id, set.label)),
+            !set.skills.length
+              ? h('p', { className: 'rl-note' }, t(set.enabled === false ? 'disabled' : set.unavailable ? 'missing' : 'none'))
+              : h('details', { open: true }, h('summary', null, t('details') + ' · ' + set.skills.length), set.skills.map(s => {
+                const users = data.roles.filter(role => role.skills.some(ref => ref.source === set.id && ref.name === s.name))
+                return h('section', { key: s.name, className: 'rl-item' }, h('h4', null, s.name),
+                  s.description && h(Description, { text: s.description }),
+                  s.path ? pathLine(s.path, s.name) : h('small', null, t('noPath')),
+                  users.length > 0 && h('div', { className: 'rl-used' }, t('used'),
+                    users.map(role => related('roles', role))))
+              })))
         }
-        function cards() {
-          const needle = filter.toLowerCase().trim()
-          const roles = tab === 'roles'
-          const all = roles ? data.roles : data.collections
-          const matches = all.filter(item => [item.name, item.label, item.rootPath || item.path, ...item.skills.flatMap(s => [s.name, s.path])]
-            .join(' ').toLowerCase().includes(needle))
-          return matches.length ? matches.map(roles ? roleRow : setRow) :
-            h('p', { className: 'rl-empty' }, t(needle ? 'noResults' : roles ? 'empty' : 'noSets'))
-        }
-        const status = pending && !refreshing ? h('p', { role: 'status', className: 'rl-loading' }, t('loading')) :
-          error && h('p', { role: 'alert' }, t(error))
+        const roles = tab === 'roles'
+        const keyOf = item => roles ? item.name : item.id
+        const needle = filter.toLowerCase().trim()
+        const items = (roles ? data?.roles : data?.collections) ?? []
+        const matches = needle ? items.filter(item => matchesFilter(item, needle)) : items
+        // A temporary search fallback must not replace the user's selection.
+        const current = matches.find(item => keyOf(item) === selection[tab]) ?? matches[0]
+        const currentId = current && keyOf(current)
+        const editing = !!draft || !!styling && styling.id === currentId
+        const showDetail = editing || !!current && detailOpen
         const choosing = action === 'addDirectory' && picking && canPick
-        return h('section', { className: 'rl-root', key: action || 'list' }, h('fieldset', { disabled: saving || choosing },
-          draft ? editor() : h('div', null,
-            h('header', { className: 'rl-head' },
-              h('div', null, h('h2', null, t('title')), h('p', null, t('intro'))),
+        const status = error ? h('p', { role: 'alert' }, t(error)) :
+          pending && !refreshing && h('p', { role: 'status', className: 'rl-loading' }, t('loading'))
+        useEffect(() => {
+          if (!showDetail && openPage.current === tab) selectedEntry.current?.focus({ preventScroll: true })
+          openPage.current = showDetail ? tab : null
+          selectedEntry.current?.scrollIntoView({ block: 'nearest' })
+        }, [tab, currentId, filter, showDetail])
+        useEffect(() => {
+          if (styling && styling.id !== currentId) setStyling(null)
+        }, [currentId, styling])
+        function switchTab(value) {
+          if (editing || value === tab) return
+          setTab(value)
+          setDetailOpen(false)
+          setCopy(null)
+        }
+        function tabs() {
+          const options = ['roles', 'sets']
+          function navigate(event) {
+            const key = event.key
+            if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return
+            event.preventDefault()
+            const next = key === 'Home' ? 0 : key === 'End' ? 1 : 1 - options.indexOf(tab)
+            event.currentTarget.querySelectorAll('button')[next].focus()
+            switchTab(options[next])
+          }
+          return h('div', { role: 'tablist', 'aria-label': t('title'), className: 'rl-tabs', onKeyDown: navigate },
+            options.map(value => {
+              const id = tabsId + '-' + value
+              return h('button', {
+                type: 'button', key: value, id, role: 'tab', disabled: editing, tabIndex: value === tab ? 0 : -1,
+                'aria-controls': id + '-panel', 'aria-selected': value === tab, onClick: () => switchTab(value),
+              }, t(value))
+            }))
+        }
+        function entry(item) {
+          const key = keyOf(item)
+          const label = roles ? item.name : item.label
+          const kind = roles ? 'role' : 'set'
+          const defaults = roles ? roleDefaults(item) : setDefaults(item)
+          const active = item === current
+          const appearance = active && styling ? styling.appearance : storedStyle(kind, key)
+          return h('button', {
+            key, type: 'button', className: 'rl-entry', title: label, disabled: editing,
+            ref: active ? selectedEntry : null, 'aria-current': active ? 'page' : undefined,
+            onClick: () => showItem(tab, item),
+          }, tile({ ...defaults, ...appearance }, null, 16),
+          h('span', { className: 'rl-name' }, label),
+          h('small', { title: t('skillCount') }, item.enabled === false ? t('disabled') : item.unavailable ? t('missing') : item.skills.length))
+        }
+        const emptyState = !current && data && h('div', { className: 'rl-placeholder' },
+          needle ? glyph('search', 28) : artwork(roles ? 'custom' : 'layers-outline', 28),
+          h('p', null, t(needle ? 'noResults' : roles ? 'empty' : 'noSets')),
+          needle && button('clearSearch', () => setFilter(''), { className: 'rl-link' }))
+        return h('section', { className: 'rl-root' }, h('fieldset', { disabled: saving || choosing },
+          h('div', { className: 'rl-frame' },
+            h('header', { className: 'rl-head' }, tabs(),
               h('div', { className: 'rl-actions' },
-                h('button', { type: 'button', className: 'rl-icon', 'aria-label': t('refresh'), title: t('refresh'),
-                  'aria-busy': refreshing, 'aria-disabled': !!pending,
-                  onClick: () => send({ action: 'refresh' }) }, glyph('refresh', 18)),
-                tab === 'roles'
-                  ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }), { className: 'rl-primary', icon: 'plus', disabled: !data })
-                  : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }), { className: 'rl-primary', icon: 'plus', disabled: !data }))),
-            h('div', { className: 'rl-toolbar' },
-              h(SegmentedTabs, {
-                size: 'sm', className: 'rl-tabs', label: t('title'), value: tab,
-                onChange: value => { if (value !== tab) { setStyling(null); setTab(value); setFilter('') } },
-                items: ['roles', 'sets'].map(value => {
-                  const id = tabsId + '-' + value
-                  return { value, label: t(value), id, panelId: id + '-panel' }
+                button('reload', () => send(data ? { action: 'refresh' } : undefined), {
+                  icon: 'refresh', className: 'rl-refresh', title: t('refresh'), 'aria-label': t('refresh'),
+                  'aria-busy': refreshing, disabled: editing || !!pending,
                 }),
-              }),
-              search(tab === 'roles' ? 'findRole' : 'findSet', filter, setFilter)),
-            h('div', { className: 'rl-list', key: tab, role: 'tabpanel', 'aria-busy': !!pending,
-              id: tabId + '-panel', 'aria-labelledby': tabId }, status, data && cards()))),
+                roles
+                  ? button('add', () => open({ action: 'saveRole', role: { name: '', role_prompt: '', skills: [] } }),
+                    { className: 'rl-primary', icon: 'plus', title: t('add'), disabled: !data || editing })
+                  : button('newSet', () => open({ action: 'addDirectory', label: '', path: '' }),
+                    { className: 'rl-primary', icon: 'plus', title: t('newSet'), disabled: !data || editing })),
+              !draft && error && status),
+            h('div', { className: 'rl-workspace', role: 'tabpanel', 'aria-busy': !!pending,
+              id: tabId + '-panel', 'aria-labelledby': tabId, 'data-detail': showDetail },
+              h('nav', { 'aria-label': t(tab) },
+                h('div', { className: 'rl-filter' }, search(roles ? 'findRole' : 'findSet', filter, setFilter, editing)),
+                h('div', { className: 'rl-list', key: tab },
+                  matches.map(entry),
+                  emptyState,
+                  !data && !error && status)),
+              h('div', { className: 'rl-content', key: JSON.stringify([tab, currentId, action]) },
+                !editing && showDetail && button('back', () => setDetailOpen(false), { icon: 'back', className: 'rl-back', autoFocus: true }),
+                !draft && saving && status,
+                draft ? editor() : !current ? emptyState : roles ? roleDetail(current) : setDetail(current))))),
           choosing && renderFactorySlot('directory.browser', {
             open: true, busy: false,
             onCancel: () => setPicking(false),
@@ -605,22 +704,22 @@ window.__ModuleLoader__.load({
 .rl-session-role > svg { flex: none; }
 .rl-session-role > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-root {
-  --rl-line: var(--dsw-alias-border-l3, #80808036);
-  --rl-hover: var(--dsw-alias-interactive-bg-hover, #80808016);
-  --rl-accent: var(--dsw-alias-state-business-primary, #4777da);
-  --rl-muted: var(--dsw-alias-label-secondary, GrayText);
-  --rl-subtle: var(--dsw-alias-label-tertiary, GrayText);
-  --rl-danger: var(--dsw-alias-state-error-primary, #dc3642);
-  --rl-surface: var(--dsw-alias-bg-base, Canvas);
-  --rl-inset: clamp(20px, 4vw, 48px);
+  --rl-line: var(--dsw-alias-border-l3);
+  --rl-hover: var(--dsw-alias-interactive-bg-hover);
+  --rl-accent: var(--dsw-alias-state-business-primary);
+  --rl-muted: var(--dsw-alias-label-secondary);
+  --rl-subtle: var(--dsw-alias-label-tertiary);
+  --rl-danger: var(--dsw-alias-state-error-primary);
+  --rl-surface: var(--dsw-alias-bg-base);
+  --rl-inset: clamp(20px, 4vw, 40px);
   container: role-library / inline-size;
-  flex: 1; width: 100%; height: 100%; min-height: 0; overflow: auto;
-  padding-inline: var(--rl-inset); scroll-padding-top: 90px;
-  color: var(--dsw-alias-label-primary, CanvasText);
+  flex: 1; width: 100%; height: 100%; min-height: 0; overflow: hidden;
+  color: var(--dsw-alias-label-primary);
   font: 13px/20px var(--dsw-font-family, system-ui, sans-serif);
 }
 .rl-root, .rl-root * { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
-.rl-root fieldset { border: 0; width: 100%; max-width: 960px; margin: 0 auto; padding: 0 0 48px; }
+.rl-root fieldset { border: 0; width: 100%; height: 100%; padding: 0; margin: 0; }
+.rl-root .rl-frame { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
 .rl-root :is(h2, h3, h4, p, form) { margin: 0; }
 .rl-root :is(h2, h3, h4) { font-weight: 500; }
 .rl-root h2 { font-size: 20px; line-height: 28px; }
@@ -629,12 +728,8 @@ window.__ModuleLoader__.load({
 .rl-root p { color: var(--rl-muted); }
 .rl-root small { display: block; font-size: 12px; line-height: 18px; font-weight: 400; color: var(--rl-subtle); }
 .rl-root svg { flex: none; }
-.rl-root :is(header, .rl-toolbar, .rl-actions, .rl-title, .rl-meta) {
-  display: flex; align-items: center; gap: 8px;
-}
-.rl-root :is(header, .rl-toolbar) { flex-wrap: wrap; }
-.rl-root :is(header, .rl-toolbar) > :first-child { margin-inline-end: auto; }
-/* Let the Plugins page's SegmentedTabs own its buttons, hover and focus ring. */
+.rl-root :is(header, .rl-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rl-root header > :first-child { margin-inline-end: auto; }
 .rl-root :is(button:where(:not([role=tab])), input:where(:not([type=checkbox])), textarea, select) {
   font: inherit; color: inherit; border: 1px solid var(--rl-line);
   background: transparent; border-radius: var(--dsw-radius-md, 8px); padding: 7px 10px;
@@ -651,32 +746,91 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, CanvasText));
 }
 .rl-root button.rl-danger { background: var(--rl-danger); color: white; }
-.rl-root button.rl-icon { width: 32px; flex: none; border: 0; padding: 0; color: var(--rl-muted); }
+.rl-root .rl-remove { color: var(--rl-muted); }
 @keyframes rl-refresh { to { transform: rotate(360deg); } }
 @keyframes rl-wait { from { visibility: hidden; } to { visibility: visible; } }
 .rl-root .rl-loading { animation: rl-wait 150ms step-end; }
 @media (prefers-reduced-motion: no-preference) {
-  .rl-root .rl-icon[aria-busy=true] svg { animation: rl-refresh 900ms linear 150ms infinite; }
+  .rl-root .rl-refresh[aria-busy=true] svg { animation: rl-refresh 900ms linear 150ms infinite; }
+  .rl-root .rl-tabs::after { transition: transform 160ms ease; }
 }
-.rl-root .rl-head { padding: 28px 0 24px; gap: 16px; }
-.rl-root .rl-head p { margin-top: 4px; }
-.rl-root .rl-toolbar { margin-bottom: 22px; gap: 12px; }
-.rl-root .rl-tabs { width: fit-content; min-width: min(240px, 100%); max-width: 100%; }
+.rl-root .rl-head {
+  min-height: 53px; padding: 8px 16px 8px 14px; border-bottom: .5px solid var(--rl-line);
+}
+.rl-root .rl-head .rl-actions { gap: 12px; }
+.rl-root .rl-head [role=alert] { flex-basis: 100%; margin: 6px 0 0; }
+.rl-root .rl-tabs { --tab-gap: 22px; display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--tab-gap); position: relative; }
+.rl-root .rl-tabs button {
+  font: inherit; font-size: 15px; height: 36px; min-width: 44px; padding: 0 6px; white-space: nowrap;
+  border: 0; background: transparent; color: var(--rl-subtle);
+}
+.rl-root .rl-tabs button[aria-selected=true] { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.rl-root .rl-tabs button:disabled { cursor: default; }
+.rl-root .rl-tabs button:focus-visible { outline: 2px solid var(--rl-accent); }
+.rl-root .rl-tabs::after {
+  content: ''; position: absolute; bottom: -8px; left: 0; width: calc((100% - var(--tab-gap)) / 2);
+  height: 2px; background: currentColor; pointer-events: none;
+}
+.rl-root .rl-tabs:has(button:last-child[aria-selected=true])::after { transform: translateX(calc(100% + var(--tab-gap))); }
 .rl-root button[aria-pressed=true] { background: var(--rl-hover); color: var(--dsw-alias-label-primary); }
 .rl-root .rl-search { position: relative; flex: 0 1 270px; }
-.rl-root .rl-search svg { position: absolute; top: 9px; left: 10px; color: var(--rl-subtle); pointer-events: none; }
-.rl-root .rl-search input[type=search] { width: 100%; height: 34px; padding-left: 32px; }
+.rl-root .rl-search svg { position: absolute; top: 8px; left: 9px; color: var(--rl-subtle); pointer-events: none; }
+.rl-root .rl-search input[type=search] { width: 100%; height: 32px; padding-left: 30px; }
 .rl-root input::placeholder { color: var(--rl-subtle); }
 .rl-root :is([role=alert], [role=status]) { margin-bottom: 16px; }
 .rl-root [role=alert] { color: var(--rl-danger); }
-.rl-root .rl-empty { text-align: center; padding: 48px 0; color: var(--rl-subtle); }
-
-/* Keep the icon, text and trailing actions aligned with the Plugins page. */
-.rl-root .rl-list { display: flex; flex-direction: column; gap: 2px; }
-.rl-root .rl-row {
-  position: relative; display: flex; gap: 14px; align-items: center;
-  margin-inline: -8px; padding: 8px; border-radius: var(--dsw-radius-xl, 14px);
+.rl-root .rl-empty { text-align: center; padding: 30px 12px; color: var(--rl-subtle); }
+.rl-root .rl-placeholder {
+  display: grid; place-items: center; align-content: center; gap: 12px; padding: 32px 12px;
+  height: 100%; text-align: center; color: var(--rl-subtle);
 }
+.rl-root .rl-list .rl-placeholder { display: none; }
+
+/* The filters and header stay put while each pane scrolls independently. */
+.rl-root .rl-workspace {
+  display: grid; grid-template-columns: clamp(224px, 26cqw, 320px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr); min-height: 0;
+}
+.rl-root nav { display: flex; flex-direction: column; min-height: 0; border-inline-end: .5px solid var(--rl-line); }
+.rl-root .rl-filter { flex: none; padding: 14px; border-bottom: .5px solid var(--rl-line); }
+.rl-root .rl-list, .rl-root .rl-content { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.rl-root .rl-list { padding: 10px; scroll-padding: 10px; }
+.rl-root .rl-list .rl-loading { padding: 12px; }
+.rl-root button.rl-entry {
+  display: flex; width: 100%; padding: 5px 6px; gap: var(--dsh-sidebar-label-gap, 6px);
+  justify-content: start; min-height: 34px; text-align: start; border: 0; font-weight: 400; line-height: 22px;
+}
+.rl-root .rl-entry + .rl-entry { margin-top: 2px; }
+.rl-root .rl-entry[aria-current] { background-color: var(--rl-hover); }
+.rl-root .rl-entry:focus-visible { outline-offset: -2px; }
+.rl-root .rl-entry .rl-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-root .rl-entry small { margin-inline-end: 4px; font-variant-numeric: tabular-nums; }
+.rl-root .rl-entry .rl-tile { width: 22px; height: 22px; border-radius: var(--dsw-radius-sm, 6px); }
+.rl-root .rl-content {
+  container: role-detail / inline-size; padding: 0 var(--rl-inset) 44px; scroll-padding-top: 84px;
+}
+.rl-root .rl-content > * { max-width: 960px; margin-inline: auto; }
+.rl-root .rl-content > article { padding-top: 44px; }
+.rl-root .rl-content > :is([role=alert], [role=status]) { margin: 24px auto 0; }
+.rl-root button.rl-back { display: none; }
+.rl-root article h2 { margin: 14px 0 8px; font-size: 22px; line-height: 30px; letter-spacing: -.015em; }
+.rl-root .rl-intro { white-space: pre-wrap; font-size: 14px; line-height: 1.7; user-select: text; }
+.rl-root article > .rl-actions { margin-top: 16px; gap: 10px; }
+.rl-root article > .rl-actions button { min-height: 36px; }
+.rl-root .rl-info { display: grid; grid-template-columns: minmax(0, 1fr) 27%; gap: clamp(28px, 6cqw, 64px); margin-top: 44px; }
+.rl-root .rl-info h3, .rl-root summary {
+  display: flex; align-items: center; gap: 8px; padding-bottom: 12px;
+  font-size: 15px; font-weight: 500; line-height: 22px; border-bottom: .5px solid var(--rl-line);
+}
+.rl-root .rl-note { margin-top: 18px; }
+.rl-root .rl-facts dl { margin: 0; }
+.rl-root .rl-facts dt { margin: 18px 0 4px; color: var(--rl-subtle); }
+.rl-root .rl-facts dd { margin: 0; user-select: text; }
+.rl-root .rl-item { padding-block: 16px; border-bottom: .5px solid var(--rl-line); }
+.rl-root .rl-item h4 { font-size: 14px; user-select: text; }
+.rl-root .rl-item .rl-description { margin-top: 6px; }
+.rl-root .rl-item .rl-description small { font-size: 13px; line-height: 20px; }
+.rl-root .rl-item .rl-link { flex-shrink: 0; max-width: 100%; }
 .rl-root .rl-tile {
   display: grid; place-items: center; width: 48px; height: 48px; flex: none;
   border-radius: var(--dsw-radius-lg, 12px);
@@ -686,7 +840,7 @@ window.__ModuleLoader__.load({
 }
 .rl-root button.rl-tile { position: relative; z-index: 1; padding: 0; }
 .rl-root button.rl-tile[aria-expanded=true], .rl-root button.rl-tile:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
-.rl-root .rl-inline-style { margin: 4px 0 16px 62px; }
+.rl-root .rl-inline-style { margin: 16px 0; }
 .rl-root .rl-appearance { padding: 12px 16px; border: 1px solid var(--rl-line); border-radius: var(--dsw-radius-lg, 12px); }
 .rl-root .rl-preview { display: flex; gap: 16px; align-items: center; margin-top: 8px; }
 .rl-root .rl-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
@@ -703,31 +857,23 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 0 0 1px var(--rl-line);
 }
 .rl-root .rl-appearance .rl-actions { justify-content: flex-end; margin-top: 10px; }
-.rl-root .rl-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; flex: 1; }
-.rl-root .rl-main :is(h3, p, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rl-root .rl-main h3 { flex-shrink: 0; max-width: 100%; }
-.rl-root .rl-main p { line-height: 18px; }
-.rl-root .rl-meta { gap: 5px; color: var(--rl-subtle); }
-.rl-root .rl-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--dsw-radius-xl, 14px); }
-.rl-root .rl-remove { position: relative; margin-left: -8px; }
-.rl-root details { padding: 0 0 12px 62px; }
-.rl-root summary { color: var(--rl-accent); width: fit-content; font-size: 13px; line-height: 26px; }
-.rl-root .rl-path { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: var(--rl-muted); }
+.rl-root details { margin-top: 38px; }
+.rl-root summary { gap: 6px; }
+.rl-root summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(-45deg); margin-inline: 3px 5px; }
+.rl-root details[open] summary::before { transform: rotate(45deg); margin-top: -3px; }
+.rl-root .rl-path { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 6px; font-size: 12px; color: var(--rl-muted); }
 .rl-root .rl-path code {
   font-family: var(--ds-font-family-code, monospace); font-size: 12px; line-height: 18px;
   white-space: pre-wrap; user-select: text; cursor: text;
 }
 .rl-root .rl-path button { flex: none; }
-.rl-root details .rl-path { margin-top: 5px; }
-.rl-root details section { padding-block: 12px; border-bottom: .5px solid var(--rl-line); }
-.rl-root .rl-used { margin-top: 4px; color: var(--rl-muted); }
+.rl-root .rl-used { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--rl-muted); }
 
 /* Keep actions within reach even when the skill catalogue is long. */
 .rl-root .rl-edit-head {
   position: sticky; top: 0; z-index: 1; background: var(--rl-surface);
   padding: 22px 0 16px; border-bottom: 1px solid var(--rl-line); margin-bottom: 22px;
 }
-.rl-root .rl-edit-head h2 span { color: var(--rl-subtle); }
 .rl-root .rl-edit-head p { flex-basis: 100%; margin: 0; }
 .rl-root .rl-fields { display: grid; gap: 18px; }
 .rl-root .rl-folder { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
@@ -765,21 +911,36 @@ window.__ModuleLoader__.load({
 .rl-root .rl-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rl-root button.rl-link { position: relative; min-height: 20px; padding: 0 2px; border: 0; font-size: 12px; line-height: 18px; color: var(--rl-accent); }
 @media (hover: hover) {
-  .rl-root :is(.rl-role, .rl-skill):hover, .rl-root button:enabled:where(:not(.rl-primary,.rl-danger,[aria-pressed=true],[role=tab])):hover { background-color: var(--rl-hover); }
+  .rl-root .rl-skill:hover, .rl-root button:enabled:where(:not(.rl-primary,.rl-danger,[aria-pressed=true],[role=tab],.rl-tile)):hover { background-color: var(--rl-hover); }
+  .rl-root .rl-tabs button:enabled:hover { color: var(--dsw-alias-label-primary); }
   .rl-root button:is(.rl-primary, .rl-danger):enabled:hover { opacity: .84; }
   .rl-root button.rl-remove:enabled:hover { color: var(--rl-danger); background: var(--dsw-alias-interactive-bg-hover-danger); }
 }
-@container role-library (width < 560px) {
-  .rl-root .rl-row { gap: 8px; }
-  .rl-root .rl-tile { width: 36px; height: 36px; }
-  .rl-root .rl-inline-style { margin-left: 0; }
+@container role-detail (width < 580px) {
+  .rl-root .rl-info { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 28px; }
+  .rl-root .rl-facts { order: -1; }
+  .rl-root .rl-facts dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin-top: 12px; }
+  .rl-root .rl-facts dt { margin: 0; }
   .rl-root .rl-preview { gap: 8px; align-items: start; }
   .rl-root .rl-choices small { width: 100%; }
-  .rl-root .rl-toolbar .rl-search, .rl-root .rl-picker .rl-search { flex-basis: 100%; }
-  .rl-root .rl-title { flex-direction: column; align-items: start; gap: 0; }
-  .rl-root .rl-title small { max-width: 100%; }
+  .rl-root .rl-picker .rl-search { flex-basis: 100%; }
   .rl-root .rl-edit-head h2 { font-size: 16px; }
-  .rl-root details { padding-left: 0; }
+}
+@container role-library (width < 680px) {
+  .rl-root .rl-workspace { grid-template-columns: minmax(0, 1fr); }
+  .rl-root .rl-workspace[data-detail=false] .rl-content,
+  .rl-root .rl-workspace[data-detail=true] nav { display: none; }
+  .rl-root nav { border: 0; }
+  .rl-root .rl-list .rl-placeholder { display: grid; }
+  .rl-root button.rl-back { display: flex; padding-inline: 0; border: 0; margin: 14px 0 0; color: var(--rl-muted); }
+  .rl-root .rl-content > article { padding-top: 18px; }
+}
+@container role-library (width < 480px) {
+  .rl-root .rl-head { padding-inline: 8px 12px; }
+  .rl-root .rl-head .rl-actions { gap: 6px; }
+  .rl-root .rl-tabs { --tab-gap: 6px; }
+  .rl-root .rl-tabs button { font-size: 14px; }
+  .rl-root .rl-head button:is(.rl-refresh, .rl-primary) { width: 32px; gap: 0; padding: 0; font-size: 0; }
 }
 `
     return { inject: ['locale', 'slots', 'layout', 'workspaces', 'contextMenus'], apply }

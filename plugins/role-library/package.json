@@ -1,6 +1,6 @@
 {
   "name": "@local/role-library",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "type": "module",
   "description": "Manage reusable roles, skill directories and session-scoped Worker skills.",
@@ -18,8 +18,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-context-menu",
-        "@deepseek-ai/dsh-client-ui-primitives"
+        "@deepseek-ai/dsh-client-ui-context-menu"
       ]
     }
   }
