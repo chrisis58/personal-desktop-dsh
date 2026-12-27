@@ -143,6 +143,8 @@ check('menu: pointer and keyboard can still reveal actions',
   rowCss.includes('.ts-row:is(:hover, :has(button:focus-visible)) .ts-actions'), true)
 check('menu: inactive buttons stay tabbable without intercepting clicks',
   /\.ts-actions\s*\{[^}]*display: inline-flex;[^}]*opacity: 0;[^}]*pointer-events: none;/.test(rowCss), true)
+check('workspace: the add button grows into unused footer space',
+  /\.ts-ws-add\s*\{[^}]*flex:\s*1\b/.test(rowCss), true)
 
 /* ---- 2. native Session context-menu wiring --------------------------- */
 
@@ -937,6 +939,7 @@ async function testWorkspaces() {
   const rows = () => elements(sidebar(), n => n.props?.className === 'ts-row').map(n => n.props['data-id']).sort()
   const popup = () => view().renderWorkspaceMenu()
   const css = (node, name) => elements(node, n => n.props?.className?.split(' ').includes(name))
+  const footer = () => css(popup(), 'ts-ws-footer')[0]
   const find = (node, name) => elements(node, n => n.type === 'button'
     && (n.props.title === name || n.props['aria-label'] === name || n.children.includes(name)))[0]
   const anchor = { focused: false, focus() { this.focused = true } }
@@ -982,8 +985,12 @@ async function testWorkspaces() {
     open()
     check('workspace: all, pins, default, then host order', keys(), [null, 'a', 'home', 'b'])
     check('workspace: single selection footer keeps clear without repeating appearance or a selection count',
-      [selectionCount(), !!find(css(popup(), 'ts-ws-footer')[0], 'workspace.style'), !!find(popup(), 'workspace.clear')],
+      [selectionCount(), !!find(footer(), 'workspace.style'), !!find(popup(), 'workspace.clear')],
       [0, false, true])
+    check('workspace: clear stays outside Add and does not compete with a folder hint',
+      [css(footer(), 'ts-ws-add-hint').length, !!find(css(footer(), 'ts-ws-add')[0], 'workspace.clear'),
+        !!find(css(footer(), 'ts-ws-footer-end')[0], 'workspace.clear'), typeof footer().props.onClick],
+      [0, false, true, 'undefined'])
     check('workspace: checkmark means selected, folder badge counts and names only extra directories',
       [css(row('b'), 'ts-ws-check')[0].props.title, css(row('a'), 'ts-ws-check').length,
         css(row('a'), 'ts-ws-count')[0].children[0], css(row('a'), 'ts-ws-count')[0].props.title.split('\n')],
@@ -1043,6 +1050,11 @@ async function testWorkspaces() {
     check('workspace: unfiltered picker keeps editing on workspace icons only',
       [!!find(row('a'), 'workspace.style'), css(popup(), 'ts-ws-footer-end').length, scope().props['data-active']],
       [true, 0, false])
+    const addButton = css(footer(), 'ts-ws-add')[0]
+    check('workspace: the folder hint is part of the only footer button with a single tab stop',
+      [elements(footer(), n => n.type === 'button').length, addButton.props['aria-label'],
+        css(addButton, 'ts-ws-add-hint')[0].children.includes('workspace.chooseFolder')],
+      [1, 'workspace.add', true])
     find(row('a'), 'workspace.unpin').props.onClick()
     check('workspace: unpin restores default order', keys(), [null, 'home', 'a', 'b'])
     find(row('b'), 'workspace.pin').props.onClick()
@@ -1227,12 +1239,15 @@ async function testWorkspaces() {
     check('workspace: a directory query cannot hide reviews in a multi-selection footer',
       [keys(), footerReviews()], [['a'], ['workspace.review 2']])
     check('workspace: condensed add button retains the full accessible action in a busy footer',
-      [find(popup(), 'workspace.add').children.at(-1), find(popup(), 'workspace.add').props['aria-label']],
-      ['workspace.addShort', 'workspace.add'])
+      [find(footer(), 'workspace.add').children.includes('workspace.addShort'),
+        find(footer(), 'workspace.add').props['aria-label'], css(footer(), 'ts-ws-add-hint').length],
+      [true, 'workspace.add', 0])
     search('')
     pick('a', true)
     pick('b', true)
     check('workspace: no filter summarizes all reviews', [stats(null).review, footerReviews()], [2, ['workspace.review 2']])
+    check('workspace: review total takes the hint slot and stays outside the add button',
+      [css(footer(), 'ts-ws-add-hint').length, reviewText(css(footer(), 'ts-ws-add')[0])], [0, []])
     find(popup(), 'workspace.multi').props.onClick()
     check('workspace: entering multi-select with no filter keeps the total without a zero selection label',
       [selectionCount(), footerReviews()], [0, ['workspace.review 2']])
@@ -1240,6 +1255,8 @@ async function testWorkspaces() {
     start()
     check('workspace: new session picker shows review counts on rows without a filter summary',
       [reviewText(row('b')), footerReviews(), !!find(popup(), 'workspace.clear')], [['workspace.review 1'], [], false])
+    check('workspace: destination picker also uses the full add button',
+      css(find(footer(), 'workspace.add'), 'ts-ws-add-hint').length, 1)
     press('Escape')
     open()
     pick('a', true)

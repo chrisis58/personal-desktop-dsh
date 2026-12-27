@@ -53,8 +53,10 @@ main folder also show a short id.
   and folder access. Click a custom workspace’s icon or right-click its row to change its appearance.
   With one custom workspace selected, you can also right-click its toolbar icon. Shift+F10 works on
   the toolbar button and the highlighted row. Click **Save** to apply changes.
-- **Add workspace…** opens the Host’s folder picker. The filter picker selects the result. The new-session
-  picker also starts a session there. Choosing a folder already registered by the Host keeps its identity.
+- **Add workspace…** opens the Host’s folder picker. Click anywhere in the footer up to the vertical
+  divider, or anywhere on the row when **Choose folder** appears on the right. The filter picker selects
+  the result. The new-session picker also starts a session there. Choosing a folder already registered
+  by the Host keeps its identity.
 
 ## Workspace identity
 

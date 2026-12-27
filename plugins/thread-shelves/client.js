@@ -237,6 +237,7 @@ window.__ModuleLoader__.load({
       'workspace.unpin': 'Unpin workspace',
       'workspace.add': 'Add workspace…',
       'workspace.addShort': 'Add…',
+      'workspace.chooseFolder': 'Choose folder',
       'workspace.newSession': 'New session in {name}',
       'workspace.defaultName': 'Default workspace',
       'workspace.style': 'Icon and color',
@@ -343,6 +344,7 @@ window.__ModuleLoader__.load({
       'workspace.unpin': '取消置顶工作区',
       'workspace.add': '添加工作区…',
       'workspace.addShort': '添加…',
+      'workspace.chooseFolder': '选择文件夹',
       'workspace.newSession': '在 {name} 新建会话',
       'workspace.defaultName': '默认工作区',
       'workspace.style': '图标与颜色',
@@ -1374,9 +1376,23 @@ window.__ModuleLoader__.load({
   margin-top: 5px;
   padding-top: 5px;
 }
-.ts-ws-footer .ts-menu-item { font-size: 12px; padding: 0 6px; gap: 6px; }
+.ts-ws-footer .ts-menu-item { height: 36px; font-size: 12px; padding: 0 6px; gap: 6px; }
+.ts-ws-footer .ts-ws-add { flex: 1 1 auto; padding: 0 10px; gap: 12px; white-space: nowrap; }
+.ts-ws-add-hint {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+  font-size: 11px;
+}
 .ts-ws-footer .ts-ws-clear { color: var(--dsw-alias-label-secondary, #6b7280); }
-.ts-ws-footer-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.ts-ws-footer-end { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.ts-ws-footer-end::before {
+  content: "";
+  height: 18px;
+  border-left: 1px solid var(--dsw-alias-border-l3, rgba(0,0,0,.14));
+}
 .ts-ws-footer-end > span { font-size: 11px; white-space: nowrap; }
 .ts-style-panel { border: 0; margin: 0; padding: 6px; min-width: 0; }
 .ts-style-preview { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
@@ -3510,6 +3526,7 @@ window.__ModuleLoader__.load({
         ? [...activeIds].reduce((sum, id) => sum + (workspaceActivity.get(id)?.review ?? 0), 0)
         : workspaceActivity.get(null).review
       const showSelection = !creating && activeIds.size > 0 && (multi || activeIds.size > 1)
+      const showFilterSummary = !creating && (activeIds.size > 0 || reviewCount > 0)
       const rows = useMemo(() => {
         const targets = creating && activeIds.size ? choices.filter(item => activeIds.has(item.id)) : choices
         const matches = matchingWorkspaces(targets, query)
@@ -3639,10 +3656,14 @@ window.__ModuleLoader__.load({
             !rows.length && h('div', { className: 'ts-ws-empty', role: 'status' }, t('workspace.noMatch')),
             h('div', { className: 'ts-ws-footer' },
               h('button', {
-                type: 'button', className: 'ts-menu-item', onClick: onAdd,
+                type: 'button', className: 'ts-menu-item ts-ws-add', onClick: onAdd,
                 title: t('workspace.add'), 'aria-label': t('workspace.add'),
-              }, h(PlusIcon), t(showSelection && reviewCount ? 'workspace.addShort' : 'workspace.add')),
-              !creating && (activeIds.size > 0 || reviewCount > 0) && h('div', { className: 'ts-ws-footer-end' },
+              },
+                h(PlusIcon), t(showSelection && reviewCount ? 'workspace.addShort' : 'workspace.add'),
+                !showFilterSummary && h('span', { className: 'ts-ws-add-hint', 'aria-hidden': true },
+                  h(NativeIcon, { name: 'folder-open-outline', size: 13 }), t('workspace.chooseFolder')),
+              ),
+              showFilterSummary && h('div', { className: 'ts-ws-footer-end' },
                 showSelection && h('span', { role: 'status' },
                   t('workspace.selected', { count: activeIds.size })),
                 reviewCount > 0 && h('span', { className: 'ts-ws-review', title: t('workspace.reviewScope') },
