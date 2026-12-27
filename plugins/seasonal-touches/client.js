@@ -1650,8 +1650,6 @@ window.__ModuleLoader__.load({
       return h('canvas', { ref, 'aria-hidden': true, style: {
         position: 'absolute', inset: '0 0 auto', width: '100%', height: 0,
         pointerEvents: 'none', userSelect: 'none',
-        // Avoid painting across DSH's submit action, which sits inside the lower right corner.
-        maskImage: preview ? undefined : 'radial-gradient(circle at calc(100% - 24px) calc(100% - 24px), transparent 17px, black 34px)',
       } })
     }
 
