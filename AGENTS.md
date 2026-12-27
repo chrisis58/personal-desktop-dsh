@@ -7,6 +7,11 @@
 - 修改插件前先读 [插件目录](plugins/README.md)、目标包的 `package.json`、`cordis.patch.yml`、相关入口、说明和测试。新插件放在 `plugins/<目录名>/`，包名用 `@local/<目录名>`，保留 `private: true`。
 - 会话分组、提醒、收尾和行内交互由 [thread-shelves](plugins/thread-shelves/docs/DETAIL.md) 管理。修改持久化逻辑时，覆盖旧数据迁移、启动时列表不完整和重启恢复。桌面图标栏与窗口布局由 [sidebar-compact](plugins/sidebar-compact/README.md) 管理。
 
+## 插件版本号
+
+- 发布日常优化、小功能或问题修复时，**默认只递增修订号（末位）**。例如，Thread Shelves 优化工作区筛选并增加会话统计时，版本从 `1.3.0` 升到 `1.3.1`。
+- 只有较大的功能迭代才递增次版本号（中间一位），并将修订号归零。
+
 ## 插件发布与订阅索引
 
 **订阅索引 `catalog/plugin-index.json` 由 CI 自动维护。日常发布时不要手动生成、编辑、暂存或提交这个文件。**
