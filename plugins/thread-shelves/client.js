@@ -3512,10 +3512,13 @@ window.__ModuleLoader__.load({
       const panel = useRef(null)
       const input = useRef(null)
       const list = useRef(null)
+      const listScrollTop = useRef(0)
       const gridId = React.useId()
       const [query, setQuery] = useState('')
       const [multi, setMulti] = useState(false)
       const [cursor, setCursor] = useState(() => !creating ? [...activeIds][0] : undefined)
+      // Keep the tab stop and arrow-key position when a pointer leaves the row.
+      const [highlightSource, setHighlightSource] = useState('keyboard')
       const [editing, setEditing] = useState(menu.editId ?? null)
       const environments = useSource(environmentStore)
       const choices = useMemo(() => workspaceChoices(workspaces, environments, pins, defaultWorkspaceId, t),
@@ -3534,19 +3537,28 @@ window.__ModuleLoader__.load({
         return matches
       }, [choices, creating, activeIds, query, t])
       const index = Math.max(0, rows.findIndex(row => row.id === cursor))
-      const highlighted = rows[index]
+      const highlighted = highlightSource ? rows[index] : undefined
       const title = t(creating ? 'workspace.pickForSession' : 'workspace.filter')
       useWorkspacePosition(anchor, panel)
       useLayoutEffect(() => {
         if (!editor) input.current?.focus({ preventScroll: true })
+        if (list.current) list.current.scrollTop = listScrollTop.current
       }, [editor?.id])
       useLayoutEffect(() => {
-        list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
-      }, [index, query, editor?.id])
+        if (highlightSource === 'keyboard') list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+      }, [index, query, editor?.id, highlightSource])
 
+      const highlight = (id, source = 'keyboard') => {
+        setCursor(id)
+        setHighlightSource(source)
+      }
+      const leaveRow = () => setHighlightSource(source => source === 'pointer' ? null : source)
+      const focusControl = event => {
+        if (event.target !== input.current) setHighlightSource(null)
+      }
       const changeQuery = value => {
         setQuery(value)
-        setCursor(undefined)
+        highlight(undefined)
       }
       const select = (id, shift) => {
         if (creating) return onNewSession(id)
@@ -3560,6 +3572,9 @@ window.__ModuleLoader__.load({
         onClose()
       }
       const editStyle = id => {
+        // The editor unmounts the grid, so the hovered row may never receive pointerleave.
+        listScrollTop.current = list.current?.scrollTop ?? 0
+        leaveRow()
         setCursor(id)
         setEditing(id)
       }
@@ -3584,14 +3599,14 @@ window.__ModuleLoader__.load({
           } else onClose()
           return
         }
-        if (editor || !highlighted || event.altKey || event.ctrlKey || event.metaKey) return
+        if (editor || !rows.length || event.altKey || event.ctrlKey || event.metaKey) return
         if (key === 'ArrowDown' || key === 'ArrowUp') {
           const next = (index + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
-          setCursor(rows[next].id)
+          highlight(rows[next].id)
           input.current?.focus({ preventScroll: true })
-        } else if (key === 'Enter' && event.target === input.current) {
+        } else if (highlighted && key === 'Enter' && event.target === input.current) {
           select(highlighted.id, shiftKey)
-        } else if (!creating && highlighted.id && highlighted.id !== defaultWorkspaceId
+        } else if (!creating && highlighted?.id && highlighted.id !== defaultWorkspaceId
           && (key === 'ContextMenu' || (shiftKey && key === 'F10'))) {
           editStyle(highlighted.id)
         } else return
@@ -3611,7 +3626,7 @@ window.__ModuleLoader__.load({
             onRename, onClose: closeEditor, t,
           }) : h(React.Fragment, null,
             creating && h('div', { className: 'ts-menu-title' }, title),
-            h('div', { className: 'ts-ws-header' },
+            h('div', { className: 'ts-ws-header', onFocus: focusControl },
               h('div', { className: 'ts-search' },
                 h(SearchIcon),
                 h('input', {
@@ -3643,10 +3658,13 @@ window.__ModuleLoader__.load({
               key: row.id === null ? 'all' : 'ws-' + row.id,
               activity: workspaceActivity?.get(row.id),
               row, creating, selected: !creating && (row.id === null ? !activeIds.size : activeIds.has(row.id)),
-              highlighted: index === i, domId: gridId + '-' + i,
+              highlighted: row === highlighted, tabIndex: index === i ? 0 : -1, domId: gridId + '-' + i,
               locked: row.id === null || row.id === defaultWorkspaceId,
               identity: row.id ? styleOf(row.id) : ALL_STYLE, t, useWorkspaceAccess,
-              onHighlight: () => setCursor(row.id),
+              onPointerMove: row === highlighted && highlightSource === 'pointer'
+                ? undefined : () => highlight(row.id, 'pointer'),
+              onPointerLeave: leaveRow,
+              onFocus: event => highlight(row.id, event.target.matches(':focus-visible') ? 'keyboard' : 'pointer'),
               onSelect: event => select(row.id, event.shiftKey),
               onStyle: () => editStyle(row.id),
               onEdit: onEdit && (() => { onClose(); onEdit(row.id) }),
@@ -3654,7 +3672,7 @@ window.__ModuleLoader__.load({
               onStart: () => onNewSession(row.id),
             }))),
             !rows.length && h('div', { className: 'ts-ws-empty', role: 'status' }, t('workspace.noMatch')),
-            h('div', { className: 'ts-ws-footer' },
+            h('div', { className: 'ts-ws-footer', onFocus: focusControl },
               h('button', {
                 type: 'button', className: 'ts-menu-item ts-ws-add', onClick: onAdd,
                 title: t('workspace.add'), 'aria-label': t('workspace.add'),
@@ -3679,12 +3697,11 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceOption({ row, activity, creating, selected, highlighted, domId, locked, identity, t, useWorkspaceAccess,
-      onHighlight, onSelect, onStyle, onEdit, onPin, onStart }) {
+    function WorkspaceOption({ row, activity, creating, selected, highlighted, tabIndex, domId, locked, identity, t, useWorkspaceAccess,
+      onPointerMove, onPointerLeave, onFocus, onSelect, onStyle, onEdit, onPin, onStart }) {
       const { id, name, paths, path, pinned, suffix } = row
       const mayRename = useWorkspaceAccess?.(id ?? '', locked || creating ? undefined : 'workspace/rename') ?? true
       const canEdit = !locked && !creating && onEdit && mayRename
-      const tabIndex = highlighted ? 0 : -1
       const action = (key, onClick, icon) => h('button', {
         type: 'button', className: 'ts-ws-action', tabIndex,
         title: t(key), 'aria-label': name + ' · ' + t(key), onClick,
@@ -3704,8 +3721,7 @@ window.__ModuleLoader__.load({
         'aria-label': [name, path, suffix, summary].filter(Boolean).join(' · '),
         'aria-selected': creating ? undefined : selected, 'data-highlighted': highlighted,
         'data-all': id === null, 'data-pinned': !!pinned,
-        onPointerMove: highlighted ? undefined : onHighlight,
-        onFocus: onHighlight,
+        onPointerMove, onPointerLeave, onFocus,
         onContextMenu: locked || creating ? undefined : event => {
           event.preventDefault()
           event.stopPropagation()

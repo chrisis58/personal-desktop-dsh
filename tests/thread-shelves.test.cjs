@@ -952,6 +952,9 @@ async function testWorkspaces() {
   const options = () => elements(popup(), n => n.props?.row && n.props?.onSelect)
   const keys = () => options().map(n => n.props.row.id)
   const row = id => options().find(n => n.props.row.id === id)
+  const rowEvents = id => css(row(id), 'ts-ws-row')[0].props
+  const highlights = () => css(popup(), 'ts-ws-row').filter(n => n.props['data-highlighted']).map(n => n.props.id)
+  const activeResult = () => css(popup(), 'ts-search-input')[0].props['aria-activedescendant']
   const pick = (id, shiftKey = false) => css(row(id), 'ts-ws-select')[0].props.onClick({ shiftKey })
   const search = value => css(popup(), 'ts-search-input')[0].props.onChange({ target: { value } })
   const press = (key, extra) => {
@@ -1003,6 +1006,31 @@ async function testWorkspaces() {
       [css(row('a'), 'ts-ws-path').length, css(row('b'), 'ts-ws-path').length,
         css(row('home'), 'ts-ws-path').length, css(row('home'), 'ts-ws-select')[0].props.title.includes(home.path)],
       [1, 1, 0, true])
+    rowEvents('a').onPointerMove?.()
+    check('workspace: pointer highlights a row without changing the checked filter',
+      [highlights(), activeResult(), rowEvents('b')['aria-selected']], [[rowEvents('a').id], rowEvents('a').id, true])
+    rowEvents('a').onPointerLeave?.()
+    check('workspace: leaving for the footer clears the highlight and active descendant without lighting the first row',
+      [highlights(), activeResult(), css(row('a'), 'ts-ws-select')[0].props.tabIndex], [[], undefined, 0])
+    press('Enter', { shiftKey: true })
+    check('workspace: Enter cannot toggle an invisible pointer target', saved(filterKey), { workspaceId: 'b' })
+    press('ArrowDown')
+    check('workspace: keyboard navigation resumes from the last pointer position', highlights(), [rowEvents('home').id])
+    rowEvents('home').onPointerMove?.()
+    rowEvents('home').onPointerLeave?.()
+    check('workspace: hovering the existing keyboard target also clears on leave', highlights(), [])
+    rowEvents('b').onPointerMove?.()
+    press('ArrowUp')
+    rowEvents('b').onPointerLeave?.()
+    check('workspace: pointer exit preserves an explicit arrow-key highlight',
+      [highlights(), activeResult()], [[rowEvents('home').id], rowEvents('home').id])
+    footer().props.onFocus({ target: find(footer(), 'workspace.add') })
+    check('workspace: tabbing to the footer clears keyboard highlighting', [highlights(), activeResult()], [[], undefined])
+    rowEvents('home').onFocus({ target: { matches: selector => selector === ':focus-visible' } })
+    rowEvents('home').onPointerLeave?.()
+    check('workspace: tabbing back into the row reveals its actions', highlights(), [rowEvents('home').id])
+    css(popup(), 'ts-ws-header')[0].props.onFocus({ target: find(popup(), 'workspace.multi') })
+    check('workspace: tabbing to multi-select clears the row highlight', highlights(), [])
     search('default-workspace')
     check('workspace: path search reveals the matching directory and keeps its stats',
       [keys(), css(row('home'), 'ts-ws-path')[0].children[0].children[0], row('home').props.activity.active, selectionCount()],
@@ -1040,6 +1068,12 @@ async function testWorkspaces() {
     check('workspace: target selection keeps directory and activity visible together',
       [css(row('a'), 'ts-ws-path').length, css(row('a'), 'ts-ws-activity').length, !!find(popup(), 'workspace.clear')],
       [1, 1, false])
+    rowEvents('b').onPointerMove?.()
+    rowEvents('b').onPointerLeave?.()
+    check('workspace: leaving a new-session destination clears its highlight', [highlights(), activeResult()], [[], undefined])
+    search('admin')
+    check('workspace: typing restores the first matching destination', highlights(), [rowEvents('b').id])
+    search('')
     pick('a')
     check('workspace: multi-selection survives new session', [starts, rows()], [['b', 'a'], ['one', 'two']])
     open()
@@ -1065,6 +1099,7 @@ async function testWorkspaces() {
     check('workspace: opens Host folder editor on the exact id', [edits, popup()], [['a'], null])
 
     open()
+    rowEvents('a').onPointerMove?.()
     find(row('a'), 'workspace.style').props.onClick()
     const field = () => css(popup(), 'ts-style-name')[0]
     const draft = value => field().props.onChange({ target: { value } })
@@ -1073,13 +1108,17 @@ async function testWorkspaces() {
     check('workspace: a draft cannot rename on blur', typeof field().props.onBlur, 'undefined')
     press('Escape')
     check('workspace: Escape discards name and color', [renames, saved(stylesKey).a], [[], original])
-    find(row('a'), 'workspace.style').props.onClick()
+    check('workspace: reopening the grid after editing does not restore a stale hover', [highlights(), activeResult()], [[], undefined])
+    press('ArrowDown')
+    press('ArrowUp')
+    press('F10', { shiftKey: true })
     draft('  New title  ')
     find(popup(), 'blue').props.onClick()
     await find(popup(), 'style.save').props.onClick()
     const edited = { ...original, color: 'blue' }
     check('workspace: explicit save commits trimmed name and identity',
       [renames, saved(stylesKey).a], [[['a', 'New title']], edited])
+    check('workspace: editing via Shift+F10 preserves the keyboard target', highlights(), [rowEvents('a').id])
     created = first
     await find(popup(), 'workspace.add').props.onClick()
     check('workspace: picking an existing directory keeps custom identity and does not start',
