@@ -124,6 +124,41 @@
       }
     },
     {
+      "name": "@local/seasonal-touches",
+      "title": {
+        "en": "Seasonal touches",
+        "zh": "四季点缀"
+      },
+      "description": {
+        "en": "Decorate the composer with 12 seasonal scenes, monthly rotation and adjustable motion.",
+        "zh": "为输入框上沿添加 12 款四季点缀，支持按月自动切换和动效调节。"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": []
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBmaWxsPSIjNTQ5NmRmIiBkPSJNMTUgN2MxLjQgOC40IDIuNyA5LjggMTAgMTEuNUMxNy43IDIwIDE2LjQgMjEuNiAxNSAzMGMtMS40LTguNC0yLjctMTAtMTAtMTEuNUMxMi4zIDE2LjggMTMuNiAxNS40IDE1IDdaIi8+CiAgPHBhdGggZmlsbD0iI2RmYTA0YSIgZD0iTTI1IDVjLjcgNC4xIDEuNCA0LjggNS41IDUuNS00LjEuNy00LjggMS40LTUuNSA1LjUtLjctNC4xLTEuNC00LjgtNS41LTUuNUMyMy42IDkuOCAyNC4zIDkuMSAyNSA1WiIvPgogIDxjaXJjbGUgY3g9IjI1IiBjeT0iMjUiIHI9IjIiIGZpbGw9IiM3MmI3YTEiLz4KPC9zdmc+Cg==",
+      "versions": [
+        {
+          "version": "1.0.2",
+          "publishTimestamp": 1798391031,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chrisis58/personal-desktop-dsh",
+            "commit": "0254cf68ae36547bc510282ee6705a7e5399e315",
+            "path": "plugins/seasonal-touches"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        }
+      ],
+      "repository": {
+        "url": "https://github.com/chrisis58/personal-desktop-dsh",
+        "directory": "plugins/seasonal-touches"
+      }
+    },
+    {
       "name": "@local/file-browser",
       "title": {
         "en": "File browser",
