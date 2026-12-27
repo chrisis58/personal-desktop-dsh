@@ -213,6 +213,17 @@ test('history skips removed pages, keeps forward, and branches on new navigation
   app.dispose()
 })
 
+test('DSH admits both sidebar bundles before their clients register icons',
+  { skip: !process.env.DSH_INSTALL_DIR }, () => {
+    const { evaluatePluginCompatibility } = require(join(process.env.DSH_INSTALL_DIR, '../dsh-app-boot/lib/index.js'))
+    for (const name of ['role-library', 'task-board']) {
+      const pkg = require('../plugins/' + name + '/package.json')
+      for (const version of ['0.3.0-rc.5', '0.4.0-rc.1', '0.4.0']) {
+        assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, pkg.name + ' on ' + version)
+      }
+    }
+  })
+
 test('Home and actions survive an empty panel list and throwing labels', () => {
   const app = mount()
   app.register({ name: 'sidebarCompact.railAction', id: 'files' }, () => 'files')

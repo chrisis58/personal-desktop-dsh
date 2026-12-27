@@ -540,6 +540,19 @@ test('stale thread-shelves shows an update notice instead of mounting broken vie
   assert.equal(registry.entries.has('sidebarCompact.column'), false)
 })
 
+test('Spec Board registers a sidebar glyph for its main panel and the More menu', () => {
+  const { ctx } = checkPanelSources(observable({ phase: 'ready', items: [] }))
+  const { options, fn } = ctx.slots.entries.get('sidebar.panellist')
+  assert.equal(options.id, 'local-task-board')
+  assert.equal(options.id, ctx.slots.entries.get('main').options.key)
+  for (const size of [22, 16]) {
+    const icon = fn({ size, active: true })
+    assert.equal(icon.type, 'svg')
+    assert.equal(icon.props.width, size)
+    assert.equal(icon.props.height, size)
+  }
+})
+
 function checkPanelSources(workspace, overrides = {}) {
   // Exercise the actual two plugin entry points, including React's detached
   // external-store callback convention. No desktop or profile is needed.
@@ -722,6 +735,7 @@ test('installed DSH ClientWorkspaceModel works in both panel entries', { skip: !
     checkPanelSources(model)
     model.replaceBaseline({
       items: [{ workspaceId: 'w', displayTitle: 'Work', sessionIds: [] }],
+      environments: [],
       archivedSessionIds: [], pinnedSessionIds: [],
     })
     assert.equal(model.getSnapshot().phase, 'ready')

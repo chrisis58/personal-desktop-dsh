@@ -1,10 +1,10 @@
 {
   "name": "@local/role-library",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "private": true,
   "type": "module",
   "description": "Manage reusable roles, skill directories and session-scoped Worker skills.",
-  "engines": { "dsh": "^0.3.0-rc.4" },
+  "engines": { "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

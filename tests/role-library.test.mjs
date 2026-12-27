@@ -312,6 +312,19 @@ async function libraryPanel({ picker = true, refresh, clipboard, menuError = fal
     get subscribe() { return subscribe }, get selected() { return selected } }
 }
 
+test('Role Library registers a sidebar glyph for its main panel and the More menu', async () => {
+  const { slots } = await libraryPanel()
+  const { options, component } = slots.get('sidebar.panellist')
+  assert.equal(options.id, 'local-role-library')
+  assert.equal(options.id, slots.get('main').options.key)
+  for (const size of [22, 16]) {
+    const icon = component({ size, active: true })
+    assert.equal(icon.type, 'svg')
+    assert.equal(icon.props.width, size)
+    assert.equal(icon.props.height, size)
+  }
+})
+
 test('one metadata read serves all working rows, after Spec Board, and stale reads cannot undo a manual change', async () => {
   const tick = () => new Promise(resolve => setImmediate(resolve))
   let reads = 0, finish, firstSignal
