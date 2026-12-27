@@ -1,4 +1,0 @@
-- insert:
-    - id: auto-review-model
-      name: '@local/auto-review-model'
-      config: {}

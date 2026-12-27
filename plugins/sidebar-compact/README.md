@@ -132,7 +132,7 @@ configuration on the Plugins page. Select **Apply Windows Mica**, then quit DSH
 from the application menu, wait a few seconds, and open it again. When Windows
 holds the archive open, a background helper finishes the replacement after DSH
 releases it. On Windows 11 22H2 and later the installer recognizes the exact
-DSH `0.3.0-rc.4` and `0.2.2-rc.5` archives listed in `mica-patch-data.js`.
+DSH `0.4.0-rc.1` archive listed in `mica-patch-data.js`.
 It selects the patch by archive size and SHA-256 and checks the updated main
 and preload scripts as well as the finished archive. Unknown builds stay
 untouched. Backups and pending files belong to one release and must match

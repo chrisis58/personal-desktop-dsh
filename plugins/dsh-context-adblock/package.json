@@ -1,12 +1,10 @@
 {
   "name": "@local/dsh-context-adblock",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Hides dsh-context's sponsored recommendation card and blocks its ad endpoint.",
-  "engines": {
-    "dsh": "^0.3.0-rc.4"
-  },
+  "engines": { "dsh": "^0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

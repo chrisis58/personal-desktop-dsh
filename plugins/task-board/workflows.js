@@ -85,11 +85,11 @@ export function registerWorkflows(ctx) {
         try {
           signal.throwIfAborted()
           const workspace = managerWorkspace(ctx, agent.id)
-          const { task, unbound } = await ctx.specBoard.inspectManager(agent.id, workspace, name === 'opsx-status')
+          const { task, unbound, cwd } = await ctx.specBoard.inspectManager(agent.id, workspace, name === 'opsx-status')
           signal.throwIfAborted()
           if (!task) return { kind: 'error', text: missing(unbound) }
           if (name === 'opsx-status') return { kind: 'success', text: statusText(task) }
-          const output = await ctx.specBoard.validate(workspace.path, task.changeId, signal)
+          const output = await ctx.specBoard.validate(cwd, task.changeId, signal)
           return { kind: 'success', text: output || task.changeId + ' 严格校验通过' }
         } catch (error) {
           return { kind: 'error', text: signal.aborted ? '命令已取消' : error.message || String(error) }

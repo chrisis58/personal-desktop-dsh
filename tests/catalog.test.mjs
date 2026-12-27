@@ -13,6 +13,7 @@ test('local bundles are private, self-contained packages', async () => {
     const pkg = await json(folder + 'package.json')
     assert.equal(pkg.name, '@local/' + dir.name)
     assert.equal(pkg.private, true, pkg.name)
+    assert.equal(pkg.engines.dsh, '^0.4.0-rc.1', pkg.name)
     const entries = [pkg.dsh.bundle.patch, ...Object.values(pkg.exports)]
     for (const entry of entries) {
       if (entry.includes('*')) {

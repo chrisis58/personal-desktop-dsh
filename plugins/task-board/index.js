@@ -5,6 +5,19 @@ import { archiveSlug, archiveSummaries, boundArchive, changeName, discover, docu
 
 export const inject = ['connection', 'storageDomain', 'systemPrompt', 'workspaceRegistry', 'agents', 'agentPresets']
 
+// DSH 0.4 owns the main directory on the default environment. Resolve it
+// per operation, since editing a project can change its first folder.
+function projectFiles(registry, workspace) {
+  if (!workspace) return
+  const { id, defaultEnvironmentId } = workspace
+  try {
+    return { id, path: registry.environments.mainDirectory(defaultEnvironmentId) }
+  } catch {
+    // A removed environment must never fall back to a stale directory.
+    return { id }
+  }
+}
+
 function validId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value)
 }
@@ -200,7 +213,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
       const workspaceId = workspace.id
       const local = saved.filter(task => task.workspaceId === workspaceId)
       let scan
-      try { scan = await discover(workspace, { includeArtifacts: !workspaces }) } catch {
+      try { scan = await discover(projectFiles(registry, workspace), { includeArtifacts: !workspaces }) } catch {
         projects.push({ workspaceId, error: true })
         continue
       }
@@ -266,7 +279,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
     }
     if (action === 'documents') {
       const workspace = registry.get(input.workspaceId)
-      return { status: 200, files: await documents(workspace, input.changeId, input.archived === true) }
+      return { status: 200, files: await documents(projectFiles(registry, workspace), input.changeId, input.archived === true) }
     }
     if (!task || !validId(task.workspaceId) || !['manage', 'save', 'bind', 'scaffold', 'delete'].includes(action)) {
       return { status: 400 }
@@ -297,7 +310,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
               id: 'pending', revision: 'pending', updatedAt: 0 })
           } catch { return { status: 400, error: 'invalidChange' } }
         }
-        await scaffold(workspace, task)
+        await scaffold(projectFiles(registry, workspace), task)
       }
       const view = action === 'scaffold' ? await snapshot() : before
       target = view.tasks.find(item => item.kind === 'change' && item.workspaceId === task.workspaceId
@@ -347,7 +360,8 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
         const records = board.list()
         const record = records.find(item => item.workspaceId === workspace.id && item.managerId === id && item.changeId)
         if (!record) return { unbound: available(workspace, id, records) }
-        try { return { task: await inspectBinding(workspace, record, includeArtifacts) } }
+        const project = projectFiles(registry, workspace)
+        try { return { task: await inspectBinding(project, record, includeArtifacts), cwd: project.path } }
         catch { throw new Error('无法读取绑定的 OpenSpec 变更，请检查工作区和变更目录。') }
       })
     },
@@ -361,7 +375,7 @@ export function createCatalog(board, registry, teamFor = () => undefined, busy =
         if (!workspace) continue
         seen.add(sessionId)
         if (available(workspace, sessionId, records)) unbound.push({ sessionId, workspaceId })
-        else await board.refreshPanel(sessionId, workspace)
+        else await board.refreshPanel(sessionId, projectFiles(registry, workspace))
       }
       return { links: board.sessionMeta(), unbound }
     },
@@ -483,7 +497,7 @@ export async function apply(ctx) {
           const entries = []
           for (const workspace of ctx.workspaceRegistry.list()) {
             if (input.workspaceId && input.workspaceId !== workspace.id) continue
-            entries.push(...await archiveSummaries(workspace).catch(() => []))
+            entries.push(...await archiveSummaries(projectFiles(ctx.workspaceRegistry, workspace)).catch(() => []))
           }
           return Response.json({ entries }, { headers: { 'Cache-Control': 'no-store' } })
         }

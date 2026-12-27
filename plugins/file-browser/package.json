@@ -1,9 +1,10 @@
 {
   "name": "@local/file-browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Files page for the desktop shell: a workspace tree in the session column and tabbed code editing with Markdown preview using dsh-better-sidebar viewers.",
+  "engines": { "dsh": "^0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

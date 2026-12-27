@@ -113,11 +113,12 @@ async function fixture(t) {
   table.put = (key, val) => table.set(key, val)
   const headers = ['manager', 'next', 'third'].map(id => ({ id, agentPreset: 'spec-manager' }))
   headers.push({ id: 'child', origin: 'subagent', agentPreset: 'spec-manager' }, { id: 'old', agentPreset: 'standard' })
-  const workspace = { id: 'w', path: dir, getSessionHeaders: () => headers }
+  const workspace = { id: 'w', defaultEnvironmentId: 'env-w', getSessionHeaders: () => headers }
   const dispose = [], tools = new Map(), commands = new Map(), providers = []
   let prompt, route, library
   const ctx = {
-    workspaceRegistry: { get: id => id === 'w' ? workspace : undefined, list: () => [workspace], archivedSessionIds: [] },
+    workspaceRegistry: { get: id => id === 'w' ? workspace : undefined, list: () => [workspace], archivedSessionIds: [],
+      environments: { mainDirectory(id) { assert.equal(id, 'env-w'); return dir } } },
     storageDomain: { async open() { return { table: () => table, close() {} } } },
     get: key => ctx[key], provide(key, value) { ctx[key] = value },
     effect(fn) { dispose.push(fn()) }, on() {},

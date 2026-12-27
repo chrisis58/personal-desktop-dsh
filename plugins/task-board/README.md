@@ -2,7 +2,9 @@
 
 Spec Manager 负责一个 OpenSpec Change。需要并行开发、测试或独立审查时，它可以通过内置的 Spec Swarm 调度 DSH 原生子代理。小任务可以由 Manager 直接处理。
 
-需要 DSH 0.3.0-rc.5 或更新版本、sidebar-compact 和 thread-shelves 1.1.1 或更新版本。Role Library 可选。
+需要 DSH 0.4（从 `0.4.0-rc.1` 起）、sidebar-compact 和 thread-shelves 1.1.1 或更新版本。Role Library 可选。
+
+DSH 0.4 中，看板使用工作区默认环境的主目录（第一个文件夹）读写 `openspec/`。更改主目录后刷新看板即可。附加文件夹不会被合并扫描。
 
 ## 从 Change 开始
 

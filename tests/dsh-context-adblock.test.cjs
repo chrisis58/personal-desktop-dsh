@@ -21,7 +21,7 @@ async function main() {
   const pkg = JSON.parse(read('package.json'))
   check(pkg.name, '@local/dsh-context-adblock', 'package name')
   check(pkg.private, true, 'private package')
-  check(pkg.engines.dsh, '^0.3.0-rc.4', 'DSH engine range')
+  check(pkg.engines.dsh, '^0.4.0-rc.1', 'DSH engine range')
   check(pkg.dsh.bundle.patch, './cordis.patch.yml', 'bundle patch')
   check(pkg.dsh.client.platform, 'web', 'web client')
   check(pkg.dsh.client.immediately, true, 'immediate client')

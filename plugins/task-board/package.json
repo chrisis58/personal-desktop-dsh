@@ -1,10 +1,10 @@
 {
   "name": "@local/task-board",
-  "version": "1.4.17",
+  "version": "1.4.18",
   "private": true,
   "type": "module",
   "description": "Spec Board for OpenSpec changes with Spec Manager and built-in Spec Swarm.",
-  "engines": { "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1" },
+  "engines": { "dsh": "^0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./manager": "./manager.js",

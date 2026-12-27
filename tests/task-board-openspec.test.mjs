@@ -14,20 +14,43 @@ const settings = { sessionIds: ['dev', 'review'], sharedPrompt: 'Run tests', des
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'board-openspec-')))
   t.after(() => rm(root, { force: true, recursive: true }))
-  const projects = ['a', 'b'].map(id => ({ id, path: join(root, id),
+  const projects = ['a', 'b'].map(id => ({ id, defaultEnvironmentId: 'env-' + id,
     getSessionHeaders: () => [{ id, agentPreset: 'spec-manager' }] }))
-  for (const item of projects) await mkdir(item.path)
-  const registry = { archivedSessionIds: [], get: id => projects.find(item => item.id === id), list: () => projects }
+  const roots = new Map(projects.map(item => [item.defaultEnvironmentId, join(root, item.id)]))
+  for (const path of roots.values()) await mkdir(path)
+  const registry = { archivedSessionIds: [], get: id => projects.find(item => item.id === id), list: () => projects,
+    environments: { mainDirectory(id) {
+      if (!roots.has(id)) throw new Error('Unknown environment')
+      return roots.get(id)
+    } } }
   const table = new Map()
   table.put = (id, value) => table.set(id, value)
   const board = createBoard(table)
   const catalog = createCatalog(board, registry)
   const { request } = catalog
   const changes = join(root, 'a', 'openspec', 'changes')
-  return { root, table, board, registry, changes, dir: join(changes, draft.changeId), request, catalog,
+  return { root, roots, table, board, registry, changes, dir: join(changes, draft.changeId), request, catalog,
     context: () => board.context('dev', registry),
     create: extra => request({ action: 'scaffold', task: { ...draft, ...extra } }) }
 }
+
+test('changing or losing the default environment never reuses a previous directory', async t => {
+  const { root, roots, registry, request, create } = await fixture(t)
+  assert.equal((await create()).status, 200)
+  const original = roots.get('env-a')
+  registry.get('a').path = original
+  const replacement = join(root, 'replacement')
+  await mkdir(replacement)
+  roots.set('env-a', replacement)
+  assert.deepEqual((await request()).tasks, [])
+  assert.equal((await create({ changeId: 'second' })).status, 200)
+  roots.delete('env-a')
+  const { projects, tasks } = await request()
+  assert.deepEqual(projects.filter(p => p.error).map(p => p.workspaceId), ['a'])
+  assert.deepEqual(tasks, [])
+  assert.deepEqual((await readdir(join(original, 'openspec', 'changes'))).sort(), ['add-import', 'archive'])
+  assert.deepEqual((await readdir(join(replacement, 'openspec', 'changes'))).sort(), ['archive', 'second'])
+})
 
 test('manager refresh retires missing changes without clearing other workspaces', async t => {
   const { catalog, board, create, dir, request } = await fixture(t)

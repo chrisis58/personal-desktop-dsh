@@ -1,6 +1,6 @@
 // Run from the workspace with node --test tests/sidebar-compact.test.cjs
 const assert = require('node:assert/strict')
-const { readFileSync } = require('node:fs')
+const { readFileSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
@@ -213,12 +213,13 @@ test('history skips removed pages, keeps forward, and branches on new navigation
   app.dispose()
 })
 
-test('DSH admits both sidebar bundles before their clients register icons',
+test('DSH 0.4 admits every local bundle before client registration',
   { skip: !process.env.DSH_INSTALL_DIR }, () => {
     const { evaluatePluginCompatibility } = require(join(process.env.DSH_INSTALL_DIR, '../dsh-app-boot/lib/index.js'))
-    for (const name of ['role-library', 'task-board']) {
-      const pkg = require('../plugins/' + name + '/package.json')
-      for (const version of ['0.3.0-rc.5', '0.4.0-rc.1', '0.4.0']) {
+    for (const entry of readdirSync(join(__dirname, '../plugins'), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const pkg = require('../plugins/' + entry.name + '/package.json')
+      for (const version of ['0.4.0-rc.1', '0.4.0']) {
         assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, pkg.name + ' on ' + version)
       }
     }

@@ -4,7 +4,7 @@ import { readFile, mkdtemp, realpath, rm, mkdir, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { apply, createBoard } from '../plugins/task-board/index.js'
+import { apply, createBoard, createCatalog } from '../plugins/task-board/index.js'
 import { progress } from '../plugins/task-board/openspec.js'
 import { workflows } from '../plugins/task-board/workflows.js'
 
@@ -768,7 +768,8 @@ function registry(path) {
     archivedSessionIds: [],
     headers: [{ id: 'dev', agentPreset: 'spec-manager' }, { id: 'review', agentPreset: 'spec-manager' }, { id: 'test' }, { id: 'other' }],
     list() { return [this.get('w')] },
-    get(id) { return id === 'w' ? { id, path, getSessionHeaders: () => this.headers } : undefined },
+    environments: { mainDirectory(id) { assert.equal(id, 'env-w'); return path } },
+    get(id) { return id === 'w' ? { id, defaultEnvironmentId: 'env-w', getSessionHeaders: () => this.headers } : undefined },
   }
 }
 
@@ -841,7 +842,7 @@ test('member reports ignore automatic notices, reset on reassignment and use ind
 test('archive summaries are scoped and on demand, without reading broken archives into the board', async t => {
   const workspace = await project(t)
   const name = '2026-12-26-add-import'
-  const archive = join(workspace.get('w').path, 'openspec', 'changes', 'archive')
+  const archive = join(workspace.environments.mainDirectory('env-w'), 'openspec', 'changes', 'archive')
   const dir = join(archive, name)
   await mkdir(join(dir, 'specs', 'import'), { recursive: true })
   await writeFile(join(dir, 'specs', 'import', 'spec.md'), 'Spec body')
@@ -1069,6 +1070,38 @@ test('host and context share one open domain, no automatic task creation, dispos
   assert.equal(closes, 1)
   assert.equal((await api.call()).status, 503)
 })
+
+test('installed DSH workspace registry routes OpenSpec to the current main directory',
+  { skip: !process.env.DSH_INSTALL_DIR }, async t => {
+    const dsh = name => createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))('@deepseek-ai/' + name)
+    const { Context } = dsh('cordis')
+    const { WorkspaceRegistry } = dsh('dsh-workspace')
+    const { DomainFacility } = dsh('dsh-storage-domain')
+    const { JsonStorageBackend } = dsh('dsh-storage-json')
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'board-registry-')))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const backend = new JsonStorageBackend(dir)
+    const ctx = new Context()
+    ctx.provide('storageDomain', new DomainFacility({ storage: { backend: { get: () => backend } },
+      emit() {}, logger: console }, { backend: 'json' }))
+    ctx.provide('sessionPersistence', { list: async () => [] })
+    const fiber = ctx.plugin(WorkspaceRegistry)
+    try {
+      await fiber.await()
+      const registry = ctx.workspaceRegistry
+      const folders = ['one', 'two'].map(name => ({ kind: 'dir', path: join(dir, name) }))
+      for (const folder of folders) await mkdir(folder.path)
+      const workspace = await registry.create(folders[0].path)
+      const { request } = createCatalog(createBoard(makeTable()), registry)
+      const result = await request(createChange({ workspaceId: workspace.id, title: 'Import' }))
+      assert.equal(result.status, 200)
+      assert.equal(result.tasks[0].changeId, 'add-import')
+      await registry.environments.setResources(workspace.defaultEnvironmentId, [folders[1], folders[0]])
+      assert.deepEqual((await request()).tasks, [])
+      await registry.environments.setResources(workspace.defaultEnvironmentId, folders)
+      assert.equal((await request()).tasks[0].changeId, 'add-import')
+    } finally { await fiber.dispose() }
+  })
 
 test('installed DSH domain and JSON backend survive reopen', { skip: !process.env.DSH_INSTALL_DIR }, async () => {
   const root = process.env.DSH_INSTALL_DIR
