@@ -548,6 +548,30 @@ function mountSidebar(attachQueues, runEffects = false) {
 
 const id = 'session-one'
 const record = () => persisted()[id]
+const emptyTitle = output => elements(output, n => n.props?.className === 'ts-empty-title')[0]?.children[0]
+
+{
+  store.clear()
+  const sidebar = mountSidebar()
+  check('empty: wait for both session and workspace snapshots', [
+    emptyTitle(sidebar({ present: false, phase: 'pending' }).output),
+    emptyTitle(sidebar({ present: false, workspacePhase: 'pending' }).output),
+  ], [undefined, undefined])
+  check('empty: a genuinely empty or archived-only profile keeps the first-session message',
+    [emptyTitle(sidebar({ present: false }).output), emptyTitle(sidebar({ archived: true }).output)],
+    ['empty.all', 'empty.all'])
+  const turn = status => sidebar({ updatedAt: recent, status })
+  const sequence = [
+    turn({}), turn({ running: true }), turn({ running: true, pendingInteraction: { kind: 'approval' } }),
+    turn({ running: true }), turn({ running: false }), turn({ completionUnread: true }),
+  ]
+  check('empty: a single session never shows the prompt while starting, waiting, resuming or finishing',
+    sequence.some(view => emptyTitle(view.output) !== undefined), false)
+  check('empty: running and approval still use separate queues and keep the idle grace period',
+    sequence.slice(0, 5).map(view => view.busy), ['false', 'true', 'false', 'true', 'true'])
+  check('empty: unread completions keep the session active', sequence.at(-1).shelf, 'working')
+  store.clear()
+}
 
 {
   store.clear()
@@ -557,10 +581,15 @@ const record = () => persisted()[id]
   sidebar({ updatedAt: recent, renderSlot }).action('settle')
   const settled = sidebar({ updatedAt: recent, renderSlot })
   check('metadata: compact settled', settled.shelf, 'settled')
+  check('empty: settling the last active session reveals the prompt', emptyTitle(settled.output), 'empty.active.all')
   settled.action('unsettle')
   sidebar({ updatedAt: recent, renderSlot }).action('snooze')
   sidebar({ updatedAt: recent }).choose(future)
-  check('metadata: compact snooze', sidebar({ updatedAt: recent, renderSlot }).shelf, 'snoozed')
+  const snoozed = sidebar({ updatedAt: recent, renderSlot })
+  check('metadata: compact snooze', snoozed.shelf, 'snoozed')
+  check('empty: snoozing the last active session reveals the prompt', emptyTitle(snoozed.output), 'empty.active.all')
+  snoozed.action('wake')
+  check('empty: waking restores Active and removes the prompt', emptyTitle(sidebar({ updatedAt: recent }).output), undefined)
   check('metadata: only working cards invoke providers', calls, ['working', 'working'])
   store.clear()
 }
@@ -965,6 +994,52 @@ async function testWorkspaces() {
   }
 
   try {
+    // The unselected workspace has an active session. The selected ones only
+    // have a settled and a snoozed session, both of which remain searchable.
+    store.clear()
+    legacy('filter', { workspaceId: 'b' })
+    store.set(lifecycleKey, JSON.stringify({ one: { snooze: { until: future, at: recent } }, two: { settledAt: recent } }))
+    mount()
+    const emptyAction = () => css(sidebar(), 'ts-empty-action')[0]
+    check('empty: activity outside the selection does not suppress the prompt',
+      [emptyTitle(sidebar()), rows()], ['empty.active.workspace', ['two']])
+    emptyAction().props.onClick(triggerEvent)
+    check('empty: new session starts in the selected workspace', starts.pop(), 'b')
+    open()
+    pick('a', true)
+    press('Escape')
+    check('empty: selected workspaces with only parked sessions share one prompt',
+      [emptyTitle(sidebar()), css(sidebar(), 'ts-empty-action').length, rows()], ['empty.active.workspaces', 1, ['one', 'two']])
+    emptyAction().props.onClick(triggerEvent)
+    check('empty: new session offers only the selected workspaces', keys(), ['a', 'b'])
+    press('Escape')
+    css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: 'Frontend' } })
+    check('empty: search replaces the prompt and can find parked rows', [!!emptyAction(), rows()], [false, ['one', 'two']])
+    css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: '' } })
+    check('empty: clearing search restores the prompt', emptyTitle(sidebar()), 'empty.active.workspaces')
+    view().action('wake')
+    check('empty: one active session in either workspace removes the prompt', emptyTitle(sidebar()), undefined)
+
+    // The only session moves across the divider without leaving the active total.
+    store.clear()
+    legacy('filter', { workspaceId: 'b' })
+    const single = new Map()
+    overrides.useSessionStatus = select => select(single)
+    mount()
+    open()
+    const activityDuringTurn = status => {
+      single.set('two', status)
+      const { active, working, review } = row('b').props.activity
+      return [active, working, review, !!emptyAction()]
+    }
+    check('workspace: a single running session stays active through review and completion',
+      [activityDuringTurn({ running: true }),
+        activityDuringTurn({ running: true, pendingInteraction: { kind: 'approval' } }),
+        activityDuringTurn({ running: true }),
+        activityDuringTurn({ completionUnread: true })],
+      [[1, 1, 0, false], [1, 0, 1, false], [1, 1, 0, false], [1, 0, 0, false]])
+    delete overrides.useSessionStatus
+
     store.clear()
     legacy('filter', { workspaceId: 'b' })
     legacy('workspace-pins', ['a'])
@@ -1144,6 +1219,7 @@ async function testWorkspaces() {
       [saved(filterKey), !!saved(stylesKey).new, starts.at(-1)], [{ workspaceId: 'new' }, true, 'new'])
     check('workspace: pending creation shows its empty scope without flashing All',
       [rows(), scope().props['aria-label']], [[], 'workspace.filter · new'])
+    check('empty: a new workspace keeps the first-session message', emptyTitle(sidebar()), 'empty.workspace')
     state.items = [...state.items, created]
     check('workspace: newly delivered empty workspace remains selected', rows(), [])
     open()
@@ -1253,11 +1329,11 @@ async function testWorkspaces() {
     list.phase = 'ready'
     check('workspace: loading membership suppresses misleading totals', stats(null), undefined)
     state.phase = 'ready'
-    check('workspace: pinned, auto-settled and parked sessions are counted, drafts, archived and subagents excluded',
-      stats('a'), counts(1, 1, 1, 2))
+    check('workspace: running and pinned sessions count toward Active, drafts, archived and subagents excluded',
+      stats('a'), counts(2, 1, 1, 2))
     check('workspace: pending interaction and unread completion belong to active, empty workspace stays zero',
       [stats('b'), stats('home'), stats('new')], [counts(1, 0), counts(1, 0), counts(0, 0)])
-    check('workspace: all includes sessions outside the current filter', stats(null), counts(3, 1, 1, 2))
+    check('workspace: all includes sessions outside the current filter', stats(null), counts(4, 1, 1, 2))
     check('workspace: old untyped pending and unread flags do not create false reviews',
       [reviewText(row(null)), footerReviews()], [[], []])
     const approval = { running: true, pendingInteraction: { kind: 'approval' } }
@@ -1265,14 +1341,14 @@ async function testWorkspaces() {
     statuses.set('three', { pendingInteraction: { kind: 'question' } })
     for (const id of ['child', 'hidden', 'draft']) statuses.set(id, approval)
     check('workspace: approvals are active even while running and plain questions are not reviews',
-      [stats('b'), stats('home'), stats(null)], [counts(1, 0, 0, 0, 1), counts(1, 0), counts(3, 1, 1, 2, 1)])
+      [stats('b'), stats('home'), stats(null)], [counts(1, 0, 0, 0, 1), counts(1, 0), counts(4, 1, 1, 2, 1)])
     check('workspace: a review outside the selection appears on its row and All only',
       [reviewText(row('b')), reviewText(row(null)), footerReviews()], [['workspace.review 1'], ['workspace.review 1'], []])
     statuses.set('pinned', { pendingInteraction: { kind: 'plan-review' } })
     check('workspace: a plan review counts once inside active, with a scope summary and accessible details',
       [stats('a'), footerReviews(), row('a').children[0].props['aria-label'].includes('workspace.review 1'),
         css(row('a'), 'ts-ws-select')[0].props.title.includes('workspace.reviewHint')],
-      [counts(1, 1, 1, 2, 1), ['workspace.review 1'], true, true])
+      [counts(2, 1, 1, 2, 1), ['workspace.review 1'], true, true])
     pick('b', true)
     search('shared')
     check('workspace: a directory query cannot hide reviews in a multi-selection footer',
@@ -1301,18 +1377,19 @@ async function testWorkspaces() {
     pick('a', true)
     statuses.delete('pinned')
     check('workspace: resolved reviews vanish from the row and footer without changing Active',
-      [stats('a'), reviewText(row('a')), footerReviews()], [counts(1, 1, 1, 2), [], []])
+      [stats('a'), reviewText(row('a')), footerReviews()], [counts(2, 1, 1, 2), [], []])
     check('workspace: compact active and working text, detailed hint and accessible row',
       [css(row('a'), 'ts-ws-activity')[0].children[0].children[0], css(row('a'), 'ts-ws-running')[0].children[0],
         css(row('b'), 'ts-ws-running').length, css(row('a'), 'ts-ws-select')[0].props.title.split('\n')[1],
+        css(row('a'), 'ts-ws-select')[0].props.title.includes('workspace.workingHint'),
         row('a').children[0].props['aria-label'].includes('shelf.settled 2')],
-      ['workspace.active 1', 'shelf.working 1', 0, 'workspace.active 1 · shelf.working 1 · shelf.snoozed 1 · shelf.settled 2', true])
+      ['workspace.active 2', 'shelf.working 1', 0, 'workspace.active 2 · shelf.working 1 · shelf.snoozed 1 · shelf.settled 2', true, true])
     press('Escape')
     css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: 'no matches' } })
     open()
     search('shared')
     check('workspace: session and directory searches leave metrics unchanged', [keys(), stats('a')],
-      [['a'], counts(1, 1, 1, 2)])
+      [['a'], counts(2, 1, 1, 2)])
     statuses.set('one', { running: false, completionUnread: true })
     statuses.set('snooze', { completionUnread: true })
     check('workspace: completion and early wake refresh counts before the queue animation ends',
@@ -1321,11 +1398,11 @@ async function testWorkspaces() {
     statuses.set('done', { running: true })
     search('')
     check('workspace: approval and reopening refresh all totals even outside the filter',
-      [stats('a'), stats('b'), stats(null)], [counts(3, 1, 0, 1), counts(0, 1), counts(4, 2, 0, 1)])
+      [stats('a'), stats('b'), stats(null)], [counts(4, 1, 0, 1), counts(1, 1), counts(6, 2, 0, 1)])
     mount()
     open()
     check('workspace: totals after remount are derived from restored lifecycle and current status',
-      stats(null), counts(4, 2, 0, 1))
+      stats(null), counts(6, 2, 0, 1))
     state.items = Array.from({ length: 10 }, (_, i) => ({ workspaceId: 'project-' + i, title: 'Project ' + i, sessionIds: [] }))
     legacy('filter', { workspaceId: null, workspaceIds: state.items.map(item => item.workspaceId) })
     overrides.t = (key, vars) => key === 'workspace.selected' ? key + ' ' + vars.count : key

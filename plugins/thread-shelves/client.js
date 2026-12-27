@@ -203,6 +203,9 @@ window.__ModuleLoader__.load({
       'empty.all': 'No sessions yet.',
       'empty.workspace': 'No sessions in this workspace yet.',
       'empty.workspaces': 'No sessions in the selected workspaces.',
+      'empty.active.all': 'No active sessions.',
+      'empty.active.workspace': 'No active sessions in this workspace.',
+      'empty.active.workspaces': 'No active sessions in the selected workspaces.',
       'search.placeholder': 'Search',
       'search.clear': 'Clear search',
       'search.empty': 'No matching sessions',
@@ -225,6 +228,7 @@ window.__ModuleLoader__.load({
       'workspace.multiHint': 'Shift + click or Shift + Enter to toggle a workspace',
       'workspace.selected': '{count} selected',
       'workspace.active': 'Active',
+      'workspace.workingHint': 'Working sessions are included in Active.',
       'workspace.review': 'To review',
       'workspace.reviewHint': 'Approvals and plan reviews are included in Active.',
       'workspace.reviewScope': 'Sessions awaiting approval or plan review in the current workspace filter',
@@ -310,6 +314,9 @@ window.__ModuleLoader__.load({
       'empty.all': '还没有会话。',
       'empty.workspace': '这个工作区还没有会话。',
       'empty.workspaces': '所选工作区还没有会话。',
+      'empty.active.all': '暂无活跃会话。',
+      'empty.active.workspace': '这个工作区暂无活跃会话。',
+      'empty.active.workspaces': '所选工作区暂无活跃会话。',
       'search.placeholder': '搜索',
       'search.clear': '清除搜索',
       'search.empty': '没有匹配的会话',
@@ -332,6 +339,7 @@ window.__ModuleLoader__.load({
       'workspace.multiHint': '按住 Shift 点击或按 Shift + Enter 增减工作区',
       'workspace.selected': '已选 {count} 个工作区',
       'workspace.active': '活跃',
+      'workspace.workingHint': '进行中的会话已计入活跃总数。',
       'workspace.review': '待审核',
       'workspace.reviewHint': '待审核包含操作审批和计划审阅，已计入活跃。',
       'workspace.reviewScope': '当前工作区筛选范围内等待操作审批或计划审阅的会话',
@@ -2105,8 +2113,8 @@ window.__ModuleLoader__.load({
 
       // Only scan while the picker is open. Count real sessions across all
       // workspaces, independently of both search boxes and the visible queue.
-      const showActivity = wsMenu !== null && !wsMenu.editId
-        && list?.phase === 'ready' && workspaceState?.phase === 'ready'
+      const listsReady = list?.phase === 'ready' && (!useWorkspaces || workspaceState?.phase === 'ready')
+      const showActivity = wsMenu !== null && !wsMenu.editId && listsReady
       const workspaceActivity = useMemo(() => {
         if (!showActivity) return null
         const empty = () => ({ active: 0, working: 0, snoozed: 0, settled: 0, review: 0 })
@@ -2122,6 +2130,11 @@ window.__ModuleLoader__.load({
           total[state]++
           const count = counts.get(workspaceOf.get(id))
           if (count) count[state]++
+          // The catalog distinguishes the two queues. Active in the picker spans both.
+          if (state === 'working') {
+            total.active++
+            if (count) count.active++
+          }
           // Reviews are a subset of Active. Plain questions also need the
           // user, but do not ask for a decision on an operation or plan.
           const kind = status.pendingInteraction?.kind
@@ -2472,7 +2485,10 @@ window.__ModuleLoader__.load({
         return { activeRows, workingRows }
       }, [shelves.working, busySet])
 
-      const total = shelves.working.length + shelves.snoozed.length + shelves.settled.length
+      // Use the whole shelf before the visual split so starting a turn never shows the empty state.
+      const activeCount = shelves.working.length
+      const total = activeCount + shelves.snoozed.length + shelves.settled.length
+      const emptyScope = !activeIds.size ? 'all' : singleWorkspace ? 'workspace' : 'workspaces'
       const canEditStyle = singleWorkspace && singleWorkspace !== defaultWorkspaceId
       const filterStyle = singleWorkspace ? styleOf(singleWorkspace) : activeIds.size ? MULTI_STYLE : ALL_STYLE
       const scopeLabel = singleWorkspace ? workspaceNameOf(singleWorkspace)
@@ -2677,9 +2693,9 @@ window.__ModuleLoader__.load({
                   searching ? t('search.searching') : searchError ? t('search.error') : t('search.empty')),
               ))
             : h(React.Fragment, null,
-              total === 0 && h('div', { className: 'ts-empty', key: 'empty' },
+              listsReady && activeCount === 0 && h('div', { className: 'ts-empty', key: 'empty' },
                 h('div', { className: 'ts-empty-title' },
-                  !activeIds.size ? t('empty.all') : t(singleWorkspace ? 'empty.workspace' : 'empty.workspaces')),
+                  t((total === 0 ? 'empty.' : 'empty.active.') + emptyScope)),
                 h('button', {
                   type: 'button',
                   className: 'ts-empty-action',
@@ -3713,7 +3729,7 @@ window.__ModuleLoader__.load({
       const review = activity?.review ? t('workspace.review') + ' ' + activity.review : null
       const summary = activity && [active, working, review, t('shelf.snoozed') + ' ' + activity.snoozed,
         t('shelf.settled') + ' ' + activity.settled].filter(Boolean).join(' · ')
-      const hint = [name, summary, review && t('workspace.reviewHint'),
+      const hint = [name, summary, activity?.working > 0 && t('workspace.workingHint'), review && t('workspace.reviewHint'),
         paths.length > 1 ? t('workspace.startPath', { path: paths[0] }) : paths[0],
         ...paths.slice(1), suffix && id].filter(Boolean).join('\n')
       return h('div', {

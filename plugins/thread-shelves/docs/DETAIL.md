@@ -20,10 +20,10 @@ A 36px toolbar sits above the shelves:
 
 ## Workspace picker
 
-**Active** counts sessions above the divider, including those waiting for your input. The blue
-**Working** count covers agents running independently below the divider. The amber **To review**
-count shows how many active sessions need an operation approval or plan review. An ordinary question
-counts only toward **Active**. Each session contributes at most one review.
+**Active** counts sessions on both sides of the Working divider. The blue **Working** count shows
+how many of those sessions are running independently. The amber **To review** count shows how many
+need an operation approval or plan review. An ordinary question counts only toward **Active**.
+A single session moving between Working and To review keeps the Active total at one.
 
 The filter footer totals reviews across the selected workspaces, or across all workspaces when the
 filter is clear. Review counts disappear at zero. Hover over a row for full paths and counts, including
@@ -204,12 +204,12 @@ first available reading snapshot as their baseline.
 
 ## Layout
 
-The upper sidebar contains two queues in one scroll area. **Active** starts at the top and
+The upper sidebar divides active sessions between two queues in one scroll area. The top queue
 contains idle sessions and sessions that need a human. **Working** sits at the bottom and
 contains sessions running without a pending question or approval. The newest working sessions
 enter at the bottom, and streaming updates preserve their queue order.
 
-- **Active** rows slide in from above their slot and exit upward.
+- Rows in the top queue slide in from above their slot and exit upward.
 - **Working** rows rise into their slot from below and exit downward.
 - When a session changes queues, its old row exits while its new row enters. Both slides
   are clipped to their own slots. The exit takes 260 ms. The entering row reaches its slot
@@ -225,8 +225,9 @@ session counts, and expand and collapse in 180 ms. Large queues scroll within th
 space. With reduced motion enabled, the sidebar skips the slides, fades, pulses, and collapse
 transitions.
 
-When the current selection or the whole profile has no sessions, the Working area shows an empty-state
-message and the same **New session** action as the toolbar. The bottom shelves still show their labels.
+When both queues are empty, the sidebar shows a message and the toolbar’s **New session** action.
+The message distinguishes an empty workspace from one with sessions in Snoozed or Settled. Both
+shelves stay accessible. Search keeps its own results and messages.
 
 ## Icons
 
