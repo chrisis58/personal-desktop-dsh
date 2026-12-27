@@ -486,7 +486,7 @@ function mountSidebar(attachQueues, runEffects = false) {
   })
   const { component, options } = registrations.at(-1)
   return function render({ phase = 'ready', workspacePhase = 'ready', present = true, updatedAt = old, status = {}, turn,
-    pinned = false, archived = false, open = () => {}, renderSlot } = {}) {
+    pinned = false, archived = false, open = () => {}, renderSlot, overrides } = {}) {
     cursor = 0
     effects = []
     const id = 'session-one'
@@ -499,14 +499,31 @@ function mountSidebar(attachQueues, runEffects = false) {
       useSessionStatus: select => select(new Map([[id, status]])),
       useWorkspaces: select => select({ ...workspaceState, phase: workspacePhase,
         pinnedSessionIds: pinned ? [id] : [], archivedSessionIds: archived ? [id] : [] }),
-      open, t: key => key, wide: true, renderSlot,
+      open, t: key => key, wide: true, renderSlot, ...overrides,
     })
     if (attachQueues) attachQueues(output)
     const cleanups = effects.map(effect => effect()).filter(fn => typeof fn === 'function')
     const row = elements(output, node => node.props?.className === 'ts-row')[0]
     const menu = elements(output, node => node.props?.onSnooze)[0]
+    const workspaceMenu = elements(output, node => node.props?.key === 'ws-menu')[0]
     const menuStart = cursor
+    if (!menu && !workspaceMenu) slots.length = menuStart
     return {
+      output,
+      renderWorkspaceMenu() {
+        if (!workspaceMenu) return null
+        cursor = menuStart
+        const popup = workspaceMenu.type(workspaceMenu.props)
+        // Render the actual rows and editor, keeping the child hooks across
+        // renders until the editor or the entire popup is dismissed.
+        for (const child of elements(popup, node => (node.props?.row && node.props?.onSelect) || node.props?.choice)) {
+          child.children = [child.type(child.props)]
+        }
+        const input = elements(popup, node => node.props?.role === 'combobox')[0]
+        if (input) input.props.ref.current = { focus() {} }
+        slots.length = cursor
+        return popup
+      },
       unmount() {
         for (const fn of cleanups) fn()
         slots.length = 0
@@ -886,12 +903,224 @@ check('approval: remains active after response', mountSidebar()().shelf, 'workin
   check('working: scrolling never translates the divider', animations.length, 0)
 }
 
-for (const dispose of disposers.reverse()) dispose()
-check('styles: no stylesheet left after unload', styles.size, 0)
+// Exercise the picker through the sidebar slot. Host data is synthetic and
+// storage survives remounts, just like the lifecycle checks above.
+async function testWorkspaces() {
+  const filterKey = 'dsh.thread-shelves.filter.v1'
+  const pinsKey = 'dsh.thread-shelves.workspace-pins.v1'
+  const stylesKey = 'dsh.thread-shelves.workspaces.v1'
+  const saved = key => JSON.parse(store.get(key) || 'null')
+  const first = { workspaceId: 'a', title: 'Frontend', displayTitle: 'Old title', path: 'D:\\store\\web',
+    defaultEnvironmentId: 'env-a', sessionIds: ['one'] }
+  const second = { workspaceId: 'b', title: 'Frontend', path: 'D:\\admin\\web', sessionIds: ['two'] }
+  const home = { workspaceId: 'home', path: 'C:\\DSH\\default-workspace', sessionIds: ['three'] }
+  const ids = ['one', 'two', 'three']
+  const list = { phase: 'ready', ids, byId: Object.fromEntries(ids.map(id => [id, { displayTitle: id, updatedAt: recent }])) }
+  const state = { ...workspaceState, items: [first, second, home] }
+  const envs = { items: [{ environmentId: 'env-a', resources: [
+    { kind: 'dir', path: first.path }, { kind: 'dir', path: 'D:\\Shared\\Components' },
+  ] }], getSnapshot() { return this.items } }
+  const starts = [], edits = [], renames = []
+  let created = null
+  const overrides = {
+    useSessions: select => select(list), useWorkspaces: select => select(state),
+    environmentStore: envs, createWorkspace: async () => created,
+    startSession: id => starts.push(id), editWorkspace: id => edits.push(id),
+    renameWorkspace: async (id, title) => renames.push([id, title]),
+  }
+  win.setInterval = win.clearInterval = win.clearTimeout = () => {}
+  win.setTimeout = () => {}
+  let render
+  const mount = () => { render = mountSidebar(undefined, true) }
+  const view = () => render({ overrides })
+  const sidebar = () => view().output
+  const rows = () => elements(sidebar(), n => n.props?.className === 'ts-row').map(n => n.props['data-id']).sort()
+  const popup = () => view().renderWorkspaceMenu()
+  const css = (node, name) => elements(node, n => n.props?.className?.split(' ').includes(name))
+  const find = (node, name) => elements(node, n => n.type === 'button'
+    && (n.props.title === name || n.props['aria-label'] === name || n.children.includes(name)))[0]
+  const anchor = { focused: false, focus() { this.focused = true } }
+  const open = () => css(sidebar(), 'ts-scope-trigger')[0].props.onClick({ currentTarget: anchor })
+  const start = () => find(sidebar(), 'action.newSession').props.onClick({ currentTarget: anchor })
+  const options = () => elements(popup(), n => n.props?.row && n.props?.onSelect)
+  const keys = () => options().map(n => n.props.row.id)
+  const row = id => options().find(n => n.props.row.id === id)
+  const pick = (id, shiftKey = false) => css(row(id), 'ts-ws-select')[0].props.onClick({ shiftKey })
+  const search = value => css(popup(), 'ts-search-input')[0].props.onChange({ target: { value } })
+  const press = (key, extra) => {
+    const tree = popup()
+    const input = css(tree, 'ts-search-input')[0]
+    const event = { key, target: input?.props.ref.current, preventDefault() {}, stopPropagation() {}, ...extra }
+    elements(tree, n => n.props?.role === 'dialog')[0].props.onKeyDown(event)
+  }
 
-if (failures > 0) {
-  console.error('\n' + failures + ' check(s) failed')
-  process.exitCode = 1
-} else {
-  console.log('\nall checks passed (' + file + ')')
+  try {
+    store.clear()
+    legacy('filter', { workspaceId: 'b' })
+    legacy('workspace-pins', ['a'])
+    const original = { icon: 'paper-plane-outline', color: 'teal' }
+    legacy('workspaces', { a: original })
+    mount()
+    state.phase = 'pending'
+    state.items = []
+    sidebar()
+    check('workspace: pending list preserves selection, pins and styles',
+      [saved(filterKey), saved(pinsKey), saved(stylesKey)], [{ workspaceId: 'b' }, ['a'], { a: original }])
+    state.phase = 'ready'
+    state.items = [first, second, home]
+    check('workspace: restores v1 single selection', rows(), ['two'])
+    start()
+    check('workspace: single selection starts directly', starts, ['b'])
+    open()
+    check('workspace: all, pins, default, then host order', keys(), [null, 'a', 'home', 'b'])
+    check('workspace: host order remains unchanged', state.items.map(w => w.workspaceId), ['a', 'b', 'home'])
+    check('workspace: DSH title overrides legacy displayTitle', row('a').props.row.name, 'Frontend')
+    check('workspace: same names retain distinct paths', [row('a').props.row.path, row('b').props.row.path],
+      [first.path, second.path])
+    check('workspace: default identity stays locked', css(row('home'), 'ts-ws-glyph')[0].children[0].type.name, 'WorkspaceIcon')
+    search('SHARED/compon')
+    check('workspace: secondary folder search and visible match',
+      [keys(), row('a').props.row.path, row('a').props.row.paths.length], [['a'], 'D:\\Shared\\Components', 2])
+    check('workspace: an extra folder never appears as the launch folder',
+      css(row('a'), 'ts-ws-count')[0].children[0], 'workspace.extra')
+    press('Enter', { nativeEvent: { isComposing: true } })
+    check('workspace: IME confirm does not select', [keys(), saved(filterKey)], [['a'], { workspaceId: 'b' }])
+    press('Enter', { shiftKey: true })
+    check('workspace: Shift+Enter keeps the picker open and combines filters',
+      [keys(), rows(), saved(filterKey)], [['a'], ['one', 'two'], { workspaceId: null, workspaceIds: ['b', 'a'] }])
+    search('nowhere')
+    check('workspace: no results still permits Add', [keys(), !!find(popup(), 'workspace.add')], [[], true])
+    press('Escape')
+    check('workspace: Escape clears search before dismissing', keys(), [null, 'a', 'home', 'b'])
+    press('ArrowUp')
+    check('workspace: arrows wrap to last result', row('b').props.highlighted, true)
+    press('Escape')
+    check('workspace: closing restores trigger focus', [popup(), anchor.focused], [null, true])
+    mount()
+    check('workspace: combined choice survives restart', rows(), ['one', 'two'])
+    start()
+    check('workspace: new session picker uses only included workspaces', keys(), ['a', 'b'])
+    pick('a')
+    check('workspace: multi-selection survives new session', [starts, rows()], [['b', 'a'], ['one', 'two']])
+    open()
+    pick('b', true)
+    check('workspace: reducing scope writes v1 format', saved(filterKey), { workspaceId: 'a' })
+    pick('a', true)
+    check('workspace: removing last choice resets to all', rows(), ids.slice().sort())
+    find(row('a'), 'workspace.unpin').props.onClick()
+    check('workspace: unpin restores default order', keys(), [null, 'home', 'a', 'b'])
+    find(row('b'), 'workspace.pin').props.onClick()
+    mount()
+    open()
+    check('workspace: pin order survives restart', keys(), [null, 'b', 'home', 'a'])
+    find(row('a'), 'workspace.edit').props.onClick()
+    check('workspace: opens Host folder editor on the exact id', [edits, popup()], [['a'], null])
+
+    open()
+    find(row('a'), 'workspace.style').props.onClick()
+    const field = () => css(popup(), 'ts-style-name')[0]
+    const draft = value => field().props.onChange({ target: { value } })
+    draft('Discarded')
+    find(popup(), 'blue').props.onClick()
+    check('workspace: a draft cannot rename on blur', typeof field().props.onBlur, 'undefined')
+    press('Escape')
+    check('workspace: Escape discards name and color', [renames, saved(stylesKey).a], [[], original])
+    find(row('a'), 'workspace.style').props.onClick()
+    draft('  New title  ')
+    find(popup(), 'blue').props.onClick()
+    await find(popup(), 'style.save').props.onClick()
+    const edited = { ...original, color: 'blue' }
+    check('workspace: explicit save commits trimmed name and identity',
+      [renames, saved(stylesKey).a], [[['a', 'New title']], edited])
+    created = first
+    await find(popup(), 'workspace.add').props.onClick()
+    check('workspace: picking an existing directory keeps custom identity and does not start',
+      [saved(stylesKey).a, rows(), starts], [edited, ['one'], ['b', 'a']])
+    open()
+    created = null
+    await find(popup(), 'workspace.add').props.onClick()
+    check('workspace: canceled directory picker preserves scope', saved(filterKey), { workspaceId: 'a' })
+    find(sidebar(), 'workspace.clear').props.onClick()
+    mount()
+    start()
+    created = { workspaceId: 'new', path: 'D:\\new', sessionIds: [] }
+    await find(popup(), 'workspace.add').props.onClick()
+    sidebar()
+    check('workspace: add and start survives a delayed delivered snapshot',
+      [saved(filterKey), !!saved(stylesKey).new, starts.at(-1)], [{ workspaceId: 'new' }, true, 'new'])
+    check('workspace: pending creation shows its empty scope without flashing All',
+      [rows(), css(sidebar(), 'ts-scope-label')[0].children[0]], [[], 'new'])
+    state.items = [...state.items, created]
+    check('workspace: newly delivered empty workspace remains selected', rows(), [])
+    open()
+    pick('b', true)
+    state.items = [first, created]
+    check('workspace: deletion preserves remaining choice and drops only stale pins',
+      [rows(), saved(filterKey), saved(pinsKey)], [[], { workspaceId: 'new' }, []])
+    state.items = [first]
+    sidebar()
+    check('workspace: removing the last selected workspace clears its filter and style',
+      [saved(filterKey), saved(stylesKey)], [{ workspaceId: null }, { a: edited }])
+
+    mount()
+    state.items = [first, { ...second, path: first.path }, home]
+    overrides.useWorkspaceAccess = id => id !== 'b'
+    open()
+    check('workspace: same title and same physical path keep distinct identity',
+      [row('a').props.row.suffix, row('b').props.row.suffix], ['a', 'b'])
+    check('workspace: row without rename access has no native edit action', !!find(row('b'), 'workspace.edit'), false)
+    find(row('b'), 'workspace.style').props.onClick()
+    check('workspace: unavailable rename keeps local appearance editing', [field().props.readOnly,
+      !!find(popup(), 'blue')], [true, true])
+    press('Escape')
+    overrides.renameWorkspace = async () => { throw new Error('simulated refusal') }
+    find(row('a'), 'workspace.style').props.onClick()
+    draft('Retry me')
+    find(popup(), 'orange').props.onClick()
+    const warn = console.warn
+    try {
+      console.warn = () => {}
+      await find(popup(), 'style.save').props.onClick()
+    } finally {
+      console.warn = warn
+    }
+    check('workspace: failed rename keeps the draft, reports error and does not commit style',
+      [field().props.value, elements(popup(), n => n.props?.role === 'alert')[0].children[0], saved(stylesKey).a],
+      ['Retry me', 'error.rename', edited])
+    find(popup(), 'style.cancel').props.onClick()
+    find(popup(), 'workspace.multi').props.onClick()
+    pick('a')
+    pick('b')
+    check('workspace: explicit multi-select scopes identical workspace names by id', rows(), ['one', 'two'])
+    find(popup(), 'style.done').props.onClick()
+    css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: 'Frontend' } })
+    check('workspace: session search uses the DSH title and current scope', rows(), ['one', 'two'])
+    open()
+    find(row('home'), 'workspace.newSession').props.onClick()
+    check('workspace: inline plus expands scope and clears search so the new draft is visible',
+      [starts.at(-1), rows(), css(sidebar(), 'ts-search-input')[0].props.value], ['home', ids.slice().sort(), ''])
+    open()
+    pick(null)
+    check('workspace: All clears the scope', [popup(), saved(filterKey)], [null, { workspaceId: null }])
+  } finally {
+    delete win.setTimeout
+    delete win.clearTimeout
+    delete win.setInterval
+    delete win.clearInterval
+    store.clear()
+  }
 }
+
+testWorkspaces().then(() => {
+  for (const dispose of disposers.reverse()) dispose()
+  check('styles: no stylesheet left after unload', styles.size, 0)
+  if (failures > 0) {
+    console.error('\n' + failures + ' check(s) failed')
+    process.exitCode = 1
+  } else {
+    console.log('\nall checks passed (' + file + ')')
+  }
+}).catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})

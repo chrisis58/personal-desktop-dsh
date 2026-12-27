@@ -11,17 +11,34 @@ A 36px toolbar sits above the shelves:
 - **Search** filters threads as you type. Title and Workspace-name matches appear immediately; after a short
   debounce the Host's message-content search adds threads whose conversation matches, and the list switches
   from the shelves to one flat result list while the query is active. Escape or the clear button empties it.
-- **Workspace filter** (glyph button) opens the Workspace menu: **All workspaces**, every registered Workspace
-  with a check mark for the active filter, a per-row **+** that starts a session in that Workspace, and
-  **Add workspace…**, which opens the Host's native directory picker and registers the chosen folder. Adding
-  does not start a session by itself; the new Workspace becomes the active filter. With no filter the button
-  shows the **All** glyph; with a filter it shows that Workspace's own glyph, so the whole second row of
-  filter chrome is unnecessary.
-- **New session** (a chat bubble with a plus, at the end of the search row) starts a session in the filtered
-  Workspace. With no filter it opens a Workspace picker first — one row per Workspace (glyph and name) plus
-  **Add workspace…**, which registers the picked folder and starts the session there. When no sessions exist
-  anywhere, it skips the picker and uses the Host's default Workspace. The Workspace menu's per-row **+** does
-  the same without the extra step.
+- **Workspace filter** opens a searchable picker. Click a workspace to show its sessions. The toolbar shows
+  its icon and name. Use the adjacent **×** or **All workspaces** to clear the filter.
+- **New session** starts in the selected workspace. With several selected, choose a destination among them.
+  With no filter, choose from all workspaces. An empty profile starts directly in the default workspace
+  when the Host can resolve it.
+
+## Workspace picker
+
+Type a name or part of a directory path. Search ignores case and accepts either path separator. The main
+folder sits below each name. A **+N** badge counts additional folders. If a match is in an additional folder,
+the row shows that folder with an **Extra folder** badge. Hover for the full paths. New sessions always start
+in the main folder. Two workspaces with the same name and main folder also show a short id.
+
+- Choose **Multi-select**, pick the workspaces you want, then click **Done**. You can also Shift-click a row
+  or press Shift+Enter to toggle it without closing the picker. Changes apply immediately. Removing the last
+  selection shows all sessions. The toolbar shows the first two icons and the selection count.
+- Use ↑ and ↓ to highlight a result and Enter to choose it. Escape clears the query, then closes the picker.
+  Tab reaches the highlighted row’s actions and the buttons outside the list.
+- Pin frequent workspaces to the top of both pickers. Pins are local to Thread Shelves and independent of
+  pinned sessions. The Host and Spec Board keep their existing workspace order.
+- In the filter picker, **+** on a row starts a session there. If the destination is outside the current
+  filter, it replaces a single selection or joins a multiple selection. Starting a session clears the
+  session search so the draft is visible.
+- Click the pencil to open DSH’s native name and folder editor when available. It handles main-folder changes
+  and folder access. Click the workspace icon, right-click a custom workspace, or use Shift+F10 to edit its
+  appearance.
+- **Add workspace…** opens the Host’s folder picker. The filter picker selects the result. The new-session
+  picker also starts a session there. Choosing a folder already registered by the Host keeps its identity.
 
 ## Workspace identity
 
@@ -41,14 +58,13 @@ the Workspace pool. The Host's default Workspace — the one `workspaces.initial
 keeps the queue glyph in the foreground color and cannot be edited (queue is likewise reserved): its glyph in
 the menu is not a button. The plugin labels that Workspace with the localized string **Default workspace** /
 **默认工作区** wherever it shows the name (row Workspace line, filter menu, new-session picker, tooltips); the
-Host's own title and path are unchanged. In the filter menu it sits directly under All workspaces, with a
-separator before the custom Workspaces; the new-session picker also lists it first.
+Host's own title and path are unchanged. By default it leads the workspace list. Local pins appear above it.
 
 A Workspace without a stored identity derives a stable pseudo-random glyph and palette color from its id, and a
 Workspace created through this plugin gets a fresh random glyph and palette color. Clicking any other Workspace's
-glyph opens the editor: the name field renames the Workspace through the Host's `workspaces.rename`, the icon
-grid changes the glyph, the color row changes only the color, **Reset** returns to the derived default, and
-**Done** or Escape closes it. Workspace selection itself is single-choice.
+glyph opens the editor. Preview the icon and color beside the name. **Reset** previews the derived identity.
+**Save** applies the local appearance and sends an edited name through the Host's `workspaces.rename` when
+permitted. A failed rename keeps the draft open. **Cancel** or Escape discards the draft.
 
 While **All workspaces** is selected, every session row carries its Workspace's glyph and name, so the
 ungrouped list stays identifiable; the same first line is kept when a Workspace is filtered.
@@ -191,11 +207,8 @@ session counts, and expand and collapse in 180 ms. Large queues scroll within th
 space. With reduced motion enabled, the sidebar skips the slides, fades, pulses, and collapse
 transitions.
 
-When the current Workspace (or the whole profile) has no sessions, the Working area shows a single hint —
-“No sessions yet.” or “No sessions in this workspace yet.” — and a **New session** button. With a Workspace
-filter the button starts there. With no filter and nothing anywhere it starts in the Host's default Workspace
-without asking; if that default cannot be resolved it falls back to the Workspace picker. The bottom shelves
-still show their labels.
+When the current selection or the whole profile has no sessions, the Working area shows an empty-state
+message and the same **New session** action as the toolbar. The bottom shelves still show their labels.
 
 ## Icons
 
@@ -206,13 +219,14 @@ Web client. No hand-drawn icon remains.
 
 ## Stored state
 
-Settles, keep-active overrides, snooze times, the Workspace filter, Workspace glyph/color overrides, and shelf
-collapse state live in this browser (`localStorage`, keys `dsh.thread-shelves.settled.v1`,
-`dsh.thread-shelves.active.v1`, `dsh.thread-shelves.snooze.v1`, `dsh.thread-shelves.woke.v1`,
-`dsh.thread-shelves.filter.v1`,
-`dsh.thread-shelves.workspaces.v1`, `dsh.thread-shelves.collapsed.v1`). Nothing is written to the Session log
-or the Host. Auto-settlement, archived membership, and Workspaces come from Host data, so those follow the
-profile.
+The browser stores the workspace filter in `dsh.thread-shelves.filter.v1`. Single selections keep the
+original `workspaceId` format. Multiple selections add `workspaceIds` with `workspaceId` set to null.
+Workspace pins use `dsh.thread-shelves.workspace-pins.v1` and appearance overrides use
+`dsh.thread-shelves.workspaces.v1`. Cleanup waits for a ready workspace list. Removing one workspace
+preserves the remaining selection. DSH owns workspace names, folders and membership.
+
+Lifecycle state uses `dsh.thread-shelves.lifecycle.v2`, with the legacy v1 maps retained for migration.
+Shelf expansion uses `dsh.thread-shelves.collapsed.v1`.
 
 A manual settle stays stored while its Session is absent from the catalog. If the Session returns with
 a newer activity timestamp, it reopens. Unsettle and the shelf's Archive action also clear the stored settle.
@@ -297,10 +311,9 @@ rather than blanking the column.
 
 - Browser-local state is per browser and profile origin; clearing site data drops settles, overrides, snoozes,
   and the filter. Settled state is not shared across devices.
-- Workspace management is add-and-filter only: rename, delete, and reorder still belong to Host surfaces this
-  replacement does not render.
+- Workspace deletion and changes to the Host's workspace order remain in DSH.
 - The shelf's own hover-button Archive is offered from Settled rows only. The shared right-click Session menu
   can archive a Working or Snoozed Session directly (and asks before stopping a running one).
 - Search results are thread rows; matching snippets are not displayed, and archived Sessions are not searched.
-- Setting a filter scopes search to that Workspace; there is no separate per-field search.
-- There is no drag between shelves and no Workspace folders in this version.
+- Session search respects the current workspace selection.
+- Dragging sessions between shelves is unavailable.

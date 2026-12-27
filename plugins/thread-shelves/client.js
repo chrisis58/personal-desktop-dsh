@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
     const KEPT_ACTIVE_KEY = 'dsh.thread-shelves.active.v1'
     const WOKE_KEY = 'dsh.thread-shelves.woke.v1'
     const FILTER_KEY = 'dsh.thread-shelves.filter.v1'
+    const WORKSPACE_PINS_KEY = 'dsh.thread-shelves.workspace-pins.v1'
     const WORKSPACE_STYLE_KEY = 'dsh.thread-shelves.workspaces.v1'
     /** Inactivity that auto-settles a quiet thread; 0 disables auto-settling. */
     const AUTO_SETTLE_DAYS = 7
@@ -200,6 +201,7 @@ window.__ModuleLoader__.load({
       'settled.hint': 'Settled sessions can be reopened or archived at any time.',
       'empty.all': 'No sessions yet.',
       'empty.workspace': 'No sessions in this workspace yet.',
+      'empty.workspaces': 'No sessions in the selected workspaces.',
       'search.placeholder': 'Search',
       'search.clear': 'Clear search',
       'search.empty': 'No matching sessions',
@@ -214,6 +216,18 @@ window.__ModuleLoader__.load({
       'error.archive': 'Could not archive that session.',
       'workspace.all': 'All workspaces',
       'workspace.filter': 'Filter by workspace',
+      'workspace.search': 'Search name or path',
+      'workspace.noMatch': 'No matching workspaces',
+      'workspace.clear': 'Clear workspace filter',
+      'workspace.multi': 'Multi-select',
+      'workspace.multiHint': 'Shift + click or Shift + Enter to toggle a workspace',
+      'workspace.selected': '{count} selected',
+      'workspace.folders': '{count} folders',
+      'workspace.extra': 'Extra folder',
+      'workspace.startPath': 'New sessions start in {path}',
+      'workspace.edit': 'Edit name and folders',
+      'workspace.pin': 'Pin workspace',
+      'workspace.unpin': 'Unpin workspace',
       'workspace.add': 'Add workspace…',
       'workspace.newSession': 'New session in {name}',
       'workspace.defaultName': 'Default workspace',
@@ -225,6 +239,8 @@ window.__ModuleLoader__.load({
       'style.foreground': 'Theme foreground',
       'style.reset': 'Reset',
       'style.done': 'Done',
+      'style.save': 'Save',
+      'style.cancel': 'Cancel',
       'action.newSession': 'New session',
       'error.pin': 'Could not update the pin.',
       'error.search': 'Search is unavailable right now.',
@@ -283,6 +299,7 @@ window.__ModuleLoader__.load({
       'settled.hint': '已收尾的会话随时可以重新激活，也可以归档。',
       'empty.all': '还没有会话。',
       'empty.workspace': '这个工作区还没有会话。',
+      'empty.workspaces': '所选工作区还没有会话。',
       'search.placeholder': '搜索',
       'search.clear': '清除搜索',
       'search.empty': '没有匹配的会话',
@@ -297,6 +314,18 @@ window.__ModuleLoader__.load({
       'error.archive': '无法归档这个会话。',
       'workspace.all': '全部工作区',
       'workspace.filter': '按工作区筛选',
+      'workspace.search': '搜索工作区或目录',
+      'workspace.noMatch': '没有匹配的工作区',
+      'workspace.clear': '清除工作区筛选',
+      'workspace.multi': '多选',
+      'workspace.multiHint': '按住 Shift 点击或按 Shift + Enter 增减工作区',
+      'workspace.selected': '已选 {count} 个',
+      'workspace.folders': '{count} 个目录',
+      'workspace.extra': '附加目录',
+      'workspace.startPath': '新会话从 {path} 启动',
+      'workspace.edit': '编辑名称和目录',
+      'workspace.pin': '置顶工作区',
+      'workspace.unpin': '取消置顶工作区',
       'workspace.add': '添加工作区…',
       'workspace.newSession': '在 {name} 新建会话',
       'workspace.defaultName': '默认工作区',
@@ -308,6 +337,8 @@ window.__ModuleLoader__.load({
       'style.foreground': '主题前景色',
       'style.reset': '恢复默认',
       'style.done': '完成',
+      'style.save': '保存',
+      'style.cancel': '取消',
       'action.newSession': '新建会话',
       'error.pin': '无法更新置顶状态。',
       'error.search': '搜索暂时不可用。',
@@ -523,12 +554,59 @@ window.__ModuleLoader__.load({
 
     function workspaceLabel(item, defaultId, t) {
       return item.workspaceId === defaultId ? t('workspace.defaultName')
-        : (item.displayTitle || basename(item.path) || item.workspaceId)
+        : (item.title || item.displayTitle || basename(item.path) || item.workspaceId)
+    }
+
+    // Keep v1 single-workspace filters readable in both directions.
+    function workspaceIds(values) {
+      return Array.isArray(values) ? [...new Set(values.filter(id => typeof id === 'string' && id))] : []
+    }
+
+    function workspaceFilter(ids) {
+      return ids.length > 1 ? { workspaceId: null, workspaceIds: ids } : { workspaceId: ids[0] ?? null }
+    }
+
+    function toggleWorkspace(ids, id) {
+      return ids.includes(id) ? ids.filter(other => other !== id) : [...ids, id]
     }
 
     function orderedWorkspaces(items, defaultId) {
       const index = items.findIndex(item => item.workspaceId === defaultId)
       return index <= 0 ? items : [items[index], ...items.slice(0, index), ...items.slice(index + 1)]
+    }
+
+    const workspaceSearchText = text => text.toLowerCase().replaceAll('\\', '/')
+
+    // Workspace ids, not folder paths, identify rows. A 0.4 environment can
+    // own several directories and multiple workspaces can share a main one.
+    function workspaceChoices(items, environments, pins, defaultId, t) {
+      const folders = new Map(environments?.map(env => [env.environmentId, env.resources]))
+      const pinned = new Set(pins)
+      const duplicates = new Map()
+      const choices = orderedWorkspaces(items, defaultId).map(item => {
+        const id = item.workspaceId
+        const name = workspaceLabel(item, defaultId, t)
+        const resources = folders.get(item.defaultEnvironmentId) || []
+        const paths = [...new Set([item.path, ...resources.filter(r => r.kind === 'dir').map(r => r.path)].filter(Boolean))]
+        const choice = { id, name, paths, pinned: pinned.has(id) }
+        const key = JSON.stringify([name, paths[0]])
+        const peer = duplicates.get(key)
+        if (peer) {
+          peer.suffix = peer.id.slice(-6)
+          choice.suffix = id.slice(-6)
+        } else duplicates.set(key, choice)
+        return choice
+      })
+      return choices.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+    }
+
+    function matchingWorkspaces(choices, query) {
+      const needle = workspaceSearchText(query.trim())
+      return choices.flatMap(choice => {
+        const path = choice.paths.find(value => workspaceSearchText(value).includes(needle))
+        if (!path && !workspaceSearchText(choice.name).includes(needle)) return []
+        return [{ ...choice, path: path || choice.paths[0] }]
+      })
     }
 
     let defaultLookup
@@ -553,7 +631,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false }
       }, [resolve])
       // Localize the standard directory even before the Host responds.
-      return id ?? items.find(item => item.displayTitle === 'default-workspace'
+      return id ?? items.find(item => (item.title || item.displayTitle) === 'default-workspace'
         || basename(item.path) === 'default-workspace')?.workspaceId ?? null
     }
 
@@ -1104,31 +1182,156 @@ window.__ModuleLoader__.load({
 }
 .ts-search-clear:focus-visible,
 .ts-toolbar-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb); outline-offset: -2px; }
-/* An active filter is read from the glyph itself; the button keeps a flat surface. */
-.ts-ws-glyph {
+.ts-scope {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: min(142px, 49%);
+  border-radius: var(--dsw-radius-sm, 6px);
+}
+.ts-scope[data-active=true] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06));
+}
+.ts-scope .ts-scope-trigger { min-width: 0; flex: 1 1 auto; font: inherit; font-size: 12px; }
+.ts-scope[data-active=true] .ts-scope-trigger { width: auto; padding: 0 3px 0 7px; gap: 5px; }
+.ts-scope .ts-search-clear { width: 20px; margin-right: 2px; }
+.ts-scope-icons { display: flex; gap: 2px; }
+.ts-scope-label, .ts-ws-title, .ts-ws-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ts-menu.ts-workspaces {
+  box-sizing: border-box;
+  width: min(320px, 100vw - 16px);
+  min-width: 0;
+  padding: 5px;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-button-elevated-fill, #fff));
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.ts-ws-header, .ts-ws-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ts-ws-header { padding: 3px 3px 7px; }
+.ts-ws-header .ts-search { height: 30px; }
+.ts-ws-header .ts-ws-multi { flex: none; padding: 0 7px; border-color: transparent; }
+.ts-ws-header .ts-ws-multi:is(:hover, [aria-pressed=true]) {
+  color: var(--dsw-alias-state-business-primary, #2f6feb);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06));
+}
+.ts-ws-list, .ts-style-panel {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsw-alias-scrollbar-bg-l2, #888) transparent;
+}
+.ts-ws-list { min-height: 0; }
+.ts-ws-row {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: var(--dsw-radius-sm, 6px);
+}
+.ts-ws-row[data-all=true] { margin-bottom: 4px; }
+.ts-ws-row[data-pinned=true] + .ts-ws-row[data-pinned=false] {
+  margin-top: 5px;
+}
+.ts-ws-row[data-pinned=true] + .ts-ws-row[data-pinned=false]::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -3px;
+  border-top: 1px solid var(--dsw-alias-border-l4, rgba(0,0,0,.1));
+}
+.ts-ws-row:is([data-highlighted=true], :focus-within) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06));
+}
+.ts-ws-glyph, .ts-ws-actions, .ts-ws-action, .ts-ws-check {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: var(--dsw-radius-xs, 4px);
+}
+.ts-ws-glyph, .ts-ws-action { width: 24px; height: 24px; }
+.ts-ws-action { position: relative; z-index: 1; }
+.ts-ws-action, .ts-ws-select {
   background: transparent;
-  color: var(--dsw-alias-label-secondary, #4b5563);
+  border: none;
+  padding: 0;
+  border-radius: var(--dsw-radius-xs, 4px);
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
-.ts-ws-glyph:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06)); }
-.ts-ws-glyph:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb); outline-offset: -2px; }
-.ts-ws-glyph-static { cursor: default; }
-.ts-ws-glyph-static:hover { background: transparent; }
-.ts-style-panel { padding: 8px; }
-.ts-style-name {
+.ts-ws-action:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.08));
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+.ts-workspaces button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb);
+  outline-offset: -2px;
+}
+.ts-ws-main { flex: 1; min-width: 0; }
+.ts-ws-select {
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-height: 32px;
+  gap: 6px;
+  padding: 5px 2px;
+  text-align: left;
+}
+/* Let the primary button cover the row except its explicit action buttons. */
+.ts-ws-select::before { content: ""; position: absolute; inset: 0; }
+.ts-ws-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ts-ws-title { font-size: 13px; line-height: 18px; font-weight: 500; }
+.ts-ws-path, .ts-ws-suffix, .ts-ws-count {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+}
+/* Truncate the parent segments first. The inner bdi keeps Windows paths LTR. */
+.ts-ws-path { direction: rtl; text-align: left; }
+.ts-ws-count {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06));
+}
+.ts-ws-count[data-extra=true] { color: var(--dsw-alias-state-business-primary, #2f6feb); }
+.ts-ws-check { width: 16px; color: var(--dsw-alias-state-business-primary, #2f6feb); }
+.ts-ws-actions { color: var(--dsw-alias-label-secondary, #6b7280); }
+@media (hover: hover) {
+  .ts-ws-row:not([data-highlighted=true], :focus-within) .ts-ws-actions .ts-ws-action { display: none; }
+  .ts-ws-row[data-pinned=true] .ts-ws-actions .ts-ws-action:last-child { display: inline-flex; }
+}
+.ts-ws-empty, .ts-ws-footer {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+}
+.ts-ws-empty { padding: 16px 8px; text-align: center; }
+.ts-ws-footer {
+  border-top: 1px solid var(--dsw-alias-border-l4, rgba(0,0,0,.1));
+  margin-top: 5px;
+  padding: 5px 6px 0 0;
+}
+.ts-style-panel { border: 0; margin: 0; padding: 6px; min-width: 0; }
+.ts-style-preview { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.ts-style-name {
+  min-width: 0;
+  flex: 1;
   box-sizing: border-box;
   height: 28px;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0 8px;
   border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.15));
   border-radius: var(--dsw-radius-sm, 6px);
@@ -1143,12 +1346,12 @@ window.__ModuleLoader__.load({
 }
 .ts-style-name:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb); outline-offset: -2px; }
 .ts-style-label { padding: 2px 2px 4px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-caption, #8b9098); }
-.ts-style-icons { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: 6px; }
+.ts-style-icons { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding-bottom: 6px; }
 .ts-style-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  width: 100%;
   height: 28px;
   padding: 0;
   border: none;
@@ -1159,7 +1362,7 @@ window.__ModuleLoader__.load({
 }
 .ts-style-icon:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06)); }
 .ts-style-icon.ts-style-selected { box-shadow: inset 0 0 0 1.5px var(--dsw-alias-state-business-primary, #2f6feb); }
-.ts-style-colors { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 2px 8px; }
+.ts-style-colors { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 5px 6px 12px; }
 .ts-style-color {
   width: 16px;
   height: 16px;
@@ -1177,26 +1380,8 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.18));
 }
 .ts-style-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
-.ts-menu-row { display: flex; align-items: center; gap: 2px; }
-.ts-menu-row > .ts-menu-item { flex: 1 1 auto; min-width: 0; }
-.ts-menu-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ts-menu-item-check { flex: none; display: inline-flex; width: 14px; color: var(--dsw-alias-state-business-primary, #2f6feb); }
-.ts-menu-new {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
-  padding: 0;
-  border: none;
-  border-radius: var(--dsw-radius-xs, 4px);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
-  cursor: pointer;
-}
-.ts-menu-new:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06)); color: var(--dsw-alias-label-primary, #1f2328); }
+.ts-style-actions .ts-button:first-child { margin-right: auto; }
+.ts-style-actions .ts-button:disabled { opacity: .5; cursor: default; }
 .ts-shelf-head {
   display: flex;
   align-items: center;
@@ -1623,15 +1808,6 @@ window.__ModuleLoader__.load({
 .ts-snooze-actions { display: flex; gap: 6px; }
 .ts-snooze-actions .ts-button { flex: 1 1 0; height: 26px; padding: 0 8px; font-size: 12px; }
 .ts-menu-title { padding: 4px 8px 6px; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-caption, #8b9098); }
-.ts-menu-item-glyph {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
-}
 .ts-menu-item:focus-visible { outline-offset: -2px; outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb); }
 .ts-menu-sep { height: 1px; margin: 4px 6px; background: var(--dsw-alias-border-l4, rgba(0,0,0,0.08)); }
 `
@@ -1729,7 +1905,6 @@ window.__ModuleLoader__.load({
         searchSessions,
         startSession,
         createWorkspace,
-        renameWorkspace,
         defaultWorkspace,
         wide,
         t: translate,
@@ -1754,13 +1929,12 @@ window.__ModuleLoader__.load({
       const reading = useSource(props.readingStore)
       const [collapsed, setCollapsed] = useStoredJson(COLLAPSE_KEY, {})
       const [filter, setFilter] = useStoredJson(FILTER_KEY, { workspaceId: null })
+      const [workspacePins, setWorkspacePins] = useStoredJson(WORKSPACE_PINS_KEY, [])
       const workspaceStyles = useWorkspaceStyles()
       const defaultWorkspaceId = useDefaultWorkspaceId(workspaceState?.items || [], defaultWorkspace)
       const { threads, now, setNow, openRow, change } = useModel(list, workspaceState, statuses, reading, open, t)
       const [menu, setMenu] = useState(null)
       const [wsMenu, setWsMenu] = useState(null)
-      const [newSessionMenu, setNewSessionMenu] = useState(null)
-      const [styleEditor, setStyleEditor] = useState(null)
       const [query, setQuery] = useState('')
       const [remote, setRemote] = useState({ query: '', status: 'idle', items: [], hasMore: false })
       const [archiveAsk, setArchiveAsk] = useState(null)
@@ -1768,9 +1942,7 @@ window.__ModuleLoader__.load({
       // working Session left, then removes it.
       const [notice, setNotice] = useState(null)
       const menuRef = useRef(null)
-      const wsMenuRef = useRef(null)
-      const newSessionRef = useRef(null)
-      const styleRef = useRef(null)
+      const filterButton = useRef(null)
 
       /* ---- page takeover ------------------------------------------------ */
       // A main page that registered into threadShelves.sidebar claims the whole
@@ -1795,7 +1967,7 @@ window.__ModuleLoader__.load({
       const workingQueueRef = useRef(null)
       const queueMotion = useRef({ previous: null, live: new WeakMap(), exits: new Map() })
 
-      const pendingFilter = useRef(null)
+      const [pendingWorkspaces, setPendingWorkspaces] = useState([])
       const startingRef = useRef(false)
       const addingRef = useRef(false)
 
@@ -1817,37 +1989,8 @@ window.__ModuleLoader__.load({
       }, [menu])
 
       useEffect(() => {
-        if (wsMenu === null) return undefined
-        const onKey = (event) => {
-          if (event.key === 'Escape') setWsMenu(null)
-        }
-        document.addEventListener('keydown', onKey)
-        const focus = wsMenuRef.current
-        if (focus) focus.focus()
-        return () => document.removeEventListener('keydown', onKey)
-      }, [wsMenu])
-
-      useEffect(() => {
-        if (styleEditor === null) return undefined
-        const onKey = (event) => {
-          if (event.key === 'Escape') setStyleEditor(null)
-        }
-        document.addEventListener('keydown', onKey)
-        const focus = styleRef.current
-        if (focus) focus.focus()
-        return () => document.removeEventListener('keydown', onKey)
-      }, [styleEditor])
-
-      useEffect(() => {
-        if (newSessionMenu === null) return undefined
-        const onKey = (event) => {
-          if (event.key === 'Escape') setNewSessionMenu(null)
-        }
-        document.addEventListener('keydown', onKey)
-        const focus = newSessionRef.current
-        if (focus) focus.focus()
-        return () => document.removeEventListener('keydown', onKey)
-      }, [newSessionMenu])
+        if (wide === false || pageClaimsColumn) setWsMenu(null)
+      }, [wide, pageClaimsColumn])
 
       const sessions = (list && list.ids) || []
       const byId = (list && list.byId) || {}
@@ -1859,16 +2002,12 @@ window.__ModuleLoader__.load({
         pinnedIds.forEach((id, index) => map.set(id, index))
         return map
       }, [pinnedIds])
-      const workspaceTitle = useMemo(() => {
-        const map = new Map()
-        const items = (workspaceState && workspaceState.items) || []
-        for (const item of items) {
-          for (const id of item.sessionIds || []) map.set(id, item.displayTitle || basename(item.path))
-        }
-        return map
-      }, [workspaceState])
-
-      const workspaces = (workspaceState && workspaceState.items) || []
+      // create() may resolve before the Host's next list snapshot. Include
+      // the returned workspace immediately so the filter never flashes All.
+      const delivered = workspaceState?.items || EMPTY_WS.items
+      const pending = useMemo(() => pendingWorkspaces.filter(created =>
+        !delivered.some(item => item.workspaceId === created.workspaceId)), [pendingWorkspaces, delivered])
+      const workspaces = useMemo(() => pending.length ? [...delivered, ...pending] : delivered, [delivered, pending])
       const workspaceById = useMemo(() => {
         const map = new Map()
         for (const item of workspaces) map.set(item.workspaceId, item)
@@ -1881,43 +2020,36 @@ window.__ModuleLoader__.load({
         }
         return map
       }, [workspaces])
-      const storedFilter = filter && typeof filter.workspaceId === 'string' ? filter.workspaceId : null
-      const activeFilter = storedFilter !== null && workspaceById.has(storedFilter) ? storedFilter : null
-      const workspaceNameOf = (workspaceId) => {
+      const selectedIds = useMemo(() => workspaceIds(filter.workspaceIds ?? [filter.workspaceId]), [filter])
+      const pinnedWorkspaces = useMemo(() => workspaceIds(workspacePins), [workspacePins])
+      const selection = useMemo(() => selectedIds.filter(id => workspaceById.has(id)), [selectedIds, workspaceById])
+      const activeIds = useMemo(() => new Set(selection), [selection])
+      // Queue transitions compare values across remounts, not Set identities.
+      const activeFilter = useMemo(() => selection.length ? JSON.stringify([...selection].sort()) : null, [selection])
+      const singleWorkspace = selection.length === 1 ? selection[0] : null
+      const workspaceNameOf = useCallback((workspaceId) => {
         const item = workspaceById.get(workspaceId)
         return item ? workspaceLabel(item, defaultWorkspaceId, t) : ''
-      }
-      const styleOf = useCallback((workspaceId, source = workspaceStyles) =>
-        workspaceStyle(workspaceId, defaultWorkspaceId, source), [workspaceStyles, defaultWorkspaceId])
+      }, [workspaceById, defaultWorkspaceId, t])
+      const styleOf = useCallback(workspaceId =>
+        workspaceStyle(workspaceId, defaultWorkspaceId, workspaceStyles), [workspaceStyles, defaultWorkspaceId])
 
-      const activeStyle = activeFilter === null ? null : styleOf(activeFilter)
-
-      // Drop identity overrides for Workspaces that no longer exist.
+      // A partial startup snapshot must never erase saved preferences.
       useEffect(() => {
-        if (!workspaceState || workspaceState.phase !== 'ready') return
-        const stale = Object.keys(workspaceStyles).filter((id) => !workspaceById.has(id))
+        if (workspaceState?.phase !== 'ready') return
+        if (pending.length !== pendingWorkspaces.length) setPendingWorkspaces(pending)
+        if (selection.length !== selectedIds.length) setFilter(workspaceFilter(selection))
+        const pins = pinnedWorkspaces.filter(id => workspaceById.has(id))
+        if (pins.length !== pinnedWorkspaces.length) setWorkspacePins(pins)
+        const stale = Object.keys(workspaceStyles).filter(id => !workspaceById.has(id))
         if (stale.length === 0) return
         setWorkspaceStyles((previous) => {
           const next = { ...previous }
           for (const id of stale) delete next[id]
           return next
         })
-      }, [workspaceStyles, workspaceState, workspaceById, setWorkspaceStyles])
-
-      // A stored filter that names a deleted Workspace falls back to "all".
-      // Wait for the Workspace list to be ready: an empty list while it loads
-      // must not clear a filter that is still valid.
-      useEffect(() => {
-        if (storedFilter === null) return
-        if (!workspaceState || workspaceState.phase !== 'ready') return
-        if (workspaceById.has(storedFilter)) {
-          if (pendingFilter.current === storedFilter) pendingFilter.current = null
-          return
-        }
-        // A Workspace that was just created may not be in the snapshot yet.
-        if (pendingFilter.current === storedFilter) return
-        setFilter({ workspaceId: null })
-      }, [storedFilter, workspaceState, workspaceById, setFilter])
+      }, [workspaceState?.phase, workspaceById, workspaceStyles, selectedIds, selection, pinnedWorkspaces,
+        pending, pendingWorkspaces.length, setFilter, setWorkspacePins])
 
       const trimmedQuery = query.trim()
       useEffect(() => {
@@ -1992,11 +2124,11 @@ window.__ModuleLoader__.load({
           if (!summary || summary.origin === 'subagent') continue
           // Archived threads are out of the way — archived is not a shelf.
           if (archived.has(id)) continue
-          if (activeFilter !== null && workspaceOf.get(id) !== activeFilter) continue
+          const workspaceId = workspaceOf.get(id)
+          if (activeIds.size && !activeIds.has(workspaceId)) continue
           const isBlank = summary.blank === true
           if (isBlank && !((summary.retainedBy && summary.retainedBy.mainView) > 0)) continue
           const status = statuses.get(id) ?? summary
-          const workspaceId = workspaceOf.get(id)
           const entry = {
             id,
             summary,
@@ -2004,9 +2136,7 @@ window.__ModuleLoader__.load({
             blank: isBlank,
             pinned: pinnedRank.has(id),
             workspaceId,
-            workspace: workspaceId === defaultWorkspaceId
-              ? t('workspace.defaultName')
-              : (workspaceTitle.get(id) || basename(summary.cwd)),
+            workspace: workspaceNameOf(workspaceId) || basename(summary.cwd),
           }
           const state = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, entry.pinned, now)
           Object.assign(entry, state)
@@ -2026,7 +2156,7 @@ window.__ModuleLoader__.load({
         })
         settledRows.sort((left, right) => (right.settledAt || 0) - (left.settledAt || 0))
         return { working, snoozed, settled: settledRows }
-      }, [sessions, byId, statuses, archived, threads, now, pinnedRank, workspaceTitle, activeFilter, workspaceOf, defaultWorkspaceId, t])
+      }, [sessions, byId, statuses, archived, threads, now, pinnedRank, workspaceNameOf, activeIds, workspaceOf])
 
       // Hold a Session in the Working queue for a moment after it stops running,
       // so a turn that reports idle between steps cannot bounce the row.
@@ -2125,129 +2255,65 @@ window.__ModuleLoader__.load({
         }
       }, [archive, t, dispatchThread])
 
-      const startSessionIn = useCallback((workspaceId) => {
+      const openWorkspaceMenu = (event, creating = false) => {
+        setWsMenu({ anchor: event.currentTarget, creating })
+      }
+
+      const closeWorkspaceMenu = () => {
         setWsMenu(null)
-        if (typeof startSession !== 'function') return
+        wsMenu?.anchor.focus?.({ preventScroll: true })
+      }
+
+      const startSessionIn = (workspaceId) => {
+        if (typeof startSession !== 'function' || startingRef.current) return
         // A double click must not start two Sessions.
-        if (startingRef.current) return
         startingRef.current = true
         window.setTimeout(() => { startingRef.current = false }, 600)
+        setWsMenu(null)
         try {
-          if (workspaceId === null || workspaceId === undefined) startSession()
-          else startSession(workspaceId)
+          startSession(workspaceId)
+          // Keep a newly opened draft in view, even when using another
+          // workspace's inline "+" from a filtered list.
+          setQuery('')
+          if (activeIds.size && !activeIds.has(workspaceId)) {
+            setFilter(workspaceFilter(activeIds.size > 1 ? [...activeIds, workspaceId] : [workspaceId]))
+          }
         } catch (error) {
           console.warn('thread-shelves: new session failed', error)
         }
-      }, [startSession])
+      }
 
-      const pickWorkspace = useCallback((workspaceId) => {
-        setFilter({ workspaceId: workspaceId === undefined ? null : workspaceId })
-        setWsMenu(null)
-      }, [setFilter])
+      const openNewSessionMenu = (event) => {
+        if (singleWorkspace) return startSessionIn(singleWorkspace)
+        if (!activeIds.size && total === 0 && defaultWorkspaceId) return startSessionIn(defaultWorkspaceId)
+        openWorkspaceMenu(event, true)
+      }
 
-      const openStyleEditor = useCallback((workspaceId, event) => {
-        if (workspaceId === defaultWorkspaceId) return
-        const rect = event.currentTarget.getBoundingClientRect()
-        setWsMenu(null)
-        setStyleEditor({ workspaceId, x: rect.left, y: rect.bottom + 4 })
-      }, [defaultWorkspaceId])
-
-      const updateStyle = useCallback((workspaceId, patch) => {
-        if (workspaceId === defaultWorkspaceId) return
-        setWorkspaceStyles((previous) => ({
-          ...previous,
-          [workspaceId]: { ...styleOf(workspaceId, previous), ...patch },
-        }))
-      }, [setWorkspaceStyles, styleOf, defaultWorkspaceId])
-
-      const resetStyle = useCallback((workspaceId) => {
-        setWorkspaceStyles((previous) => {
-          if (!(workspaceId in previous)) return previous
-          const next = { ...previous }
-          delete next[workspaceId]
-          return next
-        })
-      }, [setWorkspaceStyles])
-
-      /** Rename a custom Workspace through the Host's Workspace service. */
-      const renameWorkspaceRow = useCallback(async (workspaceId, title) => {
-        const next = String(title === undefined || title === null ? '' : title).trim()
-        if (next === '' || typeof renameWorkspace !== 'function') return
-        try {
-          await renameWorkspace(workspaceId, next)
-        } catch (error) {
-          console.warn('thread-shelves: workspace rename failed', error)
-          setNotice(t('error.rename'))
-        }
-      }, [renameWorkspace, t])
-
-      /** A Workspace created through this plugin gets a random glyph in the foreground color. */
-      const assignRandomStyle = useCallback((workspaceId) => {
-        setWorkspaceStyles((previous) => ({
-          ...previous,
-          [workspaceId]: { icon: randomWorkspaceIcon(), color: randomWorkspaceColor() },
-        }))
-      }, [setWorkspaceStyles])
-
-      // With no Workspace filter, "+" first asks where the session belongs —
-      // unless nothing exists anywhere, where the default Workspace is the answer.
-      const openNewSessionMenu = useCallback((event) => {
-        if (activeFilter !== null) {
-          startSessionIn(activeFilter)
-          return
-        }
-        const visible = shelves.working.length + shelves.snoozed.length + shelves.settled.length
-        if (visible === 0 && defaultWorkspaceId !== null) {
-          startSessionIn(defaultWorkspaceId)
-          return
-        }
-        const rect = event.currentTarget.getBoundingClientRect()
-        setWsMenu(null)
-        setStyleEditor(null)
-        setNewSessionMenu({ x: rect.left, y: rect.bottom + 4 })
-      }, [activeFilter, startSessionIn, shelves, defaultWorkspaceId])
-
-      const createWorkspaceAndStart = useCallback(async () => {
-        setNewSessionMenu(null)
-        if (typeof createWorkspace !== 'function') return
-        if (addingRef.current) return
-        addingRef.current = true
-        try {
-          const created = await createWorkspace()
-          if (created && typeof created.workspaceId === 'string') {
-            pendingFilter.current = created.workspaceId
-            assignRandomStyle(created.workspaceId)
-            setFilter({ workspaceId: created.workspaceId })
-            startSessionIn(created.workspaceId)
-          }
-        } catch (error) {
-          console.warn('thread-shelves: add workspace failed', error)
-          setNotice(t('error.workspace'))
-        } finally {
-          window.setTimeout(() => { addingRef.current = false }, 600)
-        }
-      }, [createWorkspace, setFilter, startSessionIn, t])
-
-      const addWorkspace = useCallback(async () => {
-        setWsMenu(null)
-        if (typeof createWorkspace !== 'function') return
+      const addWorkspace = async () => {
+        if (typeof createWorkspace !== 'function' || addingRef.current) return
         // One picker at a time; the Host refuses concurrent directory flows.
-        if (addingRef.current) return
         addingRef.current = true
+        closeWorkspaceMenu()
         try {
           const created = await createWorkspace()
-          if (created && typeof created.workspaceId === 'string') {
-            pendingFilter.current = created.workspaceId
-            assignRandomStyle(created.workspaceId)
-            setFilter({ workspaceId: created.workspaceId })
+          const id = created?.workspaceId
+          if (!id) return
+          // create() can resolve an existing folder. Preserve its identity.
+          if (!workspaceById.has(id)) {
+            setPendingWorkspaces(previous => [...previous, created])
+            setWorkspaceStyles(previous => previous[id] ? previous : {
+              ...previous, [id]: { icon: randomWorkspaceIcon(), color: randomWorkspaceColor() },
+            })
           }
+          if (wsMenu.creating) startSessionIn(id)
+          setFilter(workspaceFilter([id]))
         } catch (error) {
           console.warn('thread-shelves: add workspace failed', error)
           setNotice(t('error.workspace'))
         } finally {
-          window.setTimeout(() => { addingRef.current = false }, 600)
+          addingRef.current = false
         }
-      }, [createWorkspace, setFilter, t])
+      }
 
       const snoozeRow = (row, until) => {
         change(row.id, 'snooze', until)
@@ -2302,6 +2368,10 @@ window.__ModuleLoader__.load({
       }, [shelves.working, busySet])
 
       const total = shelves.working.length + shelves.snoozed.length + shelves.settled.length
+      const filterLabel = singleWorkspace ? workspaceNameOf(singleWorkspace) : activeIds.size ? String(activeIds.size) : ''
+      const filterTitle = [t('workspace.filter'), ...selection.map(workspaceNameOf)].join(' · ')
+      const filterHint = [filterTitle, ...selection.map(id => workspaceById.get(id).path)].filter(Boolean).join('\n')
+      const chooseTarget = !singleWorkspace && (activeIds.size > 0 || total > 0 || !defaultWorkspaceId)
 
       // Fill exactly the visible part of the sidebar viewport, so the bottom
       // shelves (Snoozed, Settled) sit on its bottom edge even while the
@@ -2392,7 +2462,7 @@ window.__ModuleLoader__.load({
             setArchiveAsk(null)
             return
           }
-          if (query === '' || menu !== null || wsMenu !== null || styleEditor !== null || newSessionMenu !== null) return
+          if (query === '' || menu !== null || wsMenu !== null) return
           setQuery('')
         },
       },
@@ -2419,35 +2489,41 @@ window.__ModuleLoader__.load({
               onClick: () => setQuery(''),
             }, h(ClearIcon)),
           ),
-          h('button', {
-            type: 'button',
-            className: 'ts-toolbar-button',
-            'data-active': activeFilter !== null ? 'true' : 'false',
-            'aria-haspopup': 'menu',
-            'aria-expanded': wsMenu !== null,
-            title: activeFilter !== null
-              ? workspaceNameOf(activeFilter) + ' · ' + t('workspace.filter')
-              : t('workspace.filter'),
-            'aria-label': t('workspace.filter'),
-            onClick: (event) => {
-              const rect = event.currentTarget.getBoundingClientRect()
-              setWsMenu({ x: rect.left, y: rect.bottom + 4 })
+          h('div', { className: 'ts-scope', 'data-active': !!activeIds.size },
+            h('button', {
+              type: 'button',
+              className: 'ts-toolbar-button ts-scope-trigger',
+              ref: filterButton,
+              'aria-haspopup': 'dialog',
+              'aria-expanded': wsMenu?.creating === false,
+              title: filterHint,
+              'aria-label': filterTitle,
+              onClick: event => openWorkspaceMenu(event),
             },
-          }, h(NativeIcon, {
-            key: 'icon',
-            name: activeStyle === null ? ALL_STYLE.icon : activeStyle.icon,
-            // Keep the selected Workspace's own identity color; the button itself
-            // has no active tint, so the color is exactly the identity color.
-            color: colorHexOf(activeStyle === null ? ALL_STYLE.color : activeStyle.color),
-            size: 15,
-          })),
+              activeIds.size > 1
+                ? h('span', { className: 'ts-scope-icons' }, selection.slice(0, 2).map(id =>
+                  h(WorkspaceIcon, { key: id, identity: styleOf(id), size: 13 })))
+                : h(WorkspaceIcon, { identity: singleWorkspace ? styleOf(singleWorkspace) : ALL_STYLE, size: 15 }),
+              filterLabel && h('span', { className: 'ts-scope-label' }, filterLabel),
+            ),
+            activeIds.size > 0 && h('button', {
+              type: 'button',
+              className: 'ts-search-clear',
+              title: t('workspace.clear'),
+              'aria-label': t('workspace.clear'),
+              onClick: () => {
+                filterButton.current?.focus({ preventScroll: true })
+                setFilter(workspaceFilter([]))
+              },
+            }, h(ClearIcon)),
+          ),
           h('button', {
             type: 'button',
             className: 'ts-toolbar-button',
-            'aria-haspopup': activeFilter === null ? 'menu' : undefined,
-            'aria-expanded': activeFilter === null ? newSessionMenu !== null : undefined,
-            title: activeFilter !== null
-              ? t('workspace.newSession', { name: workspaceNameOf(activeFilter) })
+            'aria-haspopup': chooseTarget ? 'dialog' : undefined,
+            'aria-expanded': chooseTarget ? wsMenu?.creating === true : undefined,
+            title: singleWorkspace
+              ? t('workspace.newSession', { name: filterLabel })
               : t('action.newSession'),
             'aria-label': t('action.newSession'),
             onClick: openNewSessionMenu,
@@ -2500,7 +2576,7 @@ window.__ModuleLoader__.load({
             : h(React.Fragment, null,
               total === 0 && h('div', { className: 'ts-empty', key: 'empty' },
                 h('div', { className: 'ts-empty-title' },
-                  activeFilter === null ? t('empty.all') : t('empty.workspace')),
+                  !activeIds.size ? t('empty.all') : t(singleWorkspace ? 'empty.workspace' : 'empty.workspaces')),
                 h('button', {
                   type: 'button',
                   className: 'ts-empty-action',
@@ -2555,43 +2631,20 @@ window.__ModuleLoader__.load({
           key: 'ws-menu',
           menu: wsMenu,
           workspaces,
-          activeId: activeFilter,
-          styleOf,
-          lockedWorkspaceId: defaultWorkspaceId,
-          onPick: pickWorkspace,
-          onNewSession: startSessionIn,
-          onEdit: openStyleEditor,
-          onAdd: addWorkspace,
-          onClose: () => setWsMenu(null),
-          t,
-          menuRef: wsMenuRef,
-        }),
-        newSessionMenu !== null && h(NewSessionMenu, {
-          key: 'new-session-menu',
-          menu: newSessionMenu,
-          workspaces,
+          environmentStore: props.environmentStore,
+          activeIds,
+          pins: pinnedWorkspaces,
           defaultWorkspaceId,
           styleOf,
-          onPick: (workspaceId) => {
-            setNewSessionMenu(null)
-            startSessionIn(workspaceId)
-          },
-          onAdd: createWorkspaceAndStart,
-          onClose: () => setNewSessionMenu(null),
+          onPin: id => setWorkspacePins(toggleWorkspace(pinnedWorkspaces, id)),
+          onPick: ids => setFilter(workspaceFilter(ids)),
+          onNewSession: startSessionIn,
+          onEdit: props.editWorkspace,
+          onRename: props.renameWorkspace,
+          useWorkspaceAccess: props.useWorkspaceAccess,
+          onAdd: addWorkspace,
+          onClose: closeWorkspaceMenu,
           t,
-          menuRef: newSessionRef,
-        }),
-        styleEditor !== null && h(WorkspaceStyleEditor, {
-          key: 'style-editor',
-          editor: styleEditor,
-          style: styleOf(styleEditor.workspaceId),
-          name: workspaceNameOf(styleEditor.workspaceId) || t('workspace.style'),
-          onPick: (patch) => updateStyle(styleEditor.workspaceId, patch),
-          onReset: () => resetStyle(styleEditor.workspaceId),
-          onRename: (title) => renameWorkspaceRow(styleEditor.workspaceId, title),
-          onClose: () => setStyleEditor(null),
-          t,
-          menuRef: styleRef,
         }),
       )
     }
@@ -3325,216 +3378,338 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceMenu({ menu, workspaces, activeId, styleOf, lockedWorkspaceId, onPick, onNewSession, onEdit, onAdd, onClose, t, menuRef }) {
-      const width = 232
-      const viewportWidth = window.innerWidth || 1024
-      const viewportHeight = window.innerHeight || 800
-      const estimated = Math.min(viewportHeight * 0.6, 48 + workspaces.length * 30 + 44)
-      const left = Math.max(8, Math.min(menu.x, viewportWidth - width - 8))
-      let top = menu.y
-      if (top + estimated > viewportHeight - 8) top = Math.max(8, menu.y - estimated - 36)
-      // The default Workspace leads the list, right under "All workspaces",
-      // and the custom Workspaces follow after a separator.
-      const ordered = orderedWorkspaces(workspaces, lockedWorkspaceId)
-      const hasDefault = ordered.length > 0 && ordered[0].workspaceId === lockedWorkspaceId
-      const renderRow = (workspace) => {
-        const locked = workspace.workspaceId === lockedWorkspaceId
-        const name = workspaceLabel(workspace, lockedWorkspaceId, t)
-        const glyph = h(WorkspaceIcon, { identity: styleOf(workspace.workspaceId) })
-        return h('div', { className: 'ts-menu-row', key: workspace.workspaceId },
-          locked
-            ? h('span', { className: 'ts-ws-glyph ts-ws-glyph-static', title: name }, glyph)
-            : h('button', {
-              type: 'button',
-              className: 'ts-ws-glyph',
-              title: t('workspace.style'),
-              'aria-label': name + ' · ' + t('workspace.style'),
-              onClick: (event) => onEdit(workspace.workspaceId, event),
-            }, glyph),
-          h('button', {
-            type: 'button',
-            role: 'menuitem',
-            className: 'ts-menu-item',
-            onClick: () => onPick(workspace.workspaceId),
-          },
-            h('span', { className: 'ts-menu-item-label' }, name),
-            workspace.workspaceId === activeId && h('span', { className: 'ts-menu-item-check' }, h(CheckIcon)),
-          ),
-          h('button', {
-            type: 'button',
-            className: 'ts-menu-new',
-            title: t('workspace.newSession', { name }),
-            'aria-label': t('workspace.newSession', { name }),
-            onClick: () => onNewSession(workspace.workspaceId),
-          }, h(PlusIcon)),
-        )
+    // Position a single popover for filtering, starting a session and changing
+    // identity. Only the results scroll, so search and Add stay in reach.
+    function useWorkspacePosition(anchor, panel) {
+      useLayoutEffect(() => {
+        const place = () => {
+          if (!panel.current) return
+          const rect = anchor.getBoundingClientRect()
+          const start = anchor.closest('.ts-root')?.getBoundingClientRect().left ?? rect.left
+          const below = window.innerHeight - rect.bottom - 12
+          const above = rect.top - 12
+          const flip = below < 320 && above > below
+          Object.assign(panel.current.style, {
+            left: Math.max(8, Math.min(start, window.innerWidth - panel.current.offsetWidth - 8)) + 'px',
+            top: flip ? 'auto' : rect.bottom + 4 + 'px',
+            bottom: flip ? window.innerHeight - rect.top + 4 + 'px' : 'auto',
+            maxHeight: Math.min(448, flip ? above : below) + 'px',
+          })
+        }
+        place()
+        window.addEventListener('resize', place)
+        return () => window.removeEventListener('resize', place)
+      }, [anchor, panel])
+    }
+
+    function WorkspaceMenu({ menu, workspaces, environmentStore, activeIds, pins, defaultWorkspaceId, styleOf,
+      onPin, onPick, onNewSession, onEdit, onRename, useWorkspaceAccess, onAdd, onClose, t }) {
+      const { creating, anchor } = menu
+      const panel = useRef(null)
+      const input = useRef(null)
+      const list = useRef(null)
+      const gridId = React.useId()
+      const [query, setQuery] = useState('')
+      const [multi, setMulti] = useState(false)
+      const [cursor, setCursor] = useState(() => !creating ? [...activeIds][0] : undefined)
+      const [editing, setEditing] = useState(null)
+      const environments = useSource(environmentStore)
+      const choices = useMemo(() => workspaceChoices(workspaces, environments, pins, defaultWorkspaceId, t),
+        [workspaces, environments, pins, defaultWorkspaceId, t])
+      const editor = choices.find(item => item.id === editing && item.id !== defaultWorkspaceId)
+      const rows = useMemo(() => {
+        const targets = creating && activeIds.size ? choices.filter(item => activeIds.has(item.id)) : choices
+        const matches = matchingWorkspaces(targets, query)
+        if (!creating && !query.trim()) matches.unshift({ id: null, name: t('workspace.all'), paths: [] })
+        return matches
+      }, [choices, creating, activeIds, query, t])
+      const index = Math.max(0, rows.findIndex(row => row.id === cursor))
+      const highlighted = rows[index]
+      const title = t(creating ? 'workspace.pickForSession' : 'workspace.filter')
+      useWorkspacePosition(anchor, panel)
+      useLayoutEffect(() => {
+        if (!editor) input.current?.focus({ preventScroll: true })
+      }, [editor?.id])
+      useLayoutEffect(() => {
+        list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+      }, [index, query, editor?.id])
+
+      const changeQuery = value => {
+        setQuery(value)
+        setCursor(undefined)
       }
-      return h(React.Fragment, null,
-        h('div', { className: 'ts-backdrop', onClick: onClose }),
-        h('div', {
-          className: 'ts-menu',
-          style: { left: left + 'px', top: top + 'px', width: width + 'px', maxHeight: '60vh', overflowY: 'auto' },
-          role: 'menu',
-          tabIndex: -1,
-          ref: menuRef,
-          onKeyDown: (event) => { if (event.key === 'Escape') onClose() },
-        },
-          h('div', { className: 'ts-menu-row' },
-            h('span', { className: 'ts-ws-glyph ts-ws-glyph-static' },
-              h(WorkspaceIcon)),
-            h('button', {
-              type: 'button',
-              role: 'menuitem',
-              className: 'ts-menu-item',
-              onClick: () => onPick(null),
-            },
-              h('span', { className: 'ts-menu-item-label' }, t('workspace.all')),
-              activeId === null && h('span', { className: 'ts-menu-item-check' }, h(CheckIcon)),
-            ),
-          ),
-          hasDefault && renderRow(ordered[0]),
-          ordered.length > 0 && h('div', { className: 'ts-menu-sep' }),
-          ordered.slice(hasDefault ? 1 : 0).map(renderRow),
-          h('div', { className: 'ts-menu-sep' }),
-          h('button', {
-            type: 'button',
-            role: 'menuitem',
-            className: 'ts-menu-item',
-            onClick: onAdd,
-          },
-            h('span', { className: 'ts-menu-item-label' }, t('workspace.add')),
-          ),
-        ),
-      )
-    }
-
-    function NewSessionMenu({ menu, workspaces, defaultWorkspaceId, styleOf, onPick, onAdd, onClose, t, menuRef }) {
-      const width = 232
-      const viewportWidth = window.innerWidth || 1024
-      const viewportHeight = window.innerHeight || 800
-      const estimated = Math.min(viewportHeight * 0.6, 60 + workspaces.length * 30 + 44)
-      const left = Math.max(8, Math.min(menu.x, viewportWidth - width - 8))
-      let top = menu.y
-      if (top + estimated > viewportHeight - 8) top = Math.max(8, menu.y - estimated - 36)
-      const ordered = orderedWorkspaces(workspaces, defaultWorkspaceId)
-      return h(React.Fragment, null,
-        h('div', { className: 'ts-backdrop', onClick: onClose }),
-        h('div', {
-          className: 'ts-menu',
-          style: { left: left + 'px', top: top + 'px', width: width + 'px', maxHeight: '60vh', overflowY: 'auto' },
-          role: 'menu',
-          tabIndex: -1,
-          ref: menuRef,
-          onKeyDown: (event) => { if (event.key === 'Escape') onClose() },
-        },
-          h('div', { className: 'ts-menu-title' }, t('workspace.pickForSession')),
-          ordered.map((workspace) => {
-            const name = workspaceLabel(workspace, defaultWorkspaceId, t)
-            return h('button', {
-              key: workspace.workspaceId,
-              type: 'button',
-              role: 'menuitem',
-              className: 'ts-menu-item',
-              onClick: () => onPick(workspace.workspaceId),
-            },
-              h('span', { className: 'ts-menu-item-glyph' },
-                h(WorkspaceIcon, { identity: styleOf(workspace.workspaceId) })),
-              h('span', { className: 'ts-menu-item-label' }, name),
-            )
-          }),
-          h('div', { className: 'ts-menu-sep' }),
-          h('button', {
-            type: 'button',
-            role: 'menuitem',
-            className: 'ts-menu-item',
-            onClick: onAdd,
-          },
-            h('span', { className: 'ts-menu-item-glyph' }, h(PlusIcon)),
-            h('span', { className: 'ts-menu-item-label' }, t('workspace.add')),
-          ),
-        ),
-      )
-    }
-
-    function WorkspaceStyleEditor({ editor, style, name, onPick, onReset, onRename, onClose, t, menuRef }) {
-      const [draft, setDraft] = useState(name)
-      const commitName = () => {
-        const next = draft.trim()
-        if (next === '' || next === name) {
-          setDraft(name)
+      const select = (id, shift) => {
+        if (creating) return onNewSession(id)
+        if (id !== null && (multi || shift)) {
+          onPick(toggleWorkspace([...activeIds], id))
+          setCursor(id)
+          input.current?.focus({ preventScroll: true })
           return
         }
-        onRename(next)
+        onPick(id === null ? [] : [id])
+        onClose()
       }
-      const width = 232
-      const viewportWidth = window.innerWidth || 1024
-      const viewportHeight = window.innerHeight || 800
-      const height = 252
-      const left = Math.max(8, Math.min(editor.x, viewportWidth - width - 8))
-      let top = editor.y
-      if (top + height > viewportHeight - 8) top = Math.max(8, editor.y - height - 36)
+      const editStyle = id => {
+        setCursor(id)
+        setEditing(id)
+      }
+      const keyDown = event => {
+        if (event.defaultPrevented || event.nativeEvent?.isComposing || event.keyCode === 229) return
+        const { key, shiftKey } = event
+        if (key === 'Tab') {
+          const stops = [...panel.current.querySelectorAll('input:enabled,button:enabled')].filter(el => el.tabIndex >= 0)
+          if (event.target !== (shiftKey ? stops[0] : stops.at(-1))) return
+          event.preventDefault()
+          const next = shiftKey ? stops.at(-1) : stops[0]
+          next.focus()
+          return
+        }
+        if (key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          if (editor) setEditing(null)
+          else if (query) {
+            changeQuery('')
+            input.current?.focus()
+          } else onClose()
+          return
+        }
+        if (editor || !highlighted || event.altKey || event.ctrlKey || event.metaKey) return
+        if (key === 'ArrowDown' || key === 'ArrowUp') {
+          const next = (index + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+          setCursor(rows[next].id)
+          input.current?.focus({ preventScroll: true })
+        } else if (key === 'Enter' && event.target === input.current) {
+          select(highlighted.id, shiftKey)
+        } else if (!creating && highlighted.id && highlighted.id !== defaultWorkspaceId
+          && (key === 'ContextMenu' || (shiftKey && key === 'F10'))) {
+          editStyle(highlighted.id)
+        } else return
+        event.preventDefault()
+        event.stopPropagation()
+      }
+
       return h(React.Fragment, null,
         h('div', { className: 'ts-backdrop', onClick: onClose }),
         h('div', {
-          className: 'ts-menu ts-style-panel',
-          style: { left: left + 'px', top: top + 'px', width: width + 'px' },
-          role: 'dialog',
-          'aria-label': t('workspace.style'),
-          tabIndex: -1,
-          ref: menuRef,
-          onKeyDown: (event) => { if (event.key === 'Escape') onClose() },
+          className: 'ts-menu ts-workspaces',
+          role: 'dialog', 'aria-modal': true, 'aria-label': editor ? t('workspace.style') : title,
+          ref: panel, onKeyDown: keyDown,
         },
+          editor ? h(WorkspaceStyleEditor, {
+            key: editor.id, choice: editor, style: styleOf(editor.id), useWorkspaceAccess,
+            onRename, onClose: () => setEditing(null), t,
+          }) : h(React.Fragment, null,
+            creating && h('div', { className: 'ts-menu-title' }, title),
+            h('div', { className: 'ts-ws-header' },
+              h('div', { className: 'ts-search' },
+                h(SearchIcon),
+                h('input', {
+                  type: 'text', role: 'combobox', ref: input, className: 'ts-search-input', value: query,
+                  'aria-label': t('workspace.search'), placeholder: t('workspace.search'),
+                  'aria-controls': gridId, 'aria-expanded': true, 'aria-autocomplete': 'list', 'aria-haspopup': 'grid',
+                  'aria-activedescendant': highlighted ? gridId + '-' + index : undefined,
+                  autoComplete: 'off', spellCheck: false,
+                  onChange: event => changeQuery(event.target.value),
+                }),
+                query && h('button', {
+                  type: 'button', className: 'ts-search-clear', 'aria-label': t('search.clear'), title: t('search.clear'),
+                  onClick: () => { changeQuery(''); input.current.focus() },
+                }, h(ClearIcon)),
+              ),
+              !creating && h('button', {
+                type: 'button', className: 'ts-button ts-ws-multi', 'aria-pressed': multi, title: t('workspace.multiHint'),
+                onClick: () => {
+                  if (multi) return onClose()
+                  setMulti(true)
+                  input.current.focus()
+                },
+              }, t(multi ? 'style.done' : 'workspace.multi')),
+            ),
+            h('div', {
+              className: 'ts-ws-list', ref: list, id: gridId, role: 'grid', 'aria-label': title,
+              'aria-multiselectable': creating ? undefined : true,
+            }, rows.map((row, i) => h(WorkspaceOption, {
+              key: row.id === null ? 'all' : 'ws-' + row.id,
+              row, creating, selected: !creating && (row.id === null ? !activeIds.size : activeIds.has(row.id)),
+              highlighted: index === i, domId: gridId + '-' + i,
+              locked: row.id === null || row.id === defaultWorkspaceId,
+              identity: row.id ? styleOf(row.id) : ALL_STYLE, t, useWorkspaceAccess,
+              onHighlight: () => setCursor(row.id),
+              onSelect: event => select(row.id, event.shiftKey),
+              onStyle: () => editStyle(row.id),
+              onEdit: onEdit && (() => { onClose(); onEdit(row.id) }),
+              onPin: () => { onPin(row.id); setCursor(row.id); input.current.focus({ preventScroll: true }) },
+              onStart: () => onNewSession(row.id),
+            }))),
+            !rows.length && h('div', { className: 'ts-ws-empty', role: 'status' }, t('workspace.noMatch')),
+            h('div', { className: 'ts-ws-footer' },
+              h('button', { type: 'button', className: 'ts-menu-item', onClick: onAdd },
+                h(PlusIcon), t('workspace.add')),
+              !creating && activeIds.size > 0 && h('span', { role: 'status' },
+                t('workspace.selected', { count: activeIds.size })),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function WorkspaceOption({ row, creating, selected, highlighted, domId, locked, identity, t, useWorkspaceAccess,
+      onHighlight, onSelect, onStyle, onEdit, onPin, onStart }) {
+      const { id, name, paths, path, pinned, suffix } = row
+      const mayRename = useWorkspaceAccess?.(id ?? '', locked || creating ? undefined : 'workspace/rename') ?? true
+      const canEdit = !locked && !creating && onEdit && mayRename
+      const tabIndex = highlighted ? 0 : -1
+      const action = (key, onClick, icon) => h('button', {
+        type: 'button', className: 'ts-ws-action', tabIndex,
+        title: t(key), 'aria-label': name + ' · ' + t(key), onClick,
+      }, icon)
+      const glyph = h(WorkspaceIcon, { identity, size: 15 })
+      const extra = path !== paths[0]
+      const hint = [name, paths.length > 1 ? t('workspace.startPath', { path: paths[0] }) : paths[0],
+        ...paths.slice(1), suffix && id].filter(Boolean).join('\n')
+      return h('div', {
+        role: 'row', id: domId, className: 'ts-ws-row',
+        'aria-label': [name, path, suffix].filter(Boolean).join(' · '),
+        'aria-selected': creating ? undefined : selected, 'data-highlighted': highlighted,
+        'data-all': id === null, 'data-pinned': !!pinned,
+        onPointerMove: highlighted ? undefined : onHighlight,
+        onFocus: onHighlight,
+        onContextMenu: locked || creating ? undefined : event => {
+          event.preventDefault()
+          event.stopPropagation()
+          onStyle()
+        },
+      },
+        h('div', { role: 'gridcell', className: 'ts-ws-glyph' },
+          locked || creating ? glyph : action('workspace.style', onStyle, glyph)),
+        h('div', { role: 'gridcell', className: 'ts-ws-main' },
+          h('button', {
+            type: 'button', className: 'ts-ws-select', title: hint, tabIndex, onClick: onSelect,
+          },
+            h('span', { className: 'ts-ws-text' },
+              h('span', { className: 'ts-ws-title' }, name),
+              path && h('span', { className: 'ts-ws-path' }, h('bdi', { dir: 'ltr' }, path))),
+            suffix && h('span', { className: 'ts-ws-suffix', title: id }, suffix),
+            paths.length > 1 && h('span', {
+              className: 'ts-ws-count', 'data-extra': extra,
+              'aria-label': extra ? t('workspace.extra') : t('workspace.folders', { count: paths.length }),
+            }, extra ? t('workspace.extra') : '+' + (paths.length - 1)),
+            selected && h('span', { className: 'ts-ws-check' }, h(CheckIcon)),
+          ),
+        ),
+        id !== null && h('div', { role: 'gridcell', className: 'ts-ws-actions' },
+          creating
+            ? pinned && h(PinIcon, { filled: true })
+            : h(React.Fragment, null,
+              canEdit && action('workspace.edit', onEdit, h(NativeIcon, { name: 'edit-outline', size: 14 })),
+              h('button', {
+                type: 'button', className: 'ts-ws-action', tabIndex,
+                title: t('workspace.newSession', { name }), 'aria-label': t('workspace.newSession', { name }),
+                onClick: onStart,
+              }, h(PlusIcon)),
+              // Keep the persistent pin under the pointer as other actions appear.
+              action(pinned ? 'workspace.unpin' : 'workspace.pin', onPin, h(PinIcon, { filled: pinned })),
+            ),
+        ),
+      )
+    }
+
+    function WorkspaceStyleEditor({ choice, style: original, useWorkspaceAccess, onRename, onClose, t }) {
+      const { id, name } = choice
+      const mayRename = useWorkspaceAccess?.(id, 'workspace/rename') ?? true
+      const [draft, setDraft] = useState(null)
+      const [preview, setStyle] = useState(null)
+      const style = preview ?? original
+      const title = (draft ?? name).trim()
+      const [reset, setReset] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const [error, setError] = useState(false)
+      const onPick = patch => {
+        setStyle({ ...style, ...patch })
+        setReset(false)
+      }
+      const save = async () => {
+        if (saving || !title) return
+        if (mayRename && onRename && draft !== null && title !== name) {
+          setSaving(true)
+          try {
+            await onRename(id, title)
+          } catch (error) {
+            console.warn('thread-shelves: workspace rename failed', error)
+            setSaving(false)
+            setError(true)
+            return
+          }
+        }
+        if (reset || style.icon !== original.icon || style.color !== original.color) {
+          setWorkspaceStyles(previous => {
+            const next = { ...previous }
+            if (reset) delete next[id]
+            else next[id] = style
+            return next
+          })
+        }
+        onClose()
+      }
+
+      return h('fieldset', { className: 'ts-style-panel', disabled: saving },
+        h('div', { className: 'ts-style-preview' },
+          h(WorkspaceIcon, { identity: style, size: 18 }),
           h('input', {
-            className: 'ts-style-name',
-            value: draft,
-            'aria-label': t('style.name'),
-            spellCheck: false,
-            maxLength: 64,
-            onChange: (event) => setDraft(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                event.currentTarget.blur()
-              }
+            className: 'ts-style-name', value: draft ?? name, autoFocus: true,
+            'aria-label': t('style.name'), readOnly: !mayRename || !onRename,
+            spellCheck: false, maxLength: 64,
+            onChange: event => { setDraft(event.target.value); setError(false) },
+            onKeyDown: event => {
+              if (event.key !== 'Enter' || event.nativeEvent?.isComposing || event.keyCode === 229) return
+              event.preventDefault()
+              void save()
             },
-            onBlur: commitName,
           }),
-          h('div', { className: 'ts-style-label' }, t('style.icon')),
-          h('div', { className: 'ts-style-icons' },
-            WORKSPACE_ICONS.map((icon) => h('button', {
-              key: icon,
-              type: 'button',
-              className: 'ts-style-icon' + (style.icon === icon ? ' ts-style-selected' : ''),
-              'aria-pressed': style.icon === icon ? 'true' : 'false',
-              title: icon,
-              onClick: () => onPick({ icon }),
-            }, h(NativeIcon, { name: icon, color: colorHexOf(style.color), size: 15 }))),
-          ),
-          h('div', { className: 'ts-style-label' }, t('style.color')),
-          h('div', { className: 'ts-style-colors' },
-            h('button', {
-              key: FOREGROUND_COLOR,
-              type: 'button',
-              className: 'ts-style-color ts-style-color-default'
-                + (style.color === FOREGROUND_COLOR ? ' ts-style-selected' : ''),
-              'aria-pressed': style.color === FOREGROUND_COLOR ? 'true' : 'false',
-              title: t('style.foreground'),
-              onClick: () => onPick({ color: FOREGROUND_COLOR }),
-            }),
-            PALETTE.map((color) => h('button', {
-              key: color.id,
-              type: 'button',
-              className: 'ts-style-color' + (style.color === color.id ? ' ts-style-selected' : ''),
-              style: { background: color.hex },
-              'aria-pressed': style.color === color.id ? 'true' : 'false',
-              title: color.id,
-              onClick: () => onPick({ color: color.id }),
-            })),
-          ),
-          h('div', { className: 'ts-style-actions' },
-            h('button', { type: 'button', className: 'ts-button', onClick: onReset }, t('style.reset')),
-            h('button', { type: 'button', className: 'ts-button ts-button-primary', onClick: onClose }, t('style.done')),
-          ),
+        ),
+        error && h('div', { role: 'alert', className: 'ts-notice' }, t('error.rename')),
+        h('div', { className: 'ts-style-label' }, t('style.icon')),
+        h('div', { className: 'ts-style-icons' },
+          WORKSPACE_ICONS.map((icon) => h('button', {
+            key: icon,
+            type: 'button',
+            className: 'ts-style-icon' + (style.icon === icon ? ' ts-style-selected' : ''),
+            'aria-pressed': style.icon === icon ? 'true' : 'false',
+            title: icon,
+            onClick: () => onPick({ icon }),
+          }, h(NativeIcon, { name: icon, color: colorHexOf(style.color), size: 15 }))),
+        ),
+        h('div', { className: 'ts-style-label' }, t('style.color')),
+        h('div', { className: 'ts-style-colors' },
+          h('button', {
+            key: FOREGROUND_COLOR,
+            type: 'button',
+            className: 'ts-style-color ts-style-color-default'
+              + (style.color === FOREGROUND_COLOR ? ' ts-style-selected' : ''),
+            'aria-pressed': style.color === FOREGROUND_COLOR ? 'true' : 'false',
+            title: t('style.foreground'),
+            onClick: () => onPick({ color: FOREGROUND_COLOR }),
+          }),
+          PALETTE.map((color) => h('button', {
+            key: color.id,
+            type: 'button',
+            className: 'ts-style-color' + (style.color === color.id ? ' ts-style-selected' : ''),
+            style: { background: color.hex },
+            'aria-pressed': style.color === color.id ? 'true' : 'false',
+            title: color.id,
+            onClick: () => onPick({ color: color.id }),
+          })),
+        ),
+        h('div', { className: 'ts-style-actions' },
+          h('button', {
+            type: 'button', className: 'ts-button',
+            onClick: () => { setStyle(defaultWorkspaceStyle(id)); setReset(true) },
+          }, t('style.reset')),
+          h('button', { type: 'button', className: 'ts-button', onClick: onClose }, t('style.cancel')),
+          h('button', {
+            type: 'button', className: 'ts-button ts-button-primary', disabled: !title, onClick: save,
+          }, t('style.save')),
         ),
       )
     }
@@ -3582,6 +3757,9 @@ window.__ModuleLoader__.load({
           },
           inject: () => ({
             readingStore: ctx.get('uiSession.sessionStatus')?.reading?.state,
+            environmentStore: ctx.workspaces?.environments,
+            editWorkspace: typeof ctx.uiWorkspace?.editProject === 'function'
+              ? id => ctx.uiWorkspace.editProject(id) : undefined,
             open: (sessionId) => {
               const workspace = ctx.get('uiWorkspace')
               if (workspace !== undefined) workspace.openSession(sessionId)
