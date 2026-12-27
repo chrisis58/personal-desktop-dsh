@@ -11,22 +11,37 @@ A 36px toolbar sits above the shelves:
 - **Search** filters threads as you type. Title and Workspace-name matches appear immediately; after a short
   debounce the Host's message-content search adds threads whose conversation matches, and the list switches
   from the shelves to one flat result list while the query is active. Escape or the clear button empties it.
-- **Workspace filter** opens a searchable picker. Click a workspace to show its sessions. The toolbar shows
-  its icon and name. Use the adjacent **×** or **All workspaces** to clear the filter.
+- **Workspace filter** opens a searchable picker. Click a workspace to show its sessions. The 28px button
+  displays the selected icon and keeps the search width steady. Hover for names and main folders.
+  Choose **All workspaces** or **Clear filter** in the picker to remove the filter.
 - **New session** starts in the selected workspace. With several selected, choose a destination among them.
   With no filter, choose from all workspaces. An empty profile starts directly in the default workspace
   when the Host can resolve it.
 
 ## Workspace picker
 
-Type a name or part of a directory path. Search ignores case and accepts either path separator. The main
-folder sits below each name. A **+N** badge counts additional folders. If a match is in an additional folder,
-the row shows that folder with an **Extra folder** badge. Hover for the full paths. New sessions always start
-in the main folder. Two workspaces with the same name and main folder also show a short id.
+**Active** counts sessions above the divider, including those waiting for your input. The blue
+**Working** count covers agents running independently below the divider. The amber **To review**
+count shows how many active sessions need an operation approval or plan review. An ordinary question
+counts only toward **Active**. Each session contributes at most one review.
+
+The filter footer totals reviews across the selected workspaces, or across all workspaces when the
+filter is clear. Review counts disappear at zero. Hover over a row for full paths and counts, including
+**Snoozed** and **Settled**. Rows show each workspace's totals regardless of the filter. Both search
+fields leave counts unchanged. Counts appear once the session and workspace lists are ready, update
+with live session state and exclude blank drafts, archived sessions and subagents.
+
+Type a name or part of a directory path. Search ignores case and accepts either path separator.
+The picker shows paths for duplicate names, directory matches and new-session destinations.
+A **✓** marks the current selection. A **+N** badge counts additional folders. Hover over it to see
+their paths. When a search matches an additional folder, the row shows that folder with an **Extra
+folder** badge. New sessions always start in the main folder. Two workspaces with the same name and
+main folder also show a short id.
 
 - Choose **Multi-select**, pick the workspaces you want, then click **Done**. You can also Shift-click a row
   or press Shift+Enter to toggle it without closing the picker. Changes apply immediately. Removing the last
-  selection shows all sessions. The toolbar shows the first two icons and the selection count.
+  selection shows all sessions. Multiple selections share one layers icon with a count badge up to **9+**.
+  The footer shows the exact number of selected workspaces in multi-select mode.
 - Use ↑ and ↓ to highlight a result and Enter to choose it. Escape clears the query, then closes the picker.
   Tab reaches the highlighted row’s actions and the buttons outside the list.
 - Pin frequent workspaces to the top of both pickers. Pins are local to Thread Shelves and independent of
@@ -35,8 +50,9 @@ in the main folder. Two workspaces with the same name and main folder also show 
   filter, it replaces a single selection or joins a multiple selection. Starting a session clears the
   session search so the draft is visible.
 - Click the pencil to open DSH’s native name and folder editor when available. It handles main-folder changes
-  and folder access. Click the workspace icon, right-click a custom workspace, or use Shift+F10 to edit its
-  appearance.
+  and folder access. Click a custom workspace’s icon or right-click its row to change its appearance.
+  With one custom workspace selected, you can also right-click its toolbar icon. Shift+F10 works on
+  the toolbar button and the highlighted row. Click **Save** to apply changes.
 - **Add workspace…** opens the Host’s folder picker. The filter picker selects the result. The new-session
   picker also starts a session there. Choosing a folder already registered by the Host keeps its identity.
 

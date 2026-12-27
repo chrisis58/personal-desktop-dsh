@@ -940,7 +940,11 @@ async function testWorkspaces() {
   const find = (node, name) => elements(node, n => n.type === 'button'
     && (n.props.title === name || n.props['aria-label'] === name || n.children.includes(name)))[0]
   const anchor = { focused: false, focus() { this.focused = true } }
-  const open = () => css(sidebar(), 'ts-scope-trigger')[0].props.onClick({ currentTarget: anchor })
+  const scope = () => css(sidebar(), 'ts-scope-trigger')[0]
+  const triggerEvent = { currentTarget: anchor, preventDefault() {}, stopPropagation() {} }
+  const open = () => scope().props.onClick(triggerEvent)
+  const selectionCount = () => elements(popup(), n => n.props?.role === 'status'
+    && n.children.includes('workspace.selected')).length
   const start = () => find(sidebar(), 'action.newSession').props.onClick({ currentTarget: anchor })
   const options = () => elements(popup(), n => n.props?.row && n.props?.onSelect)
   const keys = () => options().map(n => n.props.row.id)
@@ -969,14 +973,34 @@ async function testWorkspaces() {
     state.phase = 'ready'
     state.items = [first, second, home]
     check('workspace: restores v1 single selection', rows(), ['two'])
+    check('workspace: single filter uses one icon, with full name and path in the hint',
+      [scope().children.filter(Boolean).map(n => n.type.name), scope().props.title.split('\n'),
+        !!find(sidebar(), 'workspace.clear')],
+      [['WorkspaceIcon'], ['workspace.filter · Frontend', second.path, 'workspace.styleShortcut'], false])
     start()
     check('workspace: single selection starts directly', starts, ['b'])
     open()
     check('workspace: all, pins, default, then host order', keys(), [null, 'a', 'home', 'b'])
+    check('workspace: single selection footer keeps clear without repeating appearance or a selection count',
+      [selectionCount(), !!find(css(popup(), 'ts-ws-footer')[0], 'workspace.style'), !!find(popup(), 'workspace.clear')],
+      [0, false, true])
+    check('workspace: checkmark means selected, folder badge counts and names only extra directories',
+      [css(row('b'), 'ts-ws-check')[0].props.title, css(row('a'), 'ts-ws-check').length,
+        css(row('a'), 'ts-ws-count')[0].children[0], css(row('a'), 'ts-ws-count')[0].props.title.split('\n')],
+      ['workspace.checked', 0, '+1', ['workspace.extra', 'D:\\Shared\\Components']])
     check('workspace: host order remains unchanged', state.items.map(w => w.workspaceId), ['a', 'b', 'home'])
     check('workspace: DSH title overrides legacy displayTitle', row('a').props.row.name, 'Frontend')
     check('workspace: same names retain distinct paths', [row('a').props.row.path, row('b').props.row.path],
       [first.path, second.path])
+    check('workspace: duplicate names show paths, unique names keep paths in the tooltip',
+      [css(row('a'), 'ts-ws-path').length, css(row('b'), 'ts-ws-path').length,
+        css(row('home'), 'ts-ws-path').length, css(row('home'), 'ts-ws-select')[0].props.title.includes(home.path)],
+      [1, 1, 0, true])
+    search('default-workspace')
+    check('workspace: path search reveals the matching directory and keeps its stats',
+      [keys(), css(row('home'), 'ts-ws-path')[0].children[0].children[0], row('home').props.activity.active, selectionCount()],
+      [['home'], home.path, 1, 0])
+    search('')
     check('workspace: default identity stays locked', css(row('home'), 'ts-ws-glyph')[0].children[0].type.name, 'WorkspaceIcon')
     search('SHARED/compon')
     check('workspace: secondary folder search and visible match',
@@ -988,6 +1012,12 @@ async function testWorkspaces() {
     press('Enter', { shiftKey: true })
     check('workspace: Shift+Enter keeps the picker open and combines filters',
       [keys(), rows(), saved(filterKey)], [['a'], ['one', 'two'], { workspaceId: null, workspaceIds: ['b', 'a'] }])
+    check('workspace: multiple workspaces share one icon and a count, with no single-workspace shortcut',
+      [scope().children[0].props.identity.icon, css(scope(), 'ts-scope-count')[0].children[0],
+        typeof scope().props.onContextMenu, selectionCount()], ['layers-outline', '2', 'undefined', 1])
+    check('workspace: multi-select tooltip pairs every name with its own path',
+      scope().props.title.split('\n'), ['workspace.filter · workspace.selected',
+        'Frontend · ' + second.path, 'Frontend · ' + first.path])
     search('nowhere')
     check('workspace: no results still permits Add', [keys(), !!find(popup(), 'workspace.add')], [[], true])
     press('Escape')
@@ -1000,6 +1030,9 @@ async function testWorkspaces() {
     check('workspace: combined choice survives restart', rows(), ['one', 'two'])
     start()
     check('workspace: new session picker uses only included workspaces', keys(), ['a', 'b'])
+    check('workspace: target selection keeps directory and activity visible together',
+      [css(row('a'), 'ts-ws-path').length, css(row('a'), 'ts-ws-activity').length, !!find(popup(), 'workspace.clear')],
+      [1, 1, false])
     pick('a')
     check('workspace: multi-selection survives new session', [starts, rows()], [['b', 'a'], ['one', 'two']])
     open()
@@ -1007,6 +1040,9 @@ async function testWorkspaces() {
     check('workspace: reducing scope writes v1 format', saved(filterKey), { workspaceId: 'a' })
     pick('a', true)
     check('workspace: removing last choice resets to all', rows(), ids.slice().sort())
+    check('workspace: unfiltered picker keeps editing on workspace icons only',
+      [!!find(row('a'), 'workspace.style'), css(popup(), 'ts-ws-footer-end').length, scope().props['data-active']],
+      [true, 0, false])
     find(row('a'), 'workspace.unpin').props.onClick()
     check('workspace: unpin restores default order', keys(), [null, 'home', 'a', 'b'])
     find(row('b'), 'workspace.pin').props.onClick()
@@ -1040,7 +1076,14 @@ async function testWorkspaces() {
     created = null
     await find(popup(), 'workspace.add').props.onClick()
     check('workspace: canceled directory picker preserves scope', saved(filterKey), { workspaceId: 'a' })
-    find(sidebar(), 'workspace.clear').props.onClick()
+    open()
+    find(row('a'), 'workspace.style').props.onClick()
+    check('workspace: icon edits the selected id, including same-name workspaces',
+      [field().props.value, find(popup(), 'blue').props['aria-pressed']], ['Frontend', 'true'])
+    press('Escape')
+    find(popup(), 'workspace.clear').props.onClick()
+    check('workspace: footer clear closes the picker and restores all workspaces',
+      [popup(), saved(filterKey)], [null, { workspaceId: null }])
     mount()
     start()
     created = { workspaceId: 'new', path: 'D:\\new', sessionIds: [] }
@@ -1049,7 +1092,7 @@ async function testWorkspaces() {
     check('workspace: add and start survives a delayed delivered snapshot',
       [saved(filterKey), !!saved(stylesKey).new, starts.at(-1)], [{ workspaceId: 'new' }, true, 'new'])
     check('workspace: pending creation shows its empty scope without flashing All',
-      [rows(), css(sidebar(), 'ts-scope-label')[0].children[0]], [[], 'new'])
+      [rows(), scope().props['aria-label']], [[], 'workspace.filter · new'])
     state.items = [...state.items, created]
     check('workspace: newly delivered empty workspace remains selected', rows(), [])
     open()
@@ -1102,6 +1145,140 @@ async function testWorkspaces() {
     open()
     pick(null)
     check('workspace: All clears the scope', [popup(), saved(filterKey)], [null, { workspaceId: null }])
+
+    open()
+    pick('home')
+    check('workspace: default scope has no appearance shortcut', [scope().children[0].props.identity.icon,
+      typeof scope().props.onContextMenu, typeof scope().props.onKeyDown], ['queue-outline', 'undefined', 'undefined'])
+    open()
+    check('workspace: default selection shows neither an edit action nor a redundant count',
+      [!!find(css(popup(), 'ts-ws-footer')[0], 'workspace.style'), selectionCount()], [false, 0])
+    find(popup(), 'workspace.multi').props.onClick()
+    check('workspace: one selected is useful in explicit multi-select mode', selectionCount(), 1)
+    find(popup(), 'style.done').props.onClick()
+    open()
+    pick('a')
+    anchor.focused = false
+    scope().props.onKeyDown({ ...triggerEvent, key: 'F10', shiftKey: true })
+    find(popup(), 'orange').props.onClick()
+    press('Escape')
+    check('workspace: Escape from the toolbar editor closes directly and restores focus without saving',
+      [popup(), saved(stylesKey).a, anchor.focused], [null, edited, true])
+    scope().props.onContextMenu(triggerEvent)
+    find(popup(), 'globe-outline').props.onClick()
+    find(popup(), 'violet').props.onClick()
+    await find(popup(), 'style.save').props.onClick()
+    const appearance = { icon: 'globe-outline', color: 'violet' }
+    check('workspace: right-click editor updates only the selected identity',
+      [popup(), scope().children[0].props.identity, saved(stylesKey), saved(filterKey)],
+      [null, appearance, { a: appearance }, { workspaceId: 'a' }])
+    mount()
+    check('workspace: toolbar identity survives remount', scope().children[0].props.identity, appearance)
+
+    const more = {
+      snooze: {}, done: {}, quiet: { updatedAt: old }, pinned: { updatedAt: old },
+      draft: { blank: true, retainedBy: { mainView: 1 } }, hidden: {}, child: { origin: 'subagent' },
+    }
+    for (const [id, props] of Object.entries(more)) {
+      list.ids.push(id)
+      list.byId[id] = { displayTitle: id, updatedAt: recent, ...props }
+    }
+    state.items = [{ ...first, sessionIds: ['one', ...Object.keys(more)] }, second, home, created]
+    state.archivedSessionIds = ['hidden']
+    state.pinnedSessionIds = ['pinned']
+    store.set(lifecycleKey, JSON.stringify({ snooze: { snooze: { until: future, at: recent } }, done: { settledAt: recent } }))
+    const statuses = new Map([['one', { running: true }], ['two', { running: true, pendingInteraction: true }],
+      ['three', { completionUnread: true }]])
+    overrides.useSessionStatus = select => select(statuses)
+    const counts = (active, working, snoozed = 0, settled = 0, review = 0) => ({ active, working, snoozed, settled, review })
+    const stats = id => row(id).props.activity
+    const reviewText = node => css(node, 'ts-ws-review').map(n => n.children[0])
+    const footerReviews = () => reviewText(css(popup(), 'ts-ws-footer')[0])
+    mount()
+    list.phase = 'pending'
+    open()
+    check('workspace: loading sessions show no placeholder counts', css(popup(), 'ts-ws-activity').length, 0)
+    state.phase = 'pending'
+    list.phase = 'ready'
+    check('workspace: loading membership suppresses misleading totals', stats(null), undefined)
+    state.phase = 'ready'
+    check('workspace: pinned, auto-settled and parked sessions are counted, drafts, archived and subagents excluded',
+      stats('a'), counts(1, 1, 1, 2))
+    check('workspace: pending interaction and unread completion belong to active, empty workspace stays zero',
+      [stats('b'), stats('home'), stats('new')], [counts(1, 0), counts(1, 0), counts(0, 0)])
+    check('workspace: all includes sessions outside the current filter', stats(null), counts(3, 1, 1, 2))
+    check('workspace: old untyped pending and unread flags do not create false reviews',
+      [reviewText(row(null)), footerReviews()], [[], []])
+    const approval = { running: true, pendingInteraction: { kind: 'approval' } }
+    statuses.set('two', approval)
+    statuses.set('three', { pendingInteraction: { kind: 'question' } })
+    for (const id of ['child', 'hidden', 'draft']) statuses.set(id, approval)
+    check('workspace: approvals are active even while running and plain questions are not reviews',
+      [stats('b'), stats('home'), stats(null)], [counts(1, 0, 0, 0, 1), counts(1, 0), counts(3, 1, 1, 2, 1)])
+    check('workspace: a review outside the selection appears on its row and All only',
+      [reviewText(row('b')), reviewText(row(null)), footerReviews()], [['workspace.review 1'], ['workspace.review 1'], []])
+    statuses.set('pinned', { pendingInteraction: { kind: 'plan-review' } })
+    check('workspace: a plan review counts once inside active, with a scope summary and accessible details',
+      [stats('a'), footerReviews(), row('a').children[0].props['aria-label'].includes('workspace.review 1'),
+        css(row('a'), 'ts-ws-select')[0].props.title.includes('workspace.reviewHint')],
+      [counts(1, 1, 1, 2, 1), ['workspace.review 1'], true, true])
+    pick('b', true)
+    search('shared')
+    check('workspace: a directory query cannot hide reviews in a multi-selection footer',
+      [keys(), footerReviews()], [['a'], ['workspace.review 2']])
+    check('workspace: condensed add button retains the full accessible action in a busy footer',
+      [find(popup(), 'workspace.add').children.at(-1), find(popup(), 'workspace.add').props['aria-label']],
+      ['workspace.addShort', 'workspace.add'])
+    search('')
+    pick('a', true)
+    pick('b', true)
+    check('workspace: no filter summarizes all reviews', [stats(null).review, footerReviews()], [2, ['workspace.review 2']])
+    find(popup(), 'workspace.multi').props.onClick()
+    check('workspace: entering multi-select with no filter keeps the total without a zero selection label',
+      [selectionCount(), footerReviews()], [0, ['workspace.review 2']])
+    find(popup(), 'style.done').props.onClick()
+    start()
+    check('workspace: new session picker shows review counts on rows without a filter summary',
+      [reviewText(row('b')), footerReviews(), !!find(popup(), 'workspace.clear')], [['workspace.review 1'], [], false])
+    press('Escape')
+    open()
+    pick('a', true)
+    statuses.delete('pinned')
+    check('workspace: resolved reviews vanish from the row and footer without changing Active',
+      [stats('a'), reviewText(row('a')), footerReviews()], [counts(1, 1, 1, 2), [], []])
+    check('workspace: compact active and working text, detailed hint and accessible row',
+      [css(row('a'), 'ts-ws-activity')[0].children[0].children[0], css(row('a'), 'ts-ws-running')[0].children[0],
+        css(row('b'), 'ts-ws-running').length, css(row('a'), 'ts-ws-select')[0].props.title.split('\n')[1],
+        row('a').children[0].props['aria-label'].includes('shelf.settled 2')],
+      ['workspace.active 1', 'shelf.working 1', 0, 'workspace.active 1 · shelf.working 1 · shelf.snoozed 1 · shelf.settled 2', true])
+    press('Escape')
+    css(sidebar(), 'ts-search-input')[0].props.onChange({ target: { value: 'no matches' } })
+    open()
+    search('shared')
+    check('workspace: session and directory searches leave metrics unchanged', [keys(), stats('a')],
+      [['a'], counts(1, 1, 1, 2)])
+    statuses.set('one', { running: false, completionUnread: true })
+    statuses.set('snooze', { completionUnread: true })
+    check('workspace: completion and early wake refresh counts before the queue animation ends',
+      stats('a'), counts(3, 0, 0, 2))
+    statuses.set('two', { running: true })
+    statuses.set('done', { running: true })
+    search('')
+    check('workspace: approval and reopening refresh all totals even outside the filter',
+      [stats('a'), stats('b'), stats(null)], [counts(3, 1, 0, 1), counts(0, 1), counts(4, 2, 0, 1)])
+    mount()
+    open()
+    check('workspace: totals after remount are derived from restored lifecycle and current status',
+      stats(null), counts(4, 2, 0, 1))
+    state.items = Array.from({ length: 10 }, (_, i) => ({ workspaceId: 'project-' + i, title: 'Project ' + i, sessionIds: [] }))
+    legacy('filter', { workspaceId: null, workspaceIds: state.items.map(item => item.workspaceId) })
+    overrides.t = (key, vars) => key === 'workspace.selected' ? key + ' ' + vars.count : key
+    mount()
+    open()
+    check('workspace: ten selections cap only the visual badge, preserving exact accessible and menu counts',
+      [css(scope(), 'ts-scope-count')[0].children[0], scope().props['aria-label'],
+        css(popup(), 'ts-ws-footer-end')[0].children[0].children[0]],
+      ['9+', 'workspace.filter · workspace.selected 10', 'workspace.selected 10'])
   } finally {
     delete win.setTimeout
     delete win.clearTimeout

@@ -101,6 +101,7 @@ window.__ModuleLoader__.load({
     const FOREGROUND_COLOR = 'foreground'
     /** Fixed identity of the "All workspaces" entry; `enhance-outline` is reserved for it. */
     const ALL_STYLE = { icon: 'enhance-outline', color: 'slate' }
+    const MULTI_STYLE = { icon: 'layers-outline', color: FOREGROUND_COLOR }
     /**
      * Fixed identity of the Host's default Workspace: a queue glyph in the
      * theme's foreground color and not user-editable.
@@ -219,9 +220,15 @@ window.__ModuleLoader__.load({
       'workspace.search': 'Search name or path',
       'workspace.noMatch': 'No matching workspaces',
       'workspace.clear': 'Clear workspace filter',
+      'workspace.clearLabel': 'Clear filter',
       'workspace.multi': 'Multi-select',
       'workspace.multiHint': 'Shift + click or Shift + Enter to toggle a workspace',
       'workspace.selected': '{count} selected',
+      'workspace.active': 'Active',
+      'workspace.review': 'To review',
+      'workspace.reviewHint': 'Approvals and plan reviews are included in Active.',
+      'workspace.reviewScope': 'Sessions awaiting approval or plan review in the current workspace filter',
+      'workspace.checked': 'Selected in the workspace filter',
       'workspace.folders': '{count} folders',
       'workspace.extra': 'Extra folder',
       'workspace.startPath': 'New sessions start in {path}',
@@ -229,9 +236,11 @@ window.__ModuleLoader__.load({
       'workspace.pin': 'Pin workspace',
       'workspace.unpin': 'Unpin workspace',
       'workspace.add': 'Add workspace…',
+      'workspace.addShort': 'Add…',
       'workspace.newSession': 'New session in {name}',
       'workspace.defaultName': 'Default workspace',
       'workspace.style': 'Icon and color',
+      'workspace.styleShortcut': 'Right-click to edit icon and color',
       'workspace.pickForSession': 'New session in…',
       'style.icon': 'Icon',
       'style.name': 'Workspace name',
@@ -317,9 +326,15 @@ window.__ModuleLoader__.load({
       'workspace.search': '搜索工作区或目录',
       'workspace.noMatch': '没有匹配的工作区',
       'workspace.clear': '清除工作区筛选',
+      'workspace.clearLabel': '清除筛选',
       'workspace.multi': '多选',
       'workspace.multiHint': '按住 Shift 点击或按 Shift + Enter 增减工作区',
-      'workspace.selected': '已选 {count} 个',
+      'workspace.selected': '已选 {count} 个工作区',
+      'workspace.active': '活跃',
+      'workspace.review': '待审核',
+      'workspace.reviewHint': '待审核包含操作审批和计划审阅，已计入活跃。',
+      'workspace.reviewScope': '当前工作区筛选范围内等待操作审批或计划审阅的会话',
+      'workspace.checked': '已选中此工作区',
       'workspace.folders': '{count} 个目录',
       'workspace.extra': '附加目录',
       'workspace.startPath': '新会话从 {path} 启动',
@@ -327,9 +342,11 @@ window.__ModuleLoader__.load({
       'workspace.pin': '置顶工作区',
       'workspace.unpin': '取消置顶工作区',
       'workspace.add': '添加工作区…',
+      'workspace.addShort': '添加…',
       'workspace.newSession': '在 {name} 新建会话',
       'workspace.defaultName': '默认工作区',
       'workspace.style': '图标与颜色',
+      'workspace.styleShortcut': '右键修改图标与颜色',
       'workspace.pickForSession': '选择工作区新建会话',
       'style.icon': '图标',
       'style.name': '工作区名称',
@@ -582,6 +599,7 @@ window.__ModuleLoader__.load({
     function workspaceChoices(items, environments, pins, defaultId, t) {
       const folders = new Map(environments?.map(env => [env.environmentId, env.resources]))
       const pinned = new Set(pins)
+      const names = new Map()
       const duplicates = new Map()
       const choices = orderedWorkspaces(items, defaultId).map(item => {
         const id = item.workspaceId
@@ -589,6 +607,9 @@ window.__ModuleLoader__.load({
         const resources = folders.get(item.defaultEnvironmentId) || []
         const paths = [...new Set([item.path, ...resources.filter(r => r.kind === 'dir').map(r => r.path)].filter(Boolean))]
         const choice = { id, name, paths, pinned: pinned.has(id) }
+        const sameName = names.get(name)
+        if (sameName) sameName.showPath = choice.showPath = true
+        else names.set(name, choice)
         const key = JSON.stringify([name, paths[0]])
         const peer = duplicates.get(key)
         if (peer) {
@@ -605,7 +626,7 @@ window.__ModuleLoader__.load({
       return choices.flatMap(choice => {
         const path = choice.paths.find(value => workspaceSearchText(value).includes(needle))
         if (!path && !workspaceSearchText(choice.name).includes(needle)) return []
-        return [{ ...choice, path: path || choice.paths[0] }]
+        return [{ ...choice, path: path || choice.paths[0], showPath: choice.showPath || !!(needle && path) }]
       })
     }
 
@@ -741,6 +762,11 @@ window.__ModuleLoader__.load({
       return { threads, now, setNow, openRow, change }
     }
 
+    function catalogState(shelf, status) {
+      if (shelf !== 'working') return shelf
+      return isBusyRow({ status }) ? 'working' : 'active'
+    }
+
     // Public hook for alternate views. Independent of sidebar search, workspace
     // filter and the cosmetic 800 ms delay before a completed row slides up.
     function useCatalog() {
@@ -762,8 +788,7 @@ window.__ModuleLoader__.load({
             if (!summary || summary.origin === 'subagent') continue
             const status = statuses.get(id) ?? summary
             const info = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, pinned.has(id), now)
-            const state = archived.has(id) ? 'archived'
-              : info.shelf !== 'working' ? info.shelf : isBusyRow({ status }) ? 'working' : 'active'
+            const state = archived.has(id) ? 'archived' : catalogState(info.shelf, status)
             result.set(id, { id, workspaceId: item.workspaceId, title: summary.displayTitle,
               blank: summary.blank, updatedAt: summary.updatedAt, state, autoSettled: info.autoSettled,
               canSettle: !status.running && !status.pendingInteraction })
@@ -1182,21 +1207,25 @@ window.__ModuleLoader__.load({
 }
 .ts-search-clear:focus-visible,
 .ts-toolbar-button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #2f6feb); outline-offset: -2px; }
-.ts-scope {
-  display: flex;
-  align-items: center;
-  flex: none;
-  max-width: min(142px, 49%);
-  border-radius: var(--dsw-radius-sm, 6px);
-}
-.ts-scope[data-active=true] {
+.ts-scope-trigger { position: relative; }
+.ts-scope-trigger[data-active=true] {
   background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.06));
 }
-.ts-scope .ts-scope-trigger { min-width: 0; flex: 1 1 auto; font: inherit; font-size: 12px; }
-.ts-scope[data-active=true] .ts-scope-trigger { width: auto; padding: 0 3px 0 7px; gap: 5px; }
-.ts-scope .ts-search-clear { width: 20px; margin-right: 2px; }
-.ts-scope-icons { display: flex; gap: 2px; }
-.ts-scope-label, .ts-ws-title, .ts-ws-path {
+.ts-scope-trigger:has(.ts-scope-count) .ts-native-icon { transform: translate(-2px, -2px); }
+.ts-scope-count {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  min-width: 12px;
+  padding: 0 2px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2f6feb) 90%, var(--dsw-alias-label-primary, #1f2328));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: 600 10px/12px system-ui, sans-serif;
+  pointer-events: none;
+}
+.ts-ws-title, .ts-ws-path {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1283,22 +1312,42 @@ window.__ModuleLoader__.load({
 .ts-ws-main { flex: 1; min-width: 0; }
 .ts-ws-select {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
   width: 100%;
   min-height: 32px;
-  gap: 6px;
   padding: 5px 2px;
   text-align: left;
 }
 /* Let the primary button cover the row except its explicit action buttons. */
 .ts-ws-select::before { content: ""; position: absolute; inset: 0; }
-.ts-ws-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.ts-ws-title { font-size: 13px; line-height: 18px; font-weight: 500; }
-.ts-ws-path, .ts-ws-suffix, .ts-ws-count {
+/* Keep folder and selection indicators on the name line, leaving the
+   full line below for activity even while the row actions are visible. */
+.ts-ws-heading { display: flex; align-items: center; gap: 6px; }
+.ts-ws-title { flex: 1; font-size: 13px; line-height: 18px; font-weight: 500; }
+.ts-ws-check, .ts-ws-count { position: relative; }
+.ts-ws-path, .ts-ws-suffix, .ts-ws-count, .ts-ws-activity {
   font-size: 11px;
   line-height: 16px;
   color: var(--dsw-alias-label-secondary, #6b7280);
 }
+.ts-ws-activity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ts-ws-activity > span { white-space: nowrap; }
+.ts-ws-running, .ts-ws-review { display: inline-flex; align-items: center; gap: 4px; }
+.ts-ws-running::before, .ts-ws-review::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-primary, #2f6feb);
+}
+.ts-ws-review::before { background: var(--dsw-alias-state-warn-primary, #d99119); }
 /* Truncate the parent segments first. The inner bdi keeps Windows paths LTR. */
 .ts-ws-path { direction: rtl; text-align: left; }
 .ts-ws-count {
@@ -1320,10 +1369,15 @@ window.__ModuleLoader__.load({
 }
 .ts-ws-empty { padding: 16px 8px; text-align: center; }
 .ts-ws-footer {
+  flex-wrap: wrap;
   border-top: 1px solid var(--dsw-alias-border-l4, rgba(0,0,0,.1));
   margin-top: 5px;
-  padding: 5px 6px 0 0;
+  padding-top: 5px;
 }
+.ts-ws-footer .ts-menu-item { font-size: 12px; padding: 0 6px; gap: 6px; }
+.ts-ws-footer .ts-ws-clear { color: var(--dsw-alias-label-secondary, #6b7280); }
+.ts-ws-footer-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.ts-ws-footer-end > span { font-size: 11px; white-space: nowrap; }
 .ts-style-panel { border: 0; margin: 0; padding: 6px; min-width: 0; }
 .ts-style-preview { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .ts-style-name {
@@ -1942,7 +1996,6 @@ window.__ModuleLoader__.load({
       // working Session left, then removes it.
       const [notice, setNotice] = useState(null)
       const menuRef = useRef(null)
-      const filterButton = useRef(null)
 
       /* ---- page takeover ------------------------------------------------ */
       // A main page that registered into threadShelves.sidebar claims the whole
@@ -2033,6 +2086,36 @@ window.__ModuleLoader__.load({
       }, [workspaceById, defaultWorkspaceId, t])
       const styleOf = useCallback(workspaceId =>
         workspaceStyle(workspaceId, defaultWorkspaceId, workspaceStyles), [workspaceStyles, defaultWorkspaceId])
+
+      // Only scan while the picker is open. Count real sessions across all
+      // workspaces, independently of both search boxes and the visible queue.
+      const showActivity = wsMenu !== null && !wsMenu.editId
+        && list?.phase === 'ready' && workspaceState?.phase === 'ready'
+      const workspaceActivity = useMemo(() => {
+        if (!showActivity) return null
+        const empty = () => ({ active: 0, working: 0, snoozed: 0, settled: 0, review: 0 })
+        const total = empty()
+        const counts = new Map([[null, total]])
+        for (const item of workspaces) counts.set(item.workspaceId, empty())
+        for (const id of sessions) {
+          const summary = byId[id]
+          if (!summary || summary.blank || summary.origin === 'subagent' || archived.has(id)) continue
+          const status = statuses.get(id) ?? summary
+          const info = resolveThreadShelf(threads[id] || EMPTY_THREAD, summary.updatedAt || 0, status, pinnedRank.has(id), now)
+          const state = catalogState(info.shelf, status)
+          total[state]++
+          const count = counts.get(workspaceOf.get(id))
+          if (count) count[state]++
+          // Reviews are a subset of Active. Plain questions also need the
+          // user, but do not ask for a decision on an operation or plan.
+          const kind = status.pendingInteraction?.kind
+          if (kind === 'approval' || kind === 'plan-review') {
+            total.review++
+            if (count) count.review++
+          }
+        }
+        return counts
+      }, [showActivity, workspaces, sessions, byId, archived, statuses, threads, pinnedRank, now, workspaceOf])
 
       // A partial startup snapshot must never erase saved preferences.
       useEffect(() => {
@@ -2259,6 +2342,12 @@ window.__ModuleLoader__.load({
         setWsMenu({ anchor: event.currentTarget, creating })
       }
 
+      const openWorkspaceStyle = event => {
+        event.preventDefault()
+        event.stopPropagation()
+        setWsMenu({ anchor: event.currentTarget, creating: false, editId: singleWorkspace })
+      }
+
       const closeWorkspaceMenu = () => {
         setWsMenu(null)
         wsMenu?.anchor.focus?.({ preventScroll: true })
@@ -2368,9 +2457,17 @@ window.__ModuleLoader__.load({
       }, [shelves.working, busySet])
 
       const total = shelves.working.length + shelves.snoozed.length + shelves.settled.length
-      const filterLabel = singleWorkspace ? workspaceNameOf(singleWorkspace) : activeIds.size ? String(activeIds.size) : ''
-      const filterTitle = [t('workspace.filter'), ...selection.map(workspaceNameOf)].join(' · ')
-      const filterHint = [filterTitle, ...selection.map(id => workspaceById.get(id).path)].filter(Boolean).join('\n')
+      const canEditStyle = singleWorkspace && singleWorkspace !== defaultWorkspaceId
+      const filterStyle = singleWorkspace ? styleOf(singleWorkspace) : activeIds.size ? MULTI_STYLE : ALL_STYLE
+      const scopeLabel = singleWorkspace ? workspaceNameOf(singleWorkspace)
+        : activeIds.size ? t('workspace.selected', { count: activeIds.size }) : ''
+      const filterTitle = [t('workspace.filter'), scopeLabel].filter(Boolean).join(' · ')
+      const scopePaths = selection.map(id => {
+        const path = workspaceById.get(id).path
+        return singleWorkspace ? path : [workspaceNameOf(id), path].filter(Boolean).join(' · ')
+      })
+      const filterHint = [filterTitle, ...scopePaths,
+        canEditStyle && t('workspace.styleShortcut')].filter(Boolean).join('\n')
       const chooseTarget = !singleWorkspace && (activeIds.size > 0 || total > 0 || !defaultWorkspaceId)
 
       // Fill exactly the visible part of the sidebar viewport, so the bottom
@@ -2489,33 +2586,23 @@ window.__ModuleLoader__.load({
               onClick: () => setQuery(''),
             }, h(ClearIcon)),
           ),
-          h('div', { className: 'ts-scope', 'data-active': !!activeIds.size },
-            h('button', {
-              type: 'button',
-              className: 'ts-toolbar-button ts-scope-trigger',
-              ref: filterButton,
-              'aria-haspopup': 'dialog',
-              'aria-expanded': wsMenu?.creating === false,
-              title: filterHint,
-              'aria-label': filterTitle,
-              onClick: event => openWorkspaceMenu(event),
-            },
-              activeIds.size > 1
-                ? h('span', { className: 'ts-scope-icons' }, selection.slice(0, 2).map(id =>
-                  h(WorkspaceIcon, { key: id, identity: styleOf(id), size: 13 })))
-                : h(WorkspaceIcon, { identity: singleWorkspace ? styleOf(singleWorkspace) : ALL_STYLE, size: 15 }),
-              filterLabel && h('span', { className: 'ts-scope-label' }, filterLabel),
-            ),
-            activeIds.size > 0 && h('button', {
-              type: 'button',
-              className: 'ts-search-clear',
-              title: t('workspace.clear'),
-              'aria-label': t('workspace.clear'),
-              onClick: () => {
-                filterButton.current?.focus({ preventScroll: true })
-                setFilter(workspaceFilter([]))
-              },
-            }, h(ClearIcon)),
+          h('button', {
+            type: 'button',
+            className: 'ts-toolbar-button ts-scope-trigger',
+            'data-active': activeIds.size > 0,
+            'aria-haspopup': 'dialog',
+            'aria-expanded': wsMenu?.creating === false,
+            'aria-label': filterTitle,
+            title: filterHint,
+            onClick: event => openWorkspaceMenu(event),
+            onContextMenu: canEditStyle ? openWorkspaceStyle : undefined,
+            onKeyDown: canEditStyle ? event => {
+              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openWorkspaceStyle(event)
+            } : undefined,
+          },
+            h(WorkspaceIcon, { identity: filterStyle, size: 15 }),
+            activeIds.size > 1 && h('span', { className: 'ts-scope-count', 'aria-hidden': true },
+              activeIds.size > 9 ? '9+' : String(activeIds.size)),
           ),
           h('button', {
             type: 'button',
@@ -2523,7 +2610,7 @@ window.__ModuleLoader__.load({
             'aria-haspopup': chooseTarget ? 'dialog' : undefined,
             'aria-expanded': chooseTarget ? wsMenu?.creating === true : undefined,
             title: singleWorkspace
-              ? t('workspace.newSession', { name: filterLabel })
+              ? t('workspace.newSession', { name: workspaceNameOf(singleWorkspace) })
               : t('action.newSession'),
             'aria-label': t('action.newSession'),
             onClick: openNewSessionMenu,
@@ -2631,6 +2718,7 @@ window.__ModuleLoader__.load({
           key: 'ws-menu',
           menu: wsMenu,
           workspaces,
+          workspaceActivity,
           environmentStore: props.environmentStore,
           activeIds,
           pins: pinnedWorkspaces,
@@ -3402,7 +3490,7 @@ window.__ModuleLoader__.load({
       }, [anchor, panel])
     }
 
-    function WorkspaceMenu({ menu, workspaces, environmentStore, activeIds, pins, defaultWorkspaceId, styleOf,
+    function WorkspaceMenu({ menu, workspaces, workspaceActivity, environmentStore, activeIds, pins, defaultWorkspaceId, styleOf,
       onPin, onPick, onNewSession, onEdit, onRename, useWorkspaceAccess, onAdd, onClose, t }) {
       const { creating, anchor } = menu
       const panel = useRef(null)
@@ -3412,11 +3500,16 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [multi, setMulti] = useState(false)
       const [cursor, setCursor] = useState(() => !creating ? [...activeIds][0] : undefined)
-      const [editing, setEditing] = useState(null)
+      const [editing, setEditing] = useState(menu.editId ?? null)
       const environments = useSource(environmentStore)
       const choices = useMemo(() => workspaceChoices(workspaces, environments, pins, defaultWorkspaceId, t),
         [workspaces, environments, pins, defaultWorkspaceId, t])
       const editor = choices.find(item => item.id === editing && item.id !== defaultWorkspaceId)
+      const closeEditor = () => menu.editId ? onClose() : setEditing(null)
+      const reviewCount = !workspaceActivity || creating ? 0 : activeIds.size
+        ? [...activeIds].reduce((sum, id) => sum + (workspaceActivity.get(id)?.review ?? 0), 0)
+        : workspaceActivity.get(null).review
+      const showSelection = !creating && activeIds.size > 0 && (multi || activeIds.size > 1)
       const rows = useMemo(() => {
         const targets = creating && activeIds.size ? choices.filter(item => activeIds.has(item.id)) : choices
         const matches = matchingWorkspaces(targets, query)
@@ -3467,7 +3560,7 @@ window.__ModuleLoader__.load({
         if (key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
-          if (editor) setEditing(null)
+          if (editor) closeEditor()
           else if (query) {
             changeQuery('')
             input.current?.focus()
@@ -3498,7 +3591,7 @@ window.__ModuleLoader__.load({
         },
           editor ? h(WorkspaceStyleEditor, {
             key: editor.id, choice: editor, style: styleOf(editor.id), useWorkspaceAccess,
-            onRename, onClose: () => setEditing(null), t,
+            onRename, onClose: closeEditor, t,
           }) : h(React.Fragment, null,
             creating && h('div', { className: 'ts-menu-title' }, title),
             h('div', { className: 'ts-ws-header' },
@@ -3531,6 +3624,7 @@ window.__ModuleLoader__.load({
               'aria-multiselectable': creating ? undefined : true,
             }, rows.map((row, i) => h(WorkspaceOption, {
               key: row.id === null ? 'all' : 'ws-' + row.id,
+              activity: workspaceActivity?.get(row.id),
               row, creating, selected: !creating && (row.id === null ? !activeIds.size : activeIds.has(row.id)),
               highlighted: index === i, domId: gridId + '-' + i,
               locked: row.id === null || row.id === defaultWorkspaceId,
@@ -3544,17 +3638,27 @@ window.__ModuleLoader__.load({
             }))),
             !rows.length && h('div', { className: 'ts-ws-empty', role: 'status' }, t('workspace.noMatch')),
             h('div', { className: 'ts-ws-footer' },
-              h('button', { type: 'button', className: 'ts-menu-item', onClick: onAdd },
-                h(PlusIcon), t('workspace.add')),
-              !creating && activeIds.size > 0 && h('span', { role: 'status' },
-                t('workspace.selected', { count: activeIds.size })),
+              h('button', {
+                type: 'button', className: 'ts-menu-item', onClick: onAdd,
+                title: t('workspace.add'), 'aria-label': t('workspace.add'),
+              }, h(PlusIcon), t(showSelection && reviewCount ? 'workspace.addShort' : 'workspace.add')),
+              !creating && (activeIds.size > 0 || reviewCount > 0) && h('div', { className: 'ts-ws-footer-end' },
+                showSelection && h('span', { role: 'status' },
+                  t('workspace.selected', { count: activeIds.size })),
+                reviewCount > 0 && h('span', { className: 'ts-ws-review', title: t('workspace.reviewScope') },
+                  t('workspace.review') + ' ' + reviewCount),
+                activeIds.size > 0 && h('button', {
+                  type: 'button', className: 'ts-menu-item ts-ws-clear', title: t('workspace.clear'),
+                  'aria-label': t('workspace.clear'), onClick: () => select(null),
+                }, t('workspace.clearLabel')),
+              ),
             ),
           ),
         ),
       )
     }
 
-    function WorkspaceOption({ row, creating, selected, highlighted, domId, locked, identity, t, useWorkspaceAccess,
+    function WorkspaceOption({ row, activity, creating, selected, highlighted, domId, locked, identity, t, useWorkspaceAccess,
       onHighlight, onSelect, onStyle, onEdit, onPin, onStart }) {
       const { id, name, paths, path, pinned, suffix } = row
       const mayRename = useWorkspaceAccess?.(id ?? '', locked || creating ? undefined : 'workspace/rename') ?? true
@@ -3566,11 +3670,17 @@ window.__ModuleLoader__.load({
       }, icon)
       const glyph = h(WorkspaceIcon, { identity, size: 15 })
       const extra = path !== paths[0]
-      const hint = [name, paths.length > 1 ? t('workspace.startPath', { path: paths[0] }) : paths[0],
+      const active = activity && t('workspace.active') + ' ' + activity.active
+      const working = activity && t('shelf.working') + ' ' + activity.working
+      const review = activity?.review ? t('workspace.review') + ' ' + activity.review : null
+      const summary = activity && [active, working, review, t('shelf.snoozed') + ' ' + activity.snoozed,
+        t('shelf.settled') + ' ' + activity.settled].filter(Boolean).join(' · ')
+      const hint = [name, summary, review && t('workspace.reviewHint'),
+        paths.length > 1 ? t('workspace.startPath', { path: paths[0] }) : paths[0],
         ...paths.slice(1), suffix && id].filter(Boolean).join('\n')
       return h('div', {
         role: 'row', id: domId, className: 'ts-ws-row',
-        'aria-label': [name, path, suffix].filter(Boolean).join(' · '),
+        'aria-label': [name, path, suffix, summary].filter(Boolean).join(' · '),
         'aria-selected': creating ? undefined : selected, 'data-highlighted': highlighted,
         'data-all': id === null, 'data-pinned': !!pinned,
         onPointerMove: highlighted ? undefined : onHighlight,
@@ -3587,15 +3697,23 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button', className: 'ts-ws-select', title: hint, tabIndex, onClick: onSelect,
           },
-            h('span', { className: 'ts-ws-text' },
+            h('span', { className: 'ts-ws-heading' },
               h('span', { className: 'ts-ws-title' }, name),
-              path && h('span', { className: 'ts-ws-path' }, h('bdi', { dir: 'ltr' }, path))),
-            suffix && h('span', { className: 'ts-ws-suffix', title: id }, suffix),
-            paths.length > 1 && h('span', {
-              className: 'ts-ws-count', 'data-extra': extra,
-              'aria-label': extra ? t('workspace.extra') : t('workspace.folders', { count: paths.length }),
-            }, extra ? t('workspace.extra') : '+' + (paths.length - 1)),
-            selected && h('span', { className: 'ts-ws-check' }, h(CheckIcon)),
+              suffix && h('span', { className: 'ts-ws-suffix', title: id }, suffix),
+              paths.length > 1 && h('span', {
+                className: 'ts-ws-count', 'data-extra': extra,
+                title: [t('workspace.extra'), ...paths.slice(1)].join('\n'),
+                'aria-label': extra ? t('workspace.extra') : t('workspace.folders', { count: paths.length }),
+              }, extra ? t('workspace.extra') : '+' + (paths.length - 1)),
+              selected && h('span', {
+                className: 'ts-ws-check', title: t(id === null ? 'workspace.all' : 'workspace.checked'),
+              }, h(CheckIcon))),
+            activity && h('span', { className: 'ts-ws-activity' },
+              h('span', null, active),
+              activity.working > 0 && h('span', { className: 'ts-ws-running' }, working),
+              review && h('span', { className: 'ts-ws-review' }, review)),
+            path && (row.showPath || creating || !activity) &&
+              h('span', { className: 'ts-ws-path' }, h('bdi', { dir: 'ltr' }, path)),
           ),
         ),
         id !== null && h('div', { role: 'gridcell', className: 'ts-ws-actions' },
