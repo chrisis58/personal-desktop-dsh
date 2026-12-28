@@ -3,16 +3,27 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 
-// Inspect the view model inside the single-file client without rendering a synthetic UI.
+// Inspect the view model and pure Canvas engine inside the single-file client.
 const source = readFileSync(new URL('../plugins/seasonal-touches/client.js', import.meta.url), 'utf8')
 const start = source.indexOf('const NS =')
-const end = source.indexOf('function dot(')
-assert.ok(start > 0 && end > start)
-const model = vm.runInNewContext(source.slice(start, end) +
-  '\n;({ preferences, resolveView, layerProps, handoffs, takePhase, frameQueue, motionLoop, scenes, cornerPresets, ink, en, zh, KEY })')
-const { preferences, resolveView, layerProps, scenes, cornerPresets, ink, en, zh, KEY } = model
-const agy = vm.runInNewContext(source.slice(source.indexOf('// BEGIN AGY corners'), source.indexOf('// END AGY corners')) +
-  '\n;({ targetGrowFromTextLen, CORNER_PALETTES, getWinterCornerData })')
+const engineStart = source.indexOf('// BEGIN AGY seasonal engine')
+const cornerLayerStart = source.indexOf('function CornerLayer(')
+assert.ok(start > 0 && engineStart > start && cornerLayerStart > engineStart)
+
+const model = vm.runInNewContext(source.slice(start, engineStart) +
+  '\n;({ preferences, resolveView, layerProps, handoffs, takePhase, frameQueue, motionLoop, scenes, cornerPresets, en, zh, KEY })')
+const { preferences, resolveView, layerProps, scenes, cornerPresets, en, zh, KEY } = model
+
+class MockPath2D {
+  moveTo(...args) { for (const n of args) assert.ok(Number.isFinite(n)) }
+  lineTo(...args) { for (const n of args) assert.ok(Number.isFinite(n)) }
+  closePath() {}
+}
+
+const agy = vm.runInNewContext(source.slice(engineStart, cornerLayerStart) +
+  '\n;({ targetGrowFromTextLen, CORNER_PALETTES, getWinterCornerData, renderCornerLayer, createTopLayerEngine,' +
+  ' acceptedSend, clearingDuration, cornerTransition, cornerGrowth, cornerMotion, previewPlayback, topGeo, warmEngine })',
+  { frameQueue: model.frameQueue, Path2D: MockPath2D, min: Math.min, max: Math.max })
 
 test('all DSH scenes map to unique AGY corner palettes for both themes', () => {
   assert.deepEqual(Object.keys(cornerPresets), Array.from(scenes))
@@ -21,6 +32,50 @@ test('all DSH scenes map to unique AGY corner palettes for both themes', () => {
   for (const palette of Object.values(agy.CORNER_PALETTES)) {
     for (const mode of ['light', 'dark']) assert.ok(palette[mode].rimAlpha > 0)
   }
+})
+
+test('all twelve upstream top-overlay engines render full, thumbnail, typing and send frames with finite calls', () => {
+  const finite = (...args) => { for (const v of args) if (typeof v === 'number') assert.ok(Number.isFinite(v)) }
+  let drawCalls = 0
+  const ctx = {
+    canvas: { ownerDocument: { defaultView: { Path2D: MockPath2D } } },
+    save() {}, restore() {}, beginPath() {}, closePath() {},
+    fill() { drawCalls++ }, stroke() { drawCalls++ },
+    clearRect: finite, translate: finite, rotate: finite, scale: finite,
+    moveTo: finite, lineTo: finite, arc: finite, ellipse: finite,
+    bezierCurveTo: finite, quadraticCurveTo: finite, roundRect: finite, fillRect: finite,
+    createLinearGradient(...args) {
+      finite(...args)
+      return { addColorStop(stop, color) { assert.ok(Number.isFinite(stop) && typeof color === 'string') } }
+    },
+    createRadialGradient(...args) {
+      finite(...args)
+      return { addColorStop(stop, color) { assert.ok(Number.isFinite(stop) && typeof color === 'string') } }
+    },
+  }
+  for (const scene of scenes) {
+    const presetId = cornerPresets[scene]
+    for (const themeMode of ['dark', 'light']) {
+      // Full composer overhang
+      const eng = agy.createTopLayerEngine(presetId)
+      eng.resize(672, 124, { x: 11, y: 96, w: 650 })
+      const t0 = agy.warmEngine(eng, ctx, themeMode, 8, .05)
+      eng.triggerType(1)
+      eng.stepAndDraw(ctx, t0 + .05, .05, themeMode, 1)
+      eng.triggerSend()
+      eng.stepAndDraw(ctx, t0 + .1, .05, themeMode, 1)
+      assert.equal(typeof eng.hasActiveBurst(), 'boolean')
+
+      // Settings grid thumbnail
+      const thumb = agy.createTopLayerEngine(presetId)
+      thumb.resize(108, 42, { x: 4, y: 33, w: 100 })
+      agy.warmEngine(thumb, ctx, themeMode, 36, .05)
+
+      // Corner underlay
+      agy.renderCornerLayer({ ctx, width: 640, height: 110, grow: .8, presetId, themeMode })
+    }
+  }
+  assert.ok(drawCalls > 500)
 })
 
 test('AGY growth shrinks over 24 characters, and clearing restores the original pattern', () => {
@@ -36,6 +91,35 @@ test('AGY growth shrinks over 24 characters, and clearing restores the original 
   assert.equal(small.specks.length, 414)
   assert.ok(large.ferns.length > small.ferns.length)
   assert.equal(large.ferns, agy.getWinterCornerData(7, 1, 20).ferns)
+})
+
+test('clearing eases in and out over 900 ms without slowing partial edits or retyping', () => {
+  const { targetGrowFromTextLen: grow, cornerGrowth, cornerTransition } = agy
+  const at = (from, goal, ms) => cornerGrowth(cornerTransition(from, goal, 0), ms)
+  const low = grow(24), full = grow(0), half = grow(12)
+  const progress = ms => (at(low, full, ms) - low) / (full - low)
+  assert.equal(progress(0), 0)
+  assert.ok(Math.abs(progress(225) - .15625) < 1e-6)
+  assert.ok(Math.abs(progress(450) - .5) < 1e-6)
+  assert.ok(Math.abs(progress(675) - .84375) < 1e-6)
+  assert.equal(at(low, full, 900), full)
+  assert.equal(at(low, full, 1200), full)
+  assert.equal(at(low, half, 460), half)
+  const interrupted = at(low, full, 450)
+  assert.equal(at(interrupted, low, 0), interrupted)
+  assert.ok(at(interrupted, low, 120) < interrupted)
+  assert.equal(at(interrupted, low, 240), low)
+})
+
+test('a short edit during recovery caps the same curve instead of accelerating it', () => {
+  const { targetGrowFromTextLen: grow, cornerGrowth: at, cornerTransition: start } = agy
+  const clearing = start(grow(24), grow(0), 0)
+  const short = start(at(clearing, 100), grow(1), 100, clearing)
+  assert.equal(at(short, 330), at(clearing, 330))
+  assert.equal(at(short, 900), grow(1))
+  const typing = start(at(short, 330), grow(24), 330, short)
+  assert.equal(at(typing, 330), at(short, 330))
+  assert.equal(at(typing, 570), grow(24))
 })
 
 function device(raw = null) {
@@ -59,7 +143,7 @@ test('existing toolbar preferences are read unchanged by the new settings page',
   assert.equal(storage.get(KEY), raw)
 })
 
-test('register settings, decoration and clearance without a toolbar button', () => {
+test('register settings and decoration without a toolbar button or dock spacer', () => {
   const { win } = device()
   let plugin
   win.__ModuleLoader__ = { load: entry => { plugin = entry } }
@@ -75,8 +159,7 @@ test('register settings, decoration and clearance without a toolbar button', () 
       },
     },
   })
-  assert.deepEqual([...slots.keys()].sort(), ['conversation.input.dock', 'conversation.input.overlay', 'plugins.bundle.config'])
-  assert.ok(slots.get('conversation.input.dock').order > 20)
+  assert.deepEqual([...slots.keys()].sort(), ['conversation.input.overlay', 'plugins.bundle.config'])
   const config = slots.get('plugins.bundle.config')
   assert.equal(config.key, plugin.id)
   assert.equal(config.locale, 'local.seasonal-touches')
@@ -90,9 +173,7 @@ test('monthly mode covers twelve illustrated, bilingual scenes and follows local
   assert.equal(new Set(months).size, 12)
   assert.deepEqual(new Set(months), new Set(scenes))
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort())
-  for (const name of scenes) {
-    assert.ok(en[name] && zh[name]); assert.equal(ink[name].length, 2)
-  }
+  for (const name of scenes) assert.ok(en[name] && zh[name])
 })
 
 test('entrance follows scene identity and respects still and reduced motion', () => {
@@ -148,6 +229,77 @@ function clock(hz) {
     get timers() { return timers },
   }
 }
+
+test('only a completed send that clears the draft or attachments triggers send burst', () => {
+  const empty = { length: 0, sending: false, attached: false }
+  const draft = { ...empty, length: 38 }, pending = { ...draft, sending: true }
+  assert.equal(agy.acceptedSend(undefined, empty), false)
+  assert.equal(agy.acceptedSend(draft, empty), false)
+  assert.equal(agy.acceptedSend(draft, pending), false)
+  assert.equal(agy.acceptedSend(pending, draft), false)
+  assert.equal(agy.acceptedSend(pending, empty), true)
+  assert.equal(agy.acceptedSend(empty, empty), false)
+  const file = { ...empty, sending: true, attached: true }
+  assert.equal(agy.acceptedSend(file, { ...file, sending: false }), false)
+  assert.equal(agy.acceptedSend(file, empty), true)
+})
+
+test('short drafts clear proportionally and simulated send replays cleanly for empty and short text', () => {
+  assert.equal(agy.clearingDuration(agy.targetGrowFromTextLen(24)), 900)
+  assert.ok(agy.clearingDuration(agy.targetGrowFromTextLen(2)) < 350)
+  for (const hz of [60, 120, 144]) {
+    const win = clock(hz), draws = []
+    const corners = agy.cornerMotion(win, () => true, value => draws.push(value))
+    corners.update(2); win.until(300)
+    const faded = draws.at(-1)
+    assert.ok(faded > .9 && faded < 1)
+    corners.update(0); win.until(350)
+    assert.ok(draws.at(-1) > faded)
+    win.until(700)
+    assert.equal(draws.at(-1), 1)
+    assert.equal(win.pending, 0)
+  }
+
+  const win = clock(120), updates = [], playing = []
+  const preview = agy.previewPlayback(win, 'soft', (length, sent) => updates.push([length, sent]), state => playing.push(state))
+  assert.equal(preview.play(0), true)
+  assert.equal(preview.play(0), false)
+  assert.deepEqual(updates, [[0, true]])
+  win.until(900)
+  assert.deepEqual(playing, [true])
+  win.until(1000)
+  assert.deepEqual(playing, [true, false])
+  assert.equal(win.pending, 0)
+
+  assert.equal(preview.play(2), true)
+  assert.deepEqual(updates.at(-1), [0, true])
+  win.until(1800)
+  assert.deepEqual(playing, [true, false, true, false])
+  preview.play(0); win.until(1900); preview.edit(5)
+  assert.deepEqual(updates.at(-1), [5, false])
+  assert.equal(win.pending, 0)
+  preview.dispose()
+
+  const still = agy.previewPlayback(clock(60), 'still', () => {}, () => assert.fail('unexpected playback'))
+  assert.equal(still.play(0), false)
+  assert.equal(still.play(4), false)
+})
+
+test('blur, teardown and still mode leave no pending corner work', () => {
+  const win = clock(120), draws = []
+  const corners = agy.cornerMotion(win, () => true, value => draws.push(value))
+  corners.update(12); win.until(100); corners.update(24)
+  win.until(190); assert.ok(draws.at(-1) < draws[0])
+  win.until(600); assert.equal(draws.at(-1), agy.targetGrowFromTextLen(24))
+  assert.equal(win.pending, 0)
+  corners.update(0); win.until(700); corners.blur()
+  assert.equal(draws.at(-1), 1); assert.equal(win.pending, 0)
+  corners.update(24); win.until(900); corners.update(0)
+  corners.dispose(); assert.equal(win.pending, 0)
+  const still = agy.cornerMotion(win, () => false, value => draws.push(value))
+  still.update(12); still.update(0)
+  assert.equal(draws.at(-1), 1); assert.equal(win.pending, 0)
+})
 
 test('animation limits drawing on fast displays, coasts, parks and wakes without a time jump', t => {
   for (const hz of [60, 120, 144]) for (const level of ['soft', 'lively']) {

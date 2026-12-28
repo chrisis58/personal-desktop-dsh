@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({
   id: '@local/seasonal-touches',
   factory(require) {
-    const { createElement: h, useLayoutEffect, useRef, useSyncExternalStore } = require('react')
+    const { createElement: h, useLayoutEffect, useRef, useState, useSyncExternalStore } = require('react')
     const NS = 'local.seasonal-touches'
     const KEY = NS + '.view.v1'
     const scenes = ['sakura', 'rain', 'seeds', 'meteor', 'tide', 'firefly',
@@ -19,18 +19,26 @@ window.__ModuleLoader__.load({
       title: '输入框点缀', auto: '按月自动', off: '关闭点缀', disabled: '已关闭', motion: '动效',
       fixed: '固定场景', hint: '选择后立即生效，偏好保存在当前客户端。', resume: '选择下方场景或按月自动即可恢复。',
       still: '静态', soft: '轻柔', lively: '活泼', reduced: '已跟随系统减少动态效果',
-      temporary: '无法保存，仅本页生效', sakura: '落樱', rain: '春雨', seeds: '蒲公英',
-      meteor: '流星', tide: '潮汐', firefly: '萤火', maple: '红枫', ginkgo: '银杏',
-      lantern: '天灯', snow: '初雪', fireworks: '烟火', lights: '灯串',
+      previewSend: '模拟发送', playing: '模拟中…', previewHint: '仅在本地预览，不会发送消息或保存文字。',
+      tryText: '在这里输入文字，试试点缀的变化…', testLabel: '预览测试文本',
+      previewStill: '选择「轻柔」或「活泼」即可模拟发送。',
+      temporary: '无法保存，仅本页生效', sakura: '樱花落英', rain: '春雨露珠', seeds: '蒲公英絮',
+      meteor: '盛夏星空', tide: '夏日潮汐', firefly: '夏夜萤火', maple: '红枫落叶', ginkgo: '银杏金雨',
+      lantern: '秋夜天灯', snow: '冬日初雪', fireworks: '跨年烟火', lights: '檐下灯串',
     }
     const en = {
       title: 'Composer decoration', auto: 'Monthly', off: 'Turn off', disabled: 'Off', motion: 'Motion',
       fixed: 'Fixed scene', hint: 'Changes apply immediately and are saved on this client.', resume: 'Select a scene or Monthly to resume.',
       still: 'Still', soft: 'Gentle', lively: 'Lively', reduced: 'Reduced motion is on',
-      temporary: 'Not saved · this page only', sakura: 'Blossom', rain: 'Rain', seeds: 'Dandelion',
-      meteor: 'Meteors', tide: 'Tide', firefly: 'Fireflies', maple: 'Maple', ginkgo: 'Ginkgo',
-      lantern: 'Lanterns', snow: 'Snow', fireworks: 'Fireworks', lights: 'Lights',
+      previewSend: 'Simulate send', playing: 'Playing…', previewHint: 'Local preview only. Text is never sent or saved.',
+      tryText: 'Type here to see the decoration react…', testLabel: 'Preview text',
+      previewStill: 'Select Gentle or Lively to simulate sending.',
+      temporary: 'Not saved · this page only', sakura: 'Sakura', rain: 'Spring Rain', seeds: 'Dandelion',
+      meteor: 'Starry Night', tide: 'Summer Tide', firefly: 'Fireflies', maple: 'Maple', ginkgo: 'Ginkgo',
+      lantern: 'Sky Lanterns', snow: 'First Snow', fireworks: 'Fireworks', lights: 'Fairy Lights',
     }
+
+    const { min, max } = Math
 
     function normalize(value) {
       return {
@@ -50,7 +58,6 @@ window.__ModuleLoader__.load({
     }
 
     // Keep one phase per window, even if a different main panel stays open for hours.
-    // Draft effects and send bursts always belong to their own session.
     const handoffs = new WeakMap()
     function takePhase(doc, scene, now) {
       const prev = handoffs.get(doc)
@@ -94,7 +101,7 @@ window.__ModuleLoader__.load({
         if (idle >= 30_000) { running = false; return }
         const dt = min(.1, (now - last) / 1000)
         last = now
-        advance(dt)
+        advance(dt, now)
         queue.request(now + period * (idle >= 8000 ? 2 : 1))
       })
       function wake() {
@@ -161,296 +168,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const { PI, sin, cos, min, max, floor } = Math
-    const tau = PI * 2
-    const fraction = x => x - floor(x)
-    const noise = i => fraction(sin(i * 31.713 + 7.17) * 43758.5453)
-    // Each pair is a light-surface ink and a dark-surface ink. Only artwork uses literals.
-    const ink = {
-      sakura: ['#ce547e', '#ffafc8'], rain: ['#2b83af', '#84d8fc'], seeds: ['#598e79', '#c0efd2'],
-      meteor: ['#7167da', '#c4baff'], tide: ['#128fa9', '#5de2df'], firefly: ['#64952e', '#c7f06e'],
-      maple: ['#d0522c', '#ff8656'], ginkgo: ['#cb8613', '#ffce65'], lantern: ['#d86021', '#ffab67'],
-      snow: ['#578fcb', '#c6e6ff'], fireworks: ['#ab549e', '#ef9ee4'], lights: ['#c7801a', '#ffd389'],
-    }
-
-    function dot(c, x, y, r) {
-      c.beginPath(); c.arc(x, y, r, 0, tau); c.fill()
-    }
-    function line(c, x, y, u, v) {
-      c.beginPath(); c.moveTo(x, y); c.lineTo(u, v); c.stroke()
-    }
-    function glow(c, r, color) {
-      const halo = c.createRadialGradient(0, 0, 0, 0, 0, r)
-      halo.addColorStop(0, color + '7a'); halo.addColorStop(1, color + '00')
-      c.fillStyle = halo; c.fillRect(-r, -r, 2 * r, 2 * r); c.fillStyle = color
-    }
-    function motif(c, scene, size, color, phase) {
-      c.fillStyle = c.strokeStyle = color
-      c.lineWidth = .85
-      const r = size
-      switch (scene) {
-        case 'snow':
-          if (r < 2.7) return dot(c, 0, 0, r * .62)
-          for (let j = 0; j < 6; j++) {
-            c.rotate(PI / 3); line(c, 0, 0, 0, -r)
-            for (const side of [-1, 1]) line(c, 0, -.5*r, side*.27*r, -.76*r)
-          }
-          break
-        case 'seeds':
-          line(c, 0, 0, 0, r*1.6)
-          for (let j = -3; j <= 3; j++) line(c, 0, 0, r*sin(j*.4), -r*cos(j*.4))
-          dot(c, 0, r*1.6, .85)
-          break
-        case 'sakura':
-          c.beginPath(); c.moveTo(0, r)
-          c.bezierCurveTo(-1.1*r, 0, -.65*r, -1.4*r, 0, -.7*r)
-          c.bezierCurveTo(.62*r, -1.35*r, r, 0, 0, r); c.fill()
-          break
-        case 'maple':
-          c.scale(r, r); c.beginPath(); c.moveTo(0, -1.35)
-          for (const [x,y] of [[.3,-.42],[.87,-.82],[.66,-.1],[1.15,-.14],[.55,.53],
-            [.72,.7],[0,.59],[-.72,.7],[-.55,.53],[-1.15,-.14],[-.66,-.1],[-.87,-.82],[-.3,-.42]]) c.lineTo(x,y)
-          c.fill(); c.lineWidth = .16; line(c, 0, .5, 0, 1.25)
-          break
-        case 'ginkgo':
-          c.beginPath(); c.moveTo(0, .6*r)
-          c.arc(0, .6*r, 1.5*r, PI*1.11, PI*1.47); c.lineTo(0, -.32*r)
-          c.arc(0, .6*r, 1.5*r, PI*1.53, PI*1.89); c.fill(); line(c, 0, .4*r, 0, 1.4*r)
-          break
-        case 'lantern':
-          glow(c, r*2.6, color)
-          c.beginPath(); c.roundRect(-.77*r, -r, r*1.54, r*2, [r*.45, r*.45, r*.2, r*.2]); c.fill()
-          c.fillStyle = '#fff3b7'; dot(c, 0, r*.5, r*.35); line(c, -.32*r, r*1.22, .32*r, r*1.22)
-          break
-        case 'fireworks': {
-          const reach = r * (1 - (1-phase)**3)
-          c.lineWidth = .95
-          for (let j = 0; j < 17; j++) {
-            const a = tau*j/17, d = reach * (.7 + .3*noise(j))
-            const x = d*cos(a), y = d*sin(a), fall = r*.44*phase**2
-            line(c, .54*x, .54*y + .28*fall, x, y + fall)
-            dot(c, x, y + fall, .68)
-          }
-          break
-        }
-        case 'meteor':
-          if (r < 2) return dot(c, 0, 0, r*.5)
-          glow(c, r*2, color); c.beginPath()
-          for (let j = 0; j < 4; j++) {
-            c.rotate(PI/2); c.moveTo(0, 0); c.lineTo(-r, 0); c.quadraticCurveTo(0, 0, 0, r)
-          }
-          c.fill(); break
-        default:
-          glow(c, r*4.5, color); dot(c, 0, 0, r)
-      }
-    }
-
-    // Snowbanks are static. Retain only the two paths at the current canvas width.
-    function snowbanks(Path, w) {
-      return [-1, 1].map(side => {
-        const path = new Path()
-        path.moveTo(0, 1)
-        for (let x = 0; x <= w; x += 2) {
-          const rise = 2.3 + 1.3*sin(x/18) + .7*cos(x/6 + side) + noise(x)*.65
-          path.lineTo(x, -rise * min(1, x/12, (w-x)/12))
-        }
-        path.lineTo(w, 1)
-        return path
-      })
-    }
-
-    function edge(c, scene, w, t, color, strength, mini, banks) {
-      c.save(); c.fillStyle = c.strokeStyle = color
-      c.globalAlpha = strength
-      if (scene === 'snow') {
-        c.globalAlpha = strength*.46
-        for (const path of banks ?? snowbanks(c.canvas.ownerDocument.defaultView.Path2D, w)) c.fill(path)
-      } else if (scene === 'tide') {
-        for (const side of [-1, 1]) {
-          c.beginPath(); c.moveTo(0, 1)
-          for (let x = 0; x <= w; x += 2) {
-            const rise = 3 + 2*sin(x/14 + side*t) + sin(x/7 - t)
-            c.lineTo(x, -rise * min(1, x/12, (w-x)/12))
-          }
-          c.lineTo(w, 1); c.globalAlpha = strength*.36; c.fill()
-        }
-      } else if (scene === 'lights') {
-        const n = max(1, Math.round(w/92)), span = w/n
-        for (let i = 0; i < n; i++) {
-          c.globalAlpha = strength*.6; c.beginPath(); c.moveTo(i*span, -10)
-          c.quadraticCurveTo((i+.5)*span, 4, (i+1)*span, -10); c.stroke()
-          for (let j = 0; j < 5; j++) {
-            const p = (j+.5)/5
-            c.save(); c.translate((i+p)*span, -8 + 28*p*(1-p))
-            c.globalAlpha = strength*(.78 + .21*sin(2*t - i*5-j))
-            motif(c, scene, 2.2, j%2 ? color : '#ee9662', 0); c.restore()
-          }
-        }
-      } else if (scene === 'firefly' || scene === 'seeds' || scene === 'sakura') {
-        for (const side of [-1, 1]) {
-          c.save(); if (side < 0) { c.translate(w, 0); c.scale(-1, 1) }
-          c.globalAlpha = .72*strength
-          if (scene === 'sakura') {
-            c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(25, -2, 46, -14); c.stroke()
-            for (const [x,y] of [[10,-3],[26,-6],[43,-12]]) {
-              c.save(); c.translate(x,y)
-              for (let j = 0; j < 5; j++) { c.rotate(tau/5); dot(c, 0, -2.5, 1.95) }
-              c.restore()
-            }
-          } else {
-            for (let i = 0; i < (mini ? 6 : 21); i++) {
-              const x = i*3.5
-              c.beginPath(); c.moveTo(x, 0); c.quadraticCurveTo(x, -4, x+5*sin(i+t*.4), -3-9*noise(i)); c.stroke()
-            }
-          }
-          c.restore()
-        }
-      }
-      c.restore()
-    }
-
-    // Normalized trajectories keep their phases across resizes. The baseline is the card rim.
-    function paint(c, w, height, scene, dark, t, lively, quiet, burst, mini = false, banks) {
-      c.clearRect(0, 0, w, height)
-      const color = ink[scene][Number(dark)]
-      const base = height - (mini ? 4 : 7)
-      const strength = 1 - .63*quiet
-      c.save(); c.translate(0, base); c.lineCap = 'round'
-      edge(c, scene, w, t, color, strength, mini, banks)
-      const count = mini ? 7 : min(84, Math.ceil(w/(lively ? 11 : 19)))
-      const leaf = ['sakura', 'maple', 'ginkgo', 'seeds'].includes(scene)
-      for (let i = 0; i < count; i++) {
-        let x = (i + noise(i)*.84 + .08)*w/count
-        const seed = noise(i+80), k = noise(i+220), angle = t*(.5+k) + seed*tau
-        const p = fraction(seed + t*(.12 + k*.09))
-        let y = -base*(1-p), size = 1 + k*3, alpha = .58 + .4*seed
-        let rotation = 0, phase = p, tint = color
-        if (scene === 'fireworks') {
-          if (i%6 !== 0) continue
-          phase = mini ? .56 : fraction(t*.355+seed)
-          x = mini ? (i ? .71 : .29)*w : w*(.04+.92*fraction(i*.103 + .06))
-          y = -base*(.45+seed*.2); size = base*(.28+.22*k)
-          alpha = sin(PI*phase); tint = [color, '#eda230', '#679fea'][i/6%3]
-        } else if (scene === 'rain') {
-          c.save(); c.globalAlpha = strength*alpha*.7; c.strokeStyle = color
-          const drop = fraction(p*4)
-          if (drop < .78) {
-            y = -base*(1-drop/.78); line(c, x, y, x+2, y-5-k*5)
-          } else {
-            const ripple = (drop-.78)/.22; c.globalAlpha *= 1-ripple
-            c.beginPath(); c.ellipse(x, -1, 1+8*ripple, .4+ripple, 0, 0, tau); c.stroke()
-          }
-          c.restore(); continue
-        } else if (scene === 'meteor' || scene === 'firefly' || scene === 'lights') {
-          y = -4 - seed*(base-8); alpha *= .64 + .35*cos(angle*1.9)
-          if (scene === 'firefly') { size *= .62; x += 8*cos(angle); y += sin(angle)*4 }
-          if (scene === 'lights') size *= .3
-          if (scene === 'meteor' && i%9 === 0) {
-            const travel = mini ? .44 : fraction(.24*t + seed)*4
-            if (travel > 1) continue
-            y = -base*(1-travel); x += 58*travel; size = 2.6
-            c.save(); c.strokeStyle = color; c.globalAlpha = strength*.45*sin(PI*travel)
-            line(c, x, y, x-27, y-base*.47); c.restore()
-          }
-        } else if (scene === 'lantern' || scene === 'tide') {
-          if (scene === 'lantern' && i%3 !== 0) continue
-          size = scene === 'tide' ? .5+k : 3.4+2*k
-          x += sin(angle)*4; y = -p*base*(scene === 'tide' ? .4 : 1); rotation = .14*sin(angle)
-          alpha *= sin(PI*p)
-        } else {
-          // Let a portion of the falling particles settle briefly, then fade out.
-          y = -max(0, 1-p/.78)*base - 1
-          x += sin(angle)*(leaf ? 9 : 5); rotation = leaf ? sin(angle)*1.2 : angle*.5
-          if (leaf) size += 1.65
-          if (i%3 === 0 && leaf) tint = { sakura:'#ed92a2', maple:'#ed923c', ginkgo:'#dfa92b', seeds:color }[scene]
-          alpha *= min(1, (1-p)*7)
-        }
-        c.save(); c.translate(x,y); c.rotate(rotation)
-        c.globalAlpha = strength*alpha*max(0, min(1, (base+y)/9))
-        motif(c, scene, size, tint, phase); c.restore()
-      }
-      if (burst < 1) {
-        for (let i = 0; i < count; i++) {
-          c.save(); c.globalAlpha = .85*(1-burst)**1.4
-          c.translate(w*noise(i) + 30*sin(i)*burst, -base*sin(burst*2)*(.28+.7*noise(i+8)))
-          c.rotate(i+burst*3); motif(c, leaf ? scene : 'meteor', 1.8+noise(i+12)*2, color, burst); c.restore()
-        }
-      }
-      c.restore()
-    }
-
-    function animate(canvas, scene, dark, level, phase = 1.3) {
-      const doc = canvas.ownerDocument, win = doc.defaultView, c = canvas.getContext('2d')
-      if (!c) return
-      const still = level === 'still', lively = level === 'lively'
-      let w = 0, h = 0, visible = false, t = phase, banks, painted = false
-      let quiet = 0, target = 0, burst = 1, breeze = 0
-      function draw() {
-        if (scene === 'snow') banks ??= snowbanks(win.Path2D, w)
-        paint(c, w, h, scene, dark, t, lively, quiet, burst, false, banks)
-        painted = true
-      }
-      const loop = motionLoop(win, level, dt => {
-        quiet += (target-quiet)*min(1, dt*6)
-        t += dt*((lively ? 1.1 : .7) + breeze); breeze *= .76
-        burst = min(1, burst + dt*1.24)
-        draw()
-      })
-      const events = ['pointermove', 'pointerdown', 'keydown', 'wheel']
-      let listening = false, disposed = false
-      function setActive(active) {
-        if (still || active === listening) return
-        listening = active
-        loop.setActive(active)
-        for (const event of events) {
-          if (active) win.addEventListener(event, loop.wake, { passive: true, capture: true })
-          else win.removeEventListener(event, loop.wake, true)
-        }
-      }
-      function sync() {
-        // A visibility notification may already be queued when the panel unmounts.
-        if (disposed) return
-        const ready = w > 0 && h > 0 && !doc.hidden
-        // Repaint a cleared bitmap immediately, before intersection catches up.
-        if (ready && !painted) draw()
-        setActive(ready && visible && doc.hasFocus())
-      }
-      const resize = new win.ResizeObserver(([entry]) => {
-        if (w !== entry.contentRect.width) banks = undefined
-        w = entry.contentRect.width; h = entry.contentRect.height
-        const ratio = min(2, win.devicePixelRatio || 1)
-        const width = Math.round(w*ratio), height = Math.round(h*ratio)
-        if (canvas.width !== width) canvas.width = width
-        if (canvas.height !== height) canvas.height = height
-        c.setTransform(ratio, 0, 0, ratio, 0, 0)
-        painted = false
-        sync()
-      })
-      const view = still ? null : new win.IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync() })
-      resize.observe(canvas); view?.observe(canvas); doc.addEventListener('visibilitychange', sync)
-      if (!still) { win.addEventListener('focus', sync); win.addEventListener('blur', sync) }
-      return {
-        get phase() { return t },
-        input(length, sent, changed) {
-          if (still) return
-          target = min(1, length/24)
-          if (!painted) quiet = target
-          if (sent) burst = 0
-          else if (changed) breeze = .42
-          if (sent || changed) loop.wake()
-        },
-        dispose() {
-          disposed = true
-          setActive(false)
-          view?.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', sync)
-          win.removeEventListener('focus', sync); win.removeEventListener('blur', sync)
-        },
-      }
-    }
-
-    // BEGIN AGY corners: Copyright (c) 2026 L-yifan, MIT (LICENSE.agy-seasonal-touches).
+    // BEGIN AGY seasonal engine: Copyright (c) 2026 L-yifan, MIT (LICENSE.agy-seasonal-touches).
     // https://github.com/L-yifan/agy-seasonal-touches/blob/main/src/seasonal-engine.js
-    // Canvas-only excerpt: helpers, palettes, corner renderer and leaf/seed paths.
+    // Full pure Canvas 2D engine: palettes, corner underlay renderer, shape helpers & 12 top-overlay engines.
     function clamp01(v) {
       return Math.max(0, Math.min(1, v));
     }
@@ -478,6 +198,27 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function sizeCanvasDpr(canvas, width, height) {
+      const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+      const w = Math.max(0, width);
+      const h = Math.max(0, height);
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return ctx;
+    }
+
+    function computeCornerDrop(x, totalW, r = 26) {
+      const dist = Math.min(x, totalW - 1 - x);
+      if (dist >= r) return 0;
+      const dx = r - dist;
+      return r - Math.sqrt(Math.max(0, r * r - dx * dx));
+    }
+
     // =========================================================================
     // PALETTES (Dark & Light)
     // =========================================================================
@@ -491,10 +232,10 @@ window.__ModuleLoader__.load({
           rimRgb: '235,246,255', rimAlpha: 0.42,
         },
         light: {
-          hazeRgb: '110,162,218', hazeA0: 0.14, hazeA1: 0.055,
-          speckRgb: '74,128,188', speckScale: 0.85,
-          accentRgb: '62,118,182', accentScale: 1.05,
-          rimRgb: '92,152,216', rimAlpha: 0.42,
+          hazeRgb: '132,174,218', hazeA0: 0.12, hazeA1: 0.045,
+          speckRgb: '104,148,196', speckScale: 0.76,
+          accentRgb: '92,138,188', accentScale: 0.9,
+          rimRgb: '122,166,214', rimAlpha: 0.34,
         },
       },
       'spring-sakura': {
@@ -1651,6 +1392,18 @@ window.__ModuleLoader__.load({
       renderSingleCorner(ctx, 0, height, 1, -1, 0.36 * k, 23, grow, bottomLeftRadius, presetId, themeMode);
     }
 
+    // =========================================================================
+    // SHAPE DRAWING HELPERS
+    // =========================================================================
+
+    function drawSakuraPetal(ctx, size) {
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.bezierCurveTo(size * 0.95, -size * 0.75, size * 0.85, size * 0.55, 0, size * 0.95);
+      ctx.bezierCurveTo(-size * 0.85, size * 0.55, -size * 0.95, -size * 0.75, 0, -size);
+      ctx.fill();
+    }
+
     function drawMapleLeaf(ctx, size) {
       ctx.beginPath();
       ctx.moveTo(0, -size * 1.15);
@@ -1703,49 +1456,3180 @@ window.__ModuleLoader__.load({
       ctx.arc(0, -size * 0.85, size * 0.72, 0, Math.PI * 2);
       ctx.fill();
     }
-    // END AGY corners
+
+    // =========================================================================
+    // TOP OVERLAY ENGINES (Smooth landing + Season-tailored typing fade-out)
+    // =========================================================================
+
+    // 1. WINTER SNOW: Official-faithful heightmap + gentle typing melt & snow-puff
+    function createWinterSnowTopEngine() {
+      const rnd = mulberry32(5);
+      const flakes = [];
+      const puffs = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let driftH = new Float32Array(0);
+      let cornerY = new Float32Array(0);
+      let pathDirty = true;
+      let driftPath = null;
+      let cachedGrad = null;
+      let cachedGradKey = '';
+
+      function resetFlake(f, fromTop) {
+        f.x = rnd() * W;
+        f.y = fromTop ? -4 : rnd() * Math.max(1, ledge.y);
+        f.vy = 13 + rnd() * 16;
+        f.r = 0.6 + rnd();
+        f.a = 0.35 + rnd() * 0.5;
+        f.sw = 0.6 + rnd() * 1.2;
+        f.ph = rnd() * Math.PI * 2;
+        return f;
+      }
+
+      function emitPuffs(count, retainRatio) {
+        const n = driftH.length;
+        if (n <= 24) return;
+        for (let i = 0; i < n; i++) driftH[i] *= retainRatio;
+        pathDirty = true;
+        for (let i = 0; i < count && puffs.length < 120; i++) {
+          const idx = 12 + Math.floor(rnd() * (n - 24));
+          puffs.push({
+            x: ledge.x + idx,
+            y: ledge.y + cornerY[idx] - 2,
+            vx: (rnd() - 0.5) * 42,
+            vy: -(8 + rnd() * 26),
+            life: 0,
+            max: 0.65 + rnd() * 0.55,
+            r: 0.7 + rnd() * 0.9,
+          });
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== driftH.length) {
+            driftH = new Float32Array(n);
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) {
+              const fade = clamp01((Math.min(i, n - 1 - i) - 16) / 22);
+              driftH[i] = Math.max(0.3, 1.6 + 1.1 * Math.sin(i * 0.045 + 1) + 0.7 * Math.sin(i * 0.13 + 4) + 0.4 * Math.sin(i * 0.31)) * fade;
+              cornerY[i] = computeCornerDrop(i, n, 26);
+            }
+          }
+          pathDirty = true;
+          if (flakes.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 34; i++) flakes.push(resetFlake({}, false));
+          }
+        },
+        triggerType(presence) {
+          // Gentle shed scaled by remaining snow
+          if (presence > 0.15) emitPuffs(4, 0.84);
+        },
+        triggerSend() {
+          emitPuffs(20, 0.05);
+        },
+        hasActiveBurst() {
+          return puffs.length > 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          const n = driftH.length;
+          ctx.clearRect(0, 0, W, H);
+          if (W <= 0 || H <= 0 || n <= 32) return;
+
+          const pal = themeMode === 'light'
+            ? {
+                flakeRgb: '110,162,218', flakeA: 0.85,
+                puffRgb: '92,152,216', puffA: 0.78,
+                top: 'rgba(235,245,255,0.98)', bottom: 'rgba(168,204,240,0.92)',
+                stroke: 'rgba(92,152,216,0.38)',
+              }
+            : {
+                flakeRgb: '255,255,255', flakeA: 1,
+                puffRgb: '255,255,255', puffA: 0.85,
+                top: 'rgba(255,255,255,0.98)', bottom: 'rgba(206,224,246,0.95)',
+                stroke: null,
+              };
+
+          // Smoothly thin drift height toward presence cap as user types more
+          const capScale = 0.08 + 0.92 * presence;
+          if (dt > 0) {
+            let melted = false;
+            for (let i = 16; i < n - 16; i++) {
+              const maxAllowed = 5.5 * clamp01((Math.min(i, n - 1 - i) - 16) / 22) * capScale;
+              if (driftH[i] > maxAllowed) {
+                driftH[i] = lerp(driftH[i], maxAllowed, Math.min(1, dt * 2.2));
+                melted = true;
+              }
+            }
+            if (melted) pathDirty = true;
+
+            ctx.fillStyle = `rgb(${pal.flakeRgb})`;
+            for (let idxF = 0; idxF < flakes.length; idxF++) {
+              const f = flakes[idxF];
+              const prevY = f.y;
+              f.y += f.vy * dt;
+              f.x += Math.sin(nowSec * f.sw + f.ph) * 7 * dt;
+              const lx = Math.round(f.x - ledge.x);
+              if (lx > 8 && lx < n - 8) {
+                const surfY = ledge.y + cornerY[lx] - driftH[lx];
+                if (prevY < surfY && f.y >= surfY) {
+                  if (presence > 0.25) {
+                    let changed = false;
+                    for (let d = -5; d <= 5; d++) {
+                      const idx = lx + d;
+                      if (idx >= 0 && idx < n) {
+                        const maxH = 5.5 * clamp01((Math.min(idx, n - 1 - idx) - 16) / 22) * capScale;
+                        const nextH = Math.min(maxH, driftH[idx] + 0.26 * f.r * Math.exp(-(d * d) / 8));
+                        if (nextH > driftH[idx]) {
+                          driftH[idx] = nextH;
+                          changed = true;
+                        }
+                      }
+                    }
+                    if (changed) pathDirty = true;
+                  }
+                  resetFlake(f, true);
+                  continue;
+                }
+              }
+              if (f.y > H + 4) resetFlake(f, true);
+              // Fewer flakes visible as typing grows
+              const densityVis = clamp01((presence * flakes.length - idxF) * 0.45 + 0.15);
+              const alpha = f.a * pal.flakeA * densityVis * clamp01(f.y / 22) * (f.y > ledge.y + 4 ? clamp01(1 - (f.y - (ledge.y + 4)) / 18) : 1);
+              if (alpha > 0.01) {
+                ctx.globalAlpha = clamp01(alpha);
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
+
+          if (puffs.length > 0) {
+            ctx.fillStyle = `rgb(${pal.puffRgb})`;
+            for (let i = puffs.length - 1; i >= 0; i--) {
+              const p = puffs[i];
+              p.life += dt;
+              if (p.life > p.max) {
+                puffs.splice(i, 1);
+                continue;
+              }
+              p.vy += 68 * dt;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              ctx.globalAlpha = clamp01(pal.puffA * (1 - p.life / p.max));
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          const ridgeAlpha = clamp01(0.08 + 0.92 * presence);
+          ctx.globalAlpha = ridgeAlpha;
+          if (pathDirty || !driftPath) {
+            const p = new (ctx.canvas?.ownerDocument?.defaultView?.Path2D ?? Path2D)();
+            p.moveTo(ledge.x + 16, ledge.y + cornerY[16] + 0.6);
+            for (let i = 16; i < n - 16; i++) p.lineTo(ledge.x + i, ledge.y + cornerY[i] - driftH[i]);
+            for (let i = n - 17; i >= 16; i--) p.lineTo(ledge.x + i, ledge.y + cornerY[i] + 0.6);
+            p.closePath();
+            driftPath = p;
+            pathDirty = false;
+          }
+          const gradKey = `${themeMode}:${ledge.y}`;
+          if (!cachedGrad || cachedGradKey !== gradKey) {
+            const g = ctx.createLinearGradient(0, ledge.y - 6, 0, ledge.y + 3);
+            g.addColorStop(0, pal.top);
+            g.addColorStop(1, pal.bottom);
+            cachedGrad = g;
+            cachedGradKey = gradKey;
+          }
+          ctx.fillStyle = cachedGrad;
+          ctx.fill(driftPath);
+          if (pal.stroke) {
+            ctx.strokeStyle = pal.stroke;
+            ctx.lineWidth = 0.75;
+            ctx.stroke(driftPath);
+          }
+          ctx.globalAlpha = 1;
+        },
+      };
+    }
+
+    // 2. FALLING BOTANICALS (Sakura, Maple, Ginkgo, Osmanthus)
+    // Physical ledge mound (accumulated soft petal/leaf drift) + smooth-landing individual leaves on top.
+    function createFallingBotanicalEngine(presetId) {
+      const rnd = mulberry32(presetId.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 11));
+      const particles = [];
+      const settled = []; // states: 'landing' | 'resting' | 'fading' | 'lifting'
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let moundH = new Float32Array(0);
+      let moundDirty = true;
+      let moundPath = null;
+      let breezeGust = 0;
+
+      const cfg = {
+        'spring-sakura': {
+          count: 20, maxSettled: 26, speedMin: 10, speedMax: 19, wind: 7,
+          sizeMin: 2.3, sizeMax: 4.0, maxMound: 3.4,
+          darkColors: ['255,212,228', '255,190,214', '255,232,240'],
+          lightColors: ['234,126,164', '220,104,146', '242,158,188'],
+          moundDark: ['rgba(255,214,230,0.58)', 'rgba(242,174,202,0.32)'],
+          moundLight: ['rgba(236,142,176,0.52)', 'rgba(214,104,146,0.28)'],
+          draw: drawSakuraPetal,
+        },
+        'autumn-maple': {
+          count: 16, maxSettled: 22, speedMin: 11, speedMax: 21, wind: 9,
+          sizeMin: 3.1, sizeMax: 4.9, maxMound: 3.8,
+          darkColors: ['238,104,68', '248,148,74', '214,76,58', '244,178,86'],
+          lightColors: ['204,68,38', '218,108,42', '178,52,36', '202,134,38'],
+          moundDark: ['rgba(242,126,74,0.54)', 'rgba(196,74,46,0.32)'],
+          moundLight: ['rgba(214,96,46,0.48)', 'rgba(176,62,32,0.28)'],
+          draw: drawMapleLeaf,
+        },
+        'autumn-ginkgo': {
+          count: 18, maxSettled: 24, speedMin: 10, speedMax: 19, wind: 6.5,
+          sizeMin: 2.9, sizeMax: 4.6, maxMound: 3.5,
+          darkColors: ['250,210,88', '242,188,62', '255,228,132'],
+          lightColors: ['214,158,24', '196,138,18', '224,178,48'],
+          moundDark: ['rgba(250,212,92,0.56)', 'rgba(222,168,46,0.32)'],
+          moundLight: ['rgba(218,164,32,0.5)', 'rgba(186,132,18,0.28)'],
+          draw: drawGinkgoLeaf,
+        },
+      }[presetId];
+
+      function spawnParticle(p, fromTop) {
+        p.x = rnd() * W;
+        p.y = fromTop ? -8 - rnd() * 18 : rnd() * Math.max(1, ledge.y - 6);
+        p.vy = cfg.speedMin + rnd() * (cfg.speedMax - cfg.speedMin);
+        p.vx = cfg.wind * (0.4 + rnd() * 0.8);
+        p.size = cfg.sizeMin + rnd() * (cfg.sizeMax - cfg.sizeMin);
+        p.rot = rnd() * Math.PI * 2;
+        p.rotSpeed = (rnd() - 0.5) * 2.1;
+        p.flipPh = rnd() * Math.PI * 2;
+        p.flipSpd = 1.4 + rnd() * 1.9;
+        p.swayPh = rnd() * Math.PI * 2;
+        p.swaySpd = 0.7 + rnd() * 1.2;
+        p.colorIdx = Math.floor(rnd() * cfg.darkColors.length);
+        p.alpha = 0.55 + rnd() * 0.4;
+        return p;
+      }
+
+      function seedInitialSettled() {
+        settled.length = 0;
+        const n = cornerY.length;
+        if (n <= 44) return;
+        for (let i = 0; i < n; i++) {
+          const edgeFade = clamp01((Math.min(i, n - 1 - i) - 18) / 26);
+          moundH[i] = Math.max(0.2, 0.9 + 0.65 * Math.sin(i * 0.055 + 1.2) + 0.45 * Math.sin(i * 0.14 + 3.1)) * edgeFade;
+        }
+        moundDirty = true;
+        const initial = Math.floor(cfg.maxSettled * 0.5);
+        for (let i = 0; i < initial; i++) {
+          const lx = 22 + rnd() * (n - 44);
+          const ix = Math.floor(lx);
+          const yOff = -(moundH[ix] || 0) - rnd() * 1.0;
+          const cy = cornerY[ix] || 0;
+          const restRot = (rnd() - 0.5) * 0.9;
+          const restScaleY = 0.5 + rnd() * 0.26;
+          settled.push({
+            state: 'resting',
+            x: ledge.x + lx,
+            y: ledge.y + cy + yOff,
+            startX: ledge.x + lx,
+            startY: ledge.y + cy + yOff,
+            targetX: ledge.x + lx,
+            targetY: ledge.y + cy + yOff,
+            rot: restRot,
+            startRot: restRot,
+            targetRot: restRot,
+            scaleY: restScaleY,
+            startScaleY: restScaleY,
+            targetScaleY: restScaleY,
+            size: cfg.sizeMin + rnd() * (cfg.sizeMax - cfg.sizeMin) * 0.88,
+            colorIdx: Math.floor(rnd() * cfg.darkColors.length),
+            alpha: 0.72 + rnd() * 0.24,
+            t: 1,
+            dur: 0.45,
+            vx: 0,
+            vy: 0,
+            rotSpeed: 0,
+          });
+        }
+      }
+
+      function liftOneItem(item, strong) {
+        item.state = 'lifting';
+        item.t = 0;
+        if (presetId === 'spring-sakura') {
+          // Sakura: ultra-lightweight petals spiral gracefully upward like sakura-fubuki
+          item.dur = strong ? 1.15 + rnd() * 0.65 : 1.05 + rnd() * 0.55;
+          item.vx = (rnd() - 0.5) * (strong ? 26 : 16);
+          item.vy = -(strong ? 22 + rnd() * 30 : 12 + rnd() * 18);
+          item.swirlPh = rnd() * Math.PI * 2;
+          item.swirlAmp = strong ? 26 : 16;
+          item.rotSpeed = (rnd() < 0.5 ? -1 : 1) * (3.4 + rnd() * 3.0);
+          item.motionType = 'swirl';
+        } else if (presetId === 'autumn-maple') {
+          // Maple: heavier crisp leaves skim & tumble laterally off the ledge edge
+          item.dur = strong ? 0.85 + rnd() * 0.45 : 0.78 + rnd() * 0.42;
+          const dir = item.x < W * 0.5 ? -1 : 1;
+          item.vx = dir * (strong ? 42 + rnd() * 54 : 22 + rnd() * 28);
+          item.vy = -(strong ? 5 + rnd() * 8 : 2 + rnd() * 4);
+          item.rotSpeed = dir * (4.2 + rnd() * 3.8);
+          item.motionType = 'skim';
+        } else {
+          // Ginkgo: gentle floating glide
+          item.dur = strong ? 0.95 + rnd() * 0.6 : 0.88 + rnd() * 0.5;
+          item.vx = strong ? 22 + rnd() * 42 : 12 + rnd() * 22;
+          item.vy = -(strong ? 12 + rnd() * 22 : 6 + rnd() * 12);
+          item.rotSpeed = (rnd() - 0.5) * (strong ? 4.8 : 2.8);
+          item.motionType = 'glide';
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            moundH = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            seedInitialSettled();
+          }
+          if (particles.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < cfg.count; i++) particles.push(spawnParticle({}, false));
+          }
+        },
+        triggerType() {
+          breezeGust = Math.min(1, breezeGust + 0.35);
+          // Gently stir 1 resting petal/leaf off the top edge using this preset's signature motion
+          const resting = settled.filter((s) => s.state === 'resting');
+          if (resting.length > 3 && rnd() < 0.65) {
+            liftOneItem(resting[Math.floor(rnd() * resting.length)], false);
+          }
+        },
+        triggerSend() {
+          breezeGust = 1.6;
+          for (let i = 0; i < moundH.length; i++) moundH[i] *= 0.1;
+          moundDirty = true;
+          for (const s of settled) {
+            if (s.state === 'resting' || s.state === 'landing') liftOneItem(s, true);
+          }
+        },
+        hasActiveBurst() {
+          return breezeGust > 0.05 || settled.some((s) => s.state === 'landing' || s.state === 'lifting');
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+          const colors = themeMode === 'light' ? cfg.lightColors : cfg.darkColors;
+          const moundCols = themeMode === 'light' ? cfg.moundLight : cfg.moundDark;
+
+          if (dt > 0) {
+            breezeGust = Math.max(0, breezeGust - dt * 1.4);
+
+            // Thin accumulated petal/leaf mound smoothly as typing presence decreases
+            let changed = false;
+            for (let i = 16; i < n - 16; i++) {
+              const edgeFade = clamp01((Math.min(i, n - 1 - i) - 18) / 26);
+              const cap = cfg.maxMound * edgeFade * (0.06 + 0.94 * presence);
+              if (moundH[i] > cap) {
+                moundH[i] = lerp(moundH[i], cap, Math.min(1, dt * 2.2));
+                changed = true;
+              }
+            }
+            if (changed) moundDirty = true;
+
+            const targetMax = Math.round(cfg.maxSettled * Math.pow(presence, 1.15));
+            const activeResting = settled.filter((s) => s.state === 'resting' || s.state === 'landing');
+            if (activeResting.length > targetMax) {
+              const toLift = Math.min(2, activeResting.length - targetMax);
+              for (let k = 0; k < toLift; k++) liftOneItem(activeResting[k], false);
+            }
+          }
+
+          // 0. Accumulated soft botanical mound along top edge
+          if (presence > 0.06) {
+            if (moundDirty || !moundPath) {
+              const p = new (ctx.canvas?.ownerDocument?.defaultView?.Path2D ?? Path2D)();
+              p.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.5);
+              for (let i = 18; i < n - 18; i += 2) p.lineTo(ledge.x + i, ledge.y + cornerY[i] - moundH[i]);
+              for (let i = n - 19; i >= 18; i -= 2) p.lineTo(ledge.x + i, ledge.y + cornerY[i] + 0.5);
+              p.closePath();
+              moundPath = p;
+              moundDirty = false;
+            }
+            const mg = ctx.createLinearGradient(0, ledge.y - cfg.maxMound - 1, 0, ledge.y + 2);
+            mg.addColorStop(0, moundCols[0]);
+            mg.addColorStop(1, moundCols[1]);
+            ctx.globalAlpha = clamp01(presence);
+            ctx.fillStyle = mg;
+            ctx.fill(moundPath);
+            ctx.globalAlpha = 1;
+          }
+
+          // 1. Settled individual petals / leaves
+          for (let i = settled.length - 1; i >= 0; i--) {
+            const s = settled[i];
+            if (dt > 0) {
+              if (s.state === 'landing') {
+                s.t += dt / s.dur;
+                const k = easeOutCubic(s.t);
+                s.x = lerp(s.startX, s.targetX, k);
+                s.y = lerp(s.startY, s.targetY, k);
+                s.rot = lerp(s.startRot, s.targetRot, k);
+                s.scaleY = lerp(s.startScaleY, s.targetScaleY, k);
+                if (s.t >= 1) s.state = 'resting';
+              } else if (s.state === 'fading') {
+                s.t += dt / s.dur;
+                if (s.t >= 1) {
+                  settled.splice(i, 1);
+                  continue;
+                }
+              } else if (s.state === 'lifting') {
+                s.t += dt / s.dur;
+                if (s.t >= 1) {
+                  settled.splice(i, 1);
+                  continue;
+                }
+                if (s.motionType === 'swirl') {
+                  // Sakura upward spiral vortex
+                  s.x += (s.vx + Math.sin(nowSec * 5.2 + (s.swirlPh || 0)) * (s.swirlAmp || 18)) * dt;
+                  s.y += s.vy * dt;
+                  s.vy *= 1 - 0.35 * dt;
+                } else if (s.motionType === 'skim') {
+                  // Maple crisp lateral skim & drop off the edge
+                  s.vx *= 1 + 0.35 * dt;
+                  s.vy += 38 * dt;
+                  s.x += s.vx * dt;
+                  s.y += s.vy * dt;
+                } else {
+                  s.vx += 14 * dt;
+                  s.vy += (6 + Math.sin(nowSec * 3 + i) * 10) * dt;
+                  s.x += s.vx * dt;
+                  s.y += s.vy * dt;
+                }
+                s.rot += s.rotSpeed * dt;
+                s.scaleY = lerp(s.scaleY, 0.85, Math.min(1, dt * 3));
+              }
+            }
+
+            let drawAlpha = s.alpha;
+            if (s.state === 'fading') drawAlpha *= 1 - clamp01(s.t);
+            else if (s.state === 'lifting') drawAlpha *= 1 - easeOutCubic(s.t);
+
+            if (drawAlpha < 0.015) continue;
+            ctx.save();
+            ctx.translate(s.x, s.y);
+            ctx.rotate(s.rot);
+            ctx.scale(1, s.scaleY);
+            ctx.fillStyle = `rgb(${colors[s.colorIdx % colors.length]})`;
+            ctx.globalAlpha = clamp01(drawAlpha);
+            cfg.draw(ctx, s.size);
+            ctx.restore();
+          }
+
+          // 2. Drifting airborne petals / leaves
+          const extraWind = breezeGust * 26;
+          for (let idx = 0; idx < particles.length; idx++) {
+            const p = particles[idx];
+            const flip = 0.35 + 0.65 * Math.abs(Math.cos(nowSec * p.flipSpd + p.flipPh));
+            if (dt > 0) {
+              const prevY = p.y;
+              const swayX = Math.sin(nowSec * p.swaySpd + p.swayPh) * 13;
+              const curVx = p.vx + swayX + extraWind;
+              p.x += curVx * dt;
+              p.y += p.vy * dt;
+              p.rot += (p.rotSpeed + breezeGust * 1.2) * dt;
+              if (p.x > W + 12) p.x = -10;
+              if (p.x < -12) p.x = W + 10;
+
+              const lx = Math.round(p.x - ledge.x);
+              if (lx > 18 && lx < n - 18) {
+                const surfY = ledge.y + cornerY[lx] - moundH[lx];
+                if (prevY < surfY && p.y >= surfY) {
+                  const targetMax = Math.round(cfg.maxSettled * Math.pow(presence, 1.15));
+                  if (presence > 0.18 && targetMax > 0) {
+                    // Gently build up soft mound at impact site
+                    for (let d = -8; d <= 8; d++) {
+                      const mi = lx + d;
+                      if (mi >= 18 && mi < n - 18) {
+                        const edgeFade = clamp01((Math.min(mi, n - 1 - mi) - 18) / 26);
+                        const cap = cfg.maxMound * edgeFade * presence;
+                        const nextH = Math.min(cap, moundH[mi] + 0.18 * Math.exp(-(d * d) / 18));
+                        if (nextH > moundH[mi]) {
+                          moundH[mi] = nextH;
+                          moundDirty = true;
+                        }
+                      }
+                    }
+
+                    const slideX = Math.max(-8, Math.min(8, curVx * 0.22));
+                    const finalLx = Math.max(18, Math.min(n - 19, Math.round(lx + slideX)));
+                    const finalY = ledge.y + cornerY[finalLx] - moundH[finalLx] - rnd() * 0.9;
+                    const nearestFlatRot = Math.round(p.rot / Math.PI) * Math.PI + (rnd() - 0.5) * 0.65;
+
+                    const restingList = settled.filter((s) => s.state === 'resting');
+                    if (restingList.length >= targetMax && restingList[0]) {
+                      restingList[0].state = 'fading';
+                      restingList[0].t = 0;
+                      restingList[0].dur = 0.85;
+                    }
+
+                    settled.push({
+                      state: 'landing',
+                      x: p.x,
+                      y: surfY - 0.5,
+                      startX: p.x,
+                      startY: surfY - 0.5,
+                      targetX: ledge.x + finalLx,
+                      targetY: finalY,
+                      rot: p.rot,
+                      startRot: p.rot,
+                      targetRot: nearestFlatRot,
+                      scaleY: flip,
+                      startScaleY: flip,
+                      targetScaleY: 0.48 + rnd() * 0.26,
+                      size: p.size,
+                      colorIdx: p.colorIdx,
+                      alpha: Math.min(0.95, p.alpha + 0.15),
+                      t: 0,
+                      dur: 0.42 + rnd() * 0.18,
+                      vx: 0,
+                      vy: 0,
+                      rotSpeed: 0,
+                    });
+                  }
+                  spawnParticle(p, true);
+                  continue;
+                }
+              }
+              if (p.y > H + 10) spawnParticle(p, true);
+            }
+
+            const densityVis = clamp01((presence * particles.length - idx) * 0.5 + 0.1);
+            const edgeFade = clamp01(p.y / 22) * (p.y > ledge.y + 4 ? clamp01(1 - (p.y - (ledge.y + 4)) / 18) : 1);
+            const a = p.alpha * densityVis * edgeFade;
+            if (a < 0.015) continue;
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.scale(1, flip);
+            ctx.fillStyle = `rgb(${colors[p.colorIdx % colors.length]})`;
+            ctx.globalAlpha = clamp01(a);
+            cfg.draw(ctx, p.size);
+            ctx.restore();
+          }
+        },
+      };
+    }
+
+    // 3. RAIN & PHYSICAL WATER POOLING (Spring Rain, Summer Storm)
+    // Real 1D shallow-water pooling on the composer top ledge:
+    // - Raindrops accumulate a translucent glossy puddle ridge (heightmap + surface tension meniscus)
+    // - Impacts excite traveling 1D wave ripples along the water surface + micro splashes
+    // - Heavy pooling forms hanging surface-tension droplets along the rim that occasionally drip down
+    // - Typing gradually eases the rain and smoothly evaporates the pooled water
+    function createRainEngine(presetId) {
+      const heavy = presetId === 'summer-storm';
+      const rnd = mulberry32(heavy ? 313 : 197);
+      const drops = [];
+      const ripples = [];
+      const splashes = [];
+      const hangs = []; // hanging surface-tension droplets along bottom of water rim
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      // 1D water simulation grid (sampled every 4px for smooth & cheap wave propagation)
+      const STEP = 4;
+      let gridN = 0;
+      let poolH = new Float32Array(0); // base water thickness (0 .. maxPool)
+      let waveY = new Float32Array(0); // dynamic surface ripple displacement
+      let waveV = new Float32Array(0); // wave vertical velocity
+      const maxPool = heavy ? 5.6 : 4.8;
+      const windAngle = heavy ? -0.22 : -0.13;
+
+      function spawnDrop(d, fromTop) {
+        const depth = 0.55 + rnd() * 0.45;
+        d.depth = depth;
+        d.x = rnd() * (W + 40) - 20;
+        d.y = fromTop ? -12 - rnd() * 26 : rnd() * Math.max(1, ledge.y);
+        d.vy = ((heavy ? 178 : 108) + rnd() * (heavy ? 80 : 46)) * (0.72 + 0.35 * depth);
+        d.len = ((heavy ? 12 : 9) + rnd() * (heavy ? 9 : 7)) * depth;
+        d.a = ((heavy ? 0.34 : 0.28) + rnd() * 0.32) * (0.62 + 0.38 * depth);
+        return d;
+      }
+
+      function initWaterGrid(n) {
+        gridN = Math.max(8, Math.ceil(n / STEP));
+        poolH = new Float32Array(gridN);
+        waveY = new Float32Array(gridN);
+        waveV = new Float32Array(gridN);
+        for (let g = 0; g < gridN; g++) {
+          const px = g * STEP;
+          const fade = clamp01((Math.min(px, n - 1 - px) - 18) / 24);
+          poolH[g] = (heavy ? 1.2 : 0.75) * fade;
+        }
+        hangs.length = 0;
+        const hangCount = heavy ? 9 : 7;
+        if (n > 60) {
+          for (let i = 0; i < hangCount; i++) {
+            hangs.push({
+              lx: 28 + Math.floor(rnd() * (n - 56)),
+              size: 0.7 + rnd() * (heavy ? 1.5 : 1.0),
+              maxSize: heavy ? 2.3 : 1.6,
+              dripping: false,
+              dropY: 0,
+              vy: 0,
+            });
+          }
+        }
+      }
+
+      function exciteWater(lx, strength, presence) {
+        const g = Math.floor(lx / STEP);
+        if (g <= 2 || g >= gridN - 3) return;
+        // Add pooled water height with smooth Gaussian spread (fast, visible accumulation like official snow)
+        const n = cornerY.length;
+        for (let d = -5; d <= 5; d++) {
+          const gi = g + d;
+          if (gi > 1 && gi < gridN - 2) {
+            const px = gi * STEP;
+            const fade = clamp01((Math.min(px, n - 1 - px) - 18) / 24);
+            const cap = maxPool * fade * presence;
+            const add = (heavy ? 0.56 : 0.48) * strength * Math.exp(-(d * d) / 7.2);
+            poolH[gi] = Math.min(cap, poolH[gi] + add);
+          }
+        }
+        // Inject 1D surface ripple impulse
+        waveV[g] -= (heavy ? 26 : 19) * strength;
+        if (g > 2) waveV[g - 1] += 8 * strength;
+        if (g < gridN - 3) waveV[g + 1] += 8 * strength;
+
+        // Occasionally nourish a nearby hanging droplet
+        if (presence > 0.35 && hangs.length < (heavy ? 12 : 9) && rnd() < (heavy ? 0.3 : 0.26)) {
+          hangs.push({
+            lx: Math.max(24, Math.min(n - 24, lx)),
+            size: 0.3,
+            maxSize: (heavy ? 1.9 : 1.55) + rnd() * 0.65,
+            dripping: false,
+            dropY: 0,
+            vy: 0,
+          });
+        }
+      }
+
+      function spawnImpact(x, y, splashCount, boost = 1) {
+        if (ripples.length < 40) {
+          ripples.push({
+            x,
+            y,
+            r: 1.0,
+            maxR: (heavy ? 8.0 : 5.8) * boost,
+            life: 0,
+            max: 0.38 + rnd() * 0.16,
+          });
+        }
+        for (let i = 0; i < splashCount && splashes.length < 100; i++) {
+          splashes.push({
+            x,
+            y,
+            vx: (rnd() - 0.5) * 34 * boost,
+            vy: -(14 + rnd() * 24) * boost,
+            r: 0.6 + rnd() * 0.75,
+            life: 0,
+            max: 0.34 + rnd() * 0.26,
+          });
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            initWaterGrid(n);
+          }
+          const target = heavy ? 34 : 28;
+          if (drops.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < target; i++) drops.push(spawnDrop({}, false));
+          }
+        },
+        triggerType() {
+          // Gentle surface tremor on the pooled water
+          if (gridN > 10) {
+            const g = 4 + Math.floor(rnd() * (gridN - 8));
+            waveV[g] -= 12;
+          }
+        },
+        triggerSend() {
+          // Shake the whole puddle into shimmering waves & splashes, thinning water layer
+          const n = cornerY.length;
+          if (gridN <= 10 || n <= 44) return;
+          for (let g = 2; g < gridN - 2; g++) {
+            poolH[g] *= 0.25;
+            waveV[g] += (rnd() - 0.5) * 38;
+          }
+          for (const h of hangs) {
+            if (!h.dripping) {
+              h.dripping = true;
+              h.vy = 18 + rnd() * 24;
+            }
+          }
+          for (let i = 0; i < 9; i++) {
+            const lx = 22 + Math.floor(rnd() * (n - 44));
+            spawnImpact(ledge.x + lx, ledge.y + cornerY[lx], 2, 1.18);
+          }
+        },
+        hasActiveBurst() {
+          return splashes.length > 0 || ripples.length > 0 || hangs.some((h) => h.dripping);
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32 || gridN <= 6) return;
+
+          const pal = heavy
+            ? themeMode === 'light'
+              ? {
+                  drop: '56,122,196', bead: '72,138,210',
+                  poolTop: 'rgba(136,194,248,0.72)', poolBot: 'rgba(66,134,208,0.48)',
+                  highlight: 'rgba(255,255,255,0.68)',
+                }
+              : {
+                  drop: '176,220,255', bead: '204,234,255',
+                  poolTop: 'rgba(196,232,255,0.62)', poolBot: 'rgba(116,184,246,0.34)',
+                  highlight: 'rgba(240,250,255,0.75)',
+                }
+            : themeMode === 'light'
+              ? {
+                  drop: '52,148,142', bead: '68,168,158',
+                  poolTop: 'rgba(128,212,202,0.66)', poolBot: 'rgba(56,158,148,0.4)',
+                  highlight: 'rgba(255,255,255,0.66)',
+                }
+              : {
+                  drop: '176,242,232', bead: '206,250,242',
+                  poolTop: 'rgba(198,248,240,0.58)', poolBot: 'rgba(116,214,202,0.3)',
+                  highlight: 'rgba(240,255,252,0.72)',
+                };
+
+          // 1. Step 1D shallow-water wave & evaporation simulation
+          if (dt > 0) {
+            const subDt = Math.min(0.025, dt);
+            for (let g = 2; g < gridN - 2; g++) {
+              const px = g * STEP;
+              const fade = clamp01((Math.min(px, n - 1 - px) - 18) / 24);
+              // Water gently spreads horizontally (surface tension leveling) + evaporates when typing
+              const avgH = (poolH[g - 1] + poolH[g] * 2 + poolH[g + 1]) * 0.25;
+              poolH[g] = lerp(poolH[g], avgH, Math.min(1, subDt * 3.5));
+              const cap = maxPool * fade * presence;
+              if (poolH[g] > cap) {
+                poolH[g] = lerp(poolH[g], cap, Math.min(1, subDt * 2.0));
+              }
+              // Spring-coupled 1D wave propagation
+              const lap = waveY[g - 1] + waveY[g + 1] - 2 * waveY[g];
+              waveV[g] += (lap * 110 - waveY[g] * 28) * subDt;
+              waveV[g] *= Math.pow(0.08, subDt);
+            }
+            for (let g = 2; g < gridN - 2; g++) {
+              waveY[g] = Math.max(-2.4, Math.min(2.4, waveY[g] + waveV[g] * subDt));
+            }
+          }
+
+          // 2. Render translucent pooled water ridge with glossy meniscus highlight
+          if (presence > 0.05) {
+            ctx.beginPath();
+            ctx.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.8);
+            for (let g = 4; g < gridN - 4; g++) {
+              const px = Math.min(n - 18, g * STEP);
+              const hVal = Math.max(0, poolH[g] + waveY[g] * clamp01(poolH[g] / 1.2));
+              ctx.lineTo(ledge.x + px, ledge.y + cornerY[px] - hVal);
+            }
+            for (let g = gridN - 5; g >= 4; g--) {
+              const px = Math.min(n - 18, g * STEP);
+              ctx.lineTo(ledge.x + px, ledge.y + cornerY[px] + 0.8);
+            }
+            ctx.closePath();
+
+            const pg = ctx.createLinearGradient(0, ledge.y - maxPool - 1, 0, ledge.y + 2);
+            pg.addColorStop(0, pal.poolTop);
+            pg.addColorStop(1, pal.poolBot);
+            ctx.globalAlpha = clamp01(0.15 + 0.85 * presence);
+            ctx.fillStyle = pg;
+            ctx.fill();
+
+            // Glossy top meniscus highlight curve
+            ctx.beginPath();
+            for (let g = 5; g < gridN - 5; g++) {
+              const px = Math.min(n - 18, g * STEP);
+              const hVal = Math.max(0, poolH[g] + waveY[g] * clamp01(poolH[g] / 1.2));
+              const wy = ledge.y + cornerY[px] - hVal + 0.45;
+              if (g === 5) ctx.moveTo(ledge.x + px, wy);
+              else ctx.lineTo(ledge.x + px, wy);
+            }
+            ctx.strokeStyle = pal.highlight;
+            ctx.lineWidth = 0.85;
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+
+          // 3. Hanging surface-tension droplets along water rim (occasionally drip when heavy)
+          for (let i = hangs.length - 1; i >= 0; i--) {
+            const h = hangs[i];
+            if (h.lx < 20 || h.lx >= n - 20) {
+              hangs.splice(i, 1);
+              continue;
+            }
+            const gIdx = Math.min(gridN - 1, Math.max(0, Math.floor(h.lx / STEP)));
+            const localPool = poolH[gIdx] || 0;
+
+            if (dt > 0) {
+              if (h.dripping) {
+                h.vy += 120 * dt;
+                h.dropY += h.vy * dt;
+                if (h.dropY > 24) {
+                  hangs.splice(i, 1);
+                  continue;
+                }
+              } else if (presence < 0.2 || localPool < 0.4) {
+                h.size -= dt * 1.4;
+                if (h.size <= 0.05) {
+                  hangs.splice(i, 1);
+                  continue;
+                }
+              } else {
+                h.size = lerp(h.size, Math.min(h.maxSize, localPool * 0.55), Math.min(1, dt * 2.1));
+                if (h.size > (heavy ? 1.85 : 1.55) && rnd() < dt * (heavy ? 0.24 : 0.14)) {
+                  h.dripping = true;
+                  h.vy = 10;
+                }
+              }
+            }
+
+            const bx = ledge.x + h.lx;
+            const by = ledge.y + cornerY[h.lx] + 0.8 + h.dropY;
+            const dropAlpha = h.dripping ? clamp01(1 - h.dropY / 24) * 0.78 : clamp01(h.size / 1.2) * 0.72 * presence;
+            if (dropAlpha < 0.02) continue;
+
+            ctx.fillStyle = `rgba(${pal.bead},${dropAlpha})`;
+            ctx.beginPath();
+            ctx.ellipse(bx, by + h.size * 0.6, h.size * 0.75, h.size * (h.dripping ? 1.35 : 0.95), 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(255,255,255,${dropAlpha * 0.95})`;
+            ctx.beginPath();
+            ctx.arc(bx - h.size * 0.2, by + h.size * 0.45, Math.max(0.3, h.size * 0.22), 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 4. Rain streaks (feathered gradient tail + tiny luminous droplet head, zero stiff needle look)
+          ctx.lineCap = 'round';
+          for (let idx = 0; idx < drops.length; idx++) {
+            const d = drops[idx];
+            const activeVis = clamp01((presence * drops.length - idx) * 0.55 + 0.08);
+            if (dt > 0) {
+              const prevY = d.y;
+              d.y += d.vy * dt;
+              d.x += d.vy * windAngle * dt;
+              const lx = Math.round(d.x - ledge.x);
+              if (lx > 16 && lx < n - 16) {
+                const gIdx = Math.min(gridN - 1, Math.max(0, Math.floor(lx / STEP)));
+                const surfY = ledge.y + cornerY[lx] - (poolH[gIdx] || 0);
+                if (prevY < surfY && d.y >= surfY) {
+                  if (activeVis > 0.2) {
+                    exciteWater(lx, activeVis, presence);
+                    spawnImpact(d.x, surfY, heavy ? 2 : 1, (heavy ? 0.9 : 0.68) * activeVis);
+                  }
+                  spawnDrop(d, true);
+                  continue;
+                }
+              }
+              if (d.y > H + 12) spawnDrop(d, true);
+            }
+            const fade = clamp01(d.y / 24) * (d.y > ledge.y + 4 ? clamp01(1 - (d.y - (ledge.y + 4)) / 18) : 1);
+            const a = d.a * activeVis * fade;
+            if (a < 0.015) continue;
+            const tailX = d.x - d.len * windAngle;
+            const tailY = d.y - d.len;
+            const rg = ctx.createLinearGradient(tailX, tailY, d.x, d.y);
+            rg.addColorStop(0, `rgba(${pal.drop},0)`);
+            rg.addColorStop(0.55, `rgba(${pal.drop},${a * 0.45})`);
+            rg.addColorStop(1, `rgba(${pal.bead},${clamp01(a * 0.95)})`);
+            ctx.strokeStyle = rg;
+            ctx.lineWidth = (heavy ? 0.95 : 0.78) * (0.65 + 0.4 * (d.depth || 0.8));
+            ctx.beginPath();
+            ctx.moveTo(tailX, tailY);
+            ctx.lineTo(d.x, d.y);
+            ctx.stroke();
+
+            // Tiny water-bead tip glint on closer droplets
+            if ((d.depth || 0.8) > 0.72) {
+              ctx.fillStyle = `rgba(255,255,255,${clamp01(a * 0.75)})`;
+              ctx.beginPath();
+              ctx.arc(d.x, d.y, 0.55, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.globalAlpha = 1;
+
+          // 5. Impact ripples on water surface
+          ctx.strokeStyle = `rgb(${pal.bead})`;
+          ctx.lineWidth = 0.75;
+          for (let i = ripples.length - 1; i >= 0; i--) {
+            const rp = ripples[i];
+            rp.life += dt;
+            if (rp.life >= rp.max) {
+              ripples.splice(i, 1);
+              continue;
+            }
+            const k = easeOutCubic(rp.life / rp.max);
+            const rx = lerp(1.0, rp.maxR, k);
+            const ry = rx * 0.3;
+            ctx.globalAlpha = clamp01((1 - rp.life / rp.max) * 0.58);
+            ctx.beginPath();
+            ctx.ellipse(rp.x, rp.y, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // 6. Micro splashes
+          ctx.fillStyle = `rgb(${pal.bead})`;
+          for (let i = splashes.length - 1; i >= 0; i--) {
+            const s = splashes[i];
+            s.life += dt;
+            if (s.life >= s.max) {
+              splashes.splice(i, 1);
+              continue;
+            }
+            s.vy += 110 * dt;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            ctx.globalAlpha = clamp01((1 - s.life / s.max) * 0.75);
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        },
+      };
+    }
+
+    // 4. DANDELION FLUFF
+    // Smooth landing: softly decelerates into perched pose with gentle stem recoil.
+    // Typing fade-out: perched seeds unhook one by one and drift peacefully up-right on the breeze.
+    function createDandelionEngine() {
+      const rnd = mulberry32(409);
+      const seeds = [];
+      const perched = []; // state: 'landing' | 'resting' | 'lifting'
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let breeze = 0;
+
+      function spawnSeed(s, fromSide) {
+        s.x = fromSide ? -10 - rnd() * 24 : rnd() * W;
+        s.y = fromSide ? 18 + rnd() * Math.max(20, ledge.y - 16) : 10 + rnd() * Math.max(10, ledge.y - 8);
+        s.vx = 8 + rnd() * 13;
+        s.vy = -1.5 + rnd() * 5.5;
+        s.size = 3.2 + rnd() * 2.3;
+        s.ph = rnd() * Math.PI * 2;
+        s.spd = 0.7 + rnd() * 1.1;
+        s.a = 0.45 + rnd() * 0.4;
+        return s;
+      }
+
+      function seedPerched() {
+        perched.length = 0;
+        const n = cornerY.length;
+        if (n <= 48) return;
+        for (let i = 0; i < 10; i++) {
+          const lx = 24 + Math.floor(rnd() * (n - 48));
+          const size = 3.0 + rnd() * 1.9;
+          const x = ledge.x + lx;
+          const y = ledge.y + cornerY[lx] - size * 0.85;
+          perched.push({
+            state: 'resting',
+            x, y, startX: x, startY: y, targetX: x, targetY: y,
+            size,
+            tilt: (rnd() - 0.5) * 0.48,
+            startTilt: 0,
+            targetTilt: (rnd() - 0.5) * 0.48,
+            ph: rnd() * Math.PI * 2,
+            t: 1,
+            dur: 0.45,
+            vx: 0,
+            vy: 0,
+          });
+        }
+      }
+
+      function releaseSeed(p, strong) {
+        p.state = 'lifting';
+        p.t = 0;
+        p.dur = strong ? 1.15 + rnd() * 0.6 : 1.05 + rnd() * 0.55;
+        p.vx = (strong ? 26 : 14) + rnd() * (strong ? 44 : 22);
+        p.vy = -(strong ? 12 + rnd() * 22 : 6 + rnd() * 12);
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            seedPerched();
+          }
+          if (seeds.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 15; i++) seeds.push(spawnSeed({}, false));
+          }
+        },
+        triggerType() {
+          breeze = Math.min(1, breeze + 0.35);
+          const resting = perched.filter((p) => p.state === 'resting');
+          if (resting.length > 3 && rnd() < 0.55) {
+            releaseSeed(resting[Math.floor(rnd() * resting.length)], false);
+          }
+        },
+        triggerSend() {
+          breeze = 1.5;
+          for (const p of perched) {
+            if (p.state !== 'lifting') releaseSeed(p, true);
+          }
+        },
+        hasActiveBurst() {
+          return breeze > 0.05 || perched.some((p) => p.state !== 'resting');
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+          const rgb = themeMode === 'light' ? '106,154,88' : '242,250,236';
+          ctx.strokeStyle = `rgb(${rgb})`;
+          ctx.fillStyle = `rgb(${rgb})`;
+
+          if (dt > 0) {
+            breeze = Math.max(0, breeze - dt * 1.2);
+            const targetCount = Math.round(10 * presence);
+            const resting = perched.filter((p) => p.state === 'resting' || p.state === 'landing');
+            if (resting.length > targetCount) {
+              releaseSeed(resting[0], false);
+            }
+          }
+
+          // Perched / landing / lifting fluff
+          for (let i = perched.length - 1; i >= 0; i--) {
+            const p = perched[i];
+            if (dt > 0) {
+              if (p.state === 'landing') {
+                p.t += dt / p.dur;
+                const k = easeOutCubic(p.t);
+                p.x = lerp(p.startX, p.targetX, k);
+                p.y = lerp(p.startY, p.targetY, k);
+                p.tilt = lerp(p.startTilt, p.targetTilt, k);
+                if (p.t >= 1) p.state = 'resting';
+              } else if (p.state === 'lifting') {
+                p.t += dt / p.dur;
+                if (p.t >= 1) {
+                  perched.splice(i, 1);
+                  continue;
+                }
+                p.vx += 8 * dt;
+                p.vy -= 5 * dt;
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.tilt += 0.55 * dt;
+              }
+            }
+            const sway = p.state === 'resting' ? Math.sin(nowSec * 1.4 + p.ph) * (0.14 + breeze * 0.2) : 0;
+            const a = p.state === 'lifting' ? (1 - easeOutCubic(p.t)) * 0.82 : 0.72;
+            if (a < 0.015) continue;
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.tilt + sway);
+            ctx.globalAlpha = clamp01(a);
+            drawDandelionSeed(ctx, p.size, a);
+            ctx.restore();
+          }
+
+          // Floating fluff
+          for (let idx = 0; idx < seeds.length; idx++) {
+            const s = seeds[idx];
+            if (dt > 0) {
+              s.x += (s.vx + breeze * 22) * dt;
+              s.y += (s.vy + Math.sin(nowSec * s.spd + s.ph) * 8) * dt;
+              const lx = Math.round(s.x - ledge.x);
+              if (lx > 24 && lx < n - 24 && s.y >= ledge.y + cornerY[lx] - s.size * 0.85) {
+                const targetCount = Math.round(10 * presence);
+                if (presence > 0.25 && perched.filter((p) => p.state !== 'lifting').length < targetCount) {
+                  const ty = ledge.y + cornerY[lx] - s.size * 0.85;
+                  perched.push({
+                    state: 'landing',
+                    x: s.x,
+                    y: s.y,
+                    startX: s.x,
+                    startY: s.y,
+                    targetX: Math.min(ledge.x + n - 24, s.x + 6),
+                    targetY: ty,
+                    size: s.size * 0.92,
+                    tilt: 0.24,
+                    startTilt: 0.24,
+                    targetTilt: (rnd() - 0.5) * 0.45,
+                    ph: rnd() * Math.PI * 2,
+                    t: 0,
+                    dur: 0.5,
+                    vx: 0,
+                    vy: 0,
+                  });
+                }
+                spawnSeed(s, true);
+                continue;
+              }
+              if (s.x > W + 14 || s.y < -12 || s.y > ledge.y + 8) spawnSeed(s, true);
+            }
+            const densityVis = clamp01((presence * seeds.length - idx) * 0.5 + 0.1);
+            const fade = clamp01(s.y / 18) * clamp01((W - s.x) / 22) * clamp01(s.x / 22);
+            const a = s.a * densityVis * fade;
+            if (a < 0.015) continue;
+            ctx.save();
+            ctx.translate(s.x, s.y);
+            ctx.rotate(0.22 + Math.sin(nowSec * s.spd + s.ph) * 0.22);
+            ctx.globalAlpha = clamp01(a);
+            drawDandelionSeed(ctx, s.size, a);
+            ctx.restore();
+          }
+          ctx.globalAlpha = 1;
+        },
+      };
+    }
+
+    // 5. SUMMER FIREFLIES (Dark) / SUNLIT BOKEH (Light)
+    // Living summer grass ridge along top edge; fireflies periodically land & perch on grass tips (gently bending them),
+    // then lift off shyly when typing progresses.
+    function createFireflyEngine() {
+      const rnd = mulberry32(701);
+      const flies = [];
+      const blades = [];
+      const bursts = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+
+      const MAX_SPD = 38;
+      const MARGIN_X = 18;
+      const MARGIN_TOP = 12;
+      const MARGIN_BOT = 6;
+
+      function getBounds() {
+        const minX = MARGIN_X + 4;
+        const maxX = Math.max(minX, W - MARGIN_X - 4);
+        const minY = MARGIN_TOP + 2;
+        const maxY = Math.max(minY, ledge.y - 12);
+        return { minX, maxX, minY, maxY, usableW: Math.max(1, maxX - minX) };
+      }
+
+      function pickTarget(f) {
+        const { minX, maxX, minY, maxY, usableW } = getBounds();
+        const homeX = minX + f.homeU * usableW;
+        const roamSpan = Math.min(110, usableW * 0.22);
+        const loX = Math.max(minX, homeX - roamSpan);
+        const hiX = Math.min(maxX, homeX + roamSpan);
+        f.tx = loX + rnd() * Math.max(1, hiX - loX);
+        f.ty = minY + rnd() * Math.max(1, maxY - minY);
+        f.wanderTimer = 3.2 + rnd() * 4.5;
+      }
+
+      function assignHomeBands() {
+        const count = flies.length;
+        if (count === 0) return;
+        const slots = [];
+        for (let i = 0; i < count; i++) slots.push(i);
+        for (let i = count - 1; i > 0; i--) {
+          const j = Math.floor(rnd() * (i + 1));
+          const tmp = slots[i];
+          slots[i] = slots[j];
+          slots[j] = tmp;
+        }
+        for (let i = 0; i < count; i++) {
+          flies[i].homeU = clamp01((slots[i] + 0.15 + rnd() * 0.7) / count);
+        }
+      }
+
+      function clampSpeed(f) {
+        const spd = Math.hypot(f.vx, f.vy);
+        if (spd > MAX_SPD) {
+          const k = MAX_SPD / spd;
+          f.vx *= k;
+          f.vy *= k;
+        }
+      }
+
+      function spawnFly(f) {
+        f.x = MARGIN_X + rnd() * Math.max(10, W - MARGIN_X * 2);
+        f.y = MARGIN_TOP + 2 + rnd() * Math.max(12, ledge.y - 18);
+        f.vx = (rnd() - 0.5) * 12;
+        f.vy = (rnd() - 0.5) * 7;
+        f.homeU = rnd();
+        f.tx = f.x;
+        f.ty = f.y;
+        f.wanderTimer = 0;
+        f.r = 1.15 + rnd() * 1.05;
+        f.ph = rnd() * Math.PI * 2;
+        f.blinkSpd = 1.1 + rnd() * 1.6;
+        f.warm = rnd() < 0.55;
+        f.perchBlade = -1;
+        f.perchTimer = 0;
+        f.trail = [];
+        return f;
+      }
+
+      function drawFirefly(ctx, x, y, r, pulse, rgb, trail, isLight) {
+        if (pulse < 0.02) return;
+        // 1. Whisper-thin bioluminescent flight trail (dark mode only, when moving)
+        if (!isLight && trail && trail.length > 1) {
+          const tail = trail[0];
+          const distSq = (x - tail.x) * (x - tail.x) + (y - tail.y) * (y - tail.y);
+          if (distSq > 2.2) {
+            const tg = ctx.createLinearGradient(tail.x, tail.y, x, y);
+            tg.addColorStop(0, `rgba(${rgb},0)`);
+            tg.addColorStop(1, `rgba(${rgb},${pulse * 0.34})`);
+            ctx.strokeStyle = tg;
+            ctx.lineWidth = Math.max(0.55, r * 0.42);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(tail.x, tail.y);
+            for (let j = 1; j < trail.length; j++) ctx.lineTo(trail[j].x, trail[j].y);
+            ctx.stroke();
+          }
+        }
+
+        // 2. Tight, exponential-falloff aura (crisp & clean, zero big muddy cotton-balls)
+        const haloR = r * (isLight ? 3.5 : 3.1);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+        g.addColorStop(0, `rgba(${rgb},${pulse * (isLight ? 0.48 : 0.78)})`);
+        g.addColorStop(0.24, `rgba(${rgb},${pulse * (isLight ? 0.22 : 0.26)})`);
+        g.addColorStop(0.56, `rgba(${rgb},${pulse * (isLight ? 0.06 : 0.06)})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Pinpoint incandescent bioluminescent core
+        if (!isLight) {
+          ctx.fillStyle = `rgba(252,255,228,${clamp01(pulse * 1.05)})`;
+          ctx.beginPath();
+          ctx.arc(x, y, Math.max(0.62, r * 0.48), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function seedBlades() {
+        blades.length = 0;
+        const n = cornerY.length;
+        if (n <= 64) return;
+        // Organic clustered grass tufts with breathing negative space between clusters
+        const tuftCount = Math.max(4, Math.min(7, Math.round(n / 112)));
+        const usable = n - 64;
+        for (let t = 0; t < tuftCount; t++) {
+          const baseU = (t + 0.5) / tuftCount + (rnd() - 0.5) * (0.42 / tuftCount);
+          const centerLx = Math.round(32 + clamp01(baseU) * usable);
+          const edgeFade = clamp01((Math.min(centerLx, n - 1 - centerLx) - 20) / 30);
+          const tuftSize = 4 + Math.floor(rnd() * 3); // 4~6 blades per tuft
+
+          for (let k = 0; k < tuftSize; k++) {
+            const rel = tuftSize === 1 ? 0 : (k / (tuftSize - 1)) * 2 - 1; // -1 .. +1
+            const lx = Math.max(22, Math.min(n - 22, Math.round(centerLx + rel * (6 + rnd() * 5) + (rnd() - 0.5) * 3)));
+            const isBack = k % 2 === 1;
+            const isTallPlume = !isBack && k === Math.floor(tuftSize / 2) && rnd() < 0.68;
+            const hBase = isTallPlume
+              ? 12.5 + rnd() * 5.0
+              : isBack
+                ? 5.0 + rnd() * 4.5
+                : 7.5 + rnd() * 6.0;
+            const leanDir = rel * (5.5 + rnd() * 5.0) + (rnd() - 0.5) * 3.0;
+            blades.push({
+              lx,
+              h: hBase * (0.5 + 0.5 * edgeFade),
+              w: isTallPlume ? 1.15 : isBack ? 1.1 + rnd() * 0.45 : 1.35 + rnd() * 0.65,
+              lean: leanDir,
+              arch: (rnd() - 0.5) * 2.2,
+              layer: isBack ? 0 : 1,
+              plume: isTallPlume,
+              ph: rnd() * Math.PI * 2,
+              bend: 0,
+              tipX: 0,
+              tipY: 0,
+            });
+          }
+        }
+        // Draw back layer first, then foreground blades
+        blades.sort((a, b) => a.layer - b.layer);
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            seedBlades();
+            for (const f of flies) f.perchBlade = -1;
+          }
+          if (flies.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 18; i++) flies.push(spawnFly({}));
+            assignHomeBands();
+            for (const f of flies) pickTarget(f);
+          } else if (W > 0 && H > 0) {
+            const maxX = Math.max(MARGIN_X, W - MARGIN_X);
+            const maxY = Math.max(MARGIN_TOP, ledge.y - MARGIN_BOT);
+            for (const f of flies) {
+              if (f.x < MARGIN_X || f.x > maxX || f.y < MARGIN_TOP || f.y > maxY) {
+                f.x = Math.max(MARGIN_X, Math.min(maxX, f.x));
+                f.y = Math.max(MARGIN_TOP, Math.min(maxY, f.y));
+                pickTarget(f);
+              } else if (f.tx < MARGIN_X || f.tx > maxX || f.ty < MARGIN_TOP || f.ty > maxY) {
+                pickTarget(f);
+              }
+            }
+          }
+        },
+        triggerType() {
+          // Perched fireflies gently lift off from grass tips; flying ones scatter organically without corner-pinning
+          for (const f of flies) {
+            if (f.perchBlade >= 0) {
+              f.perchBlade = -1;
+              f.vy = -(7 + rnd() * 9);
+              f.vx = (rnd() - 0.5) * 16;
+              pickTarget(f);
+            } else if (rnd() < 0.25) {
+              const ang = rnd() * Math.PI * 2;
+              const kick = 4 + rnd() * 6;
+              f.vx += Math.cos(ang) * kick;
+              f.vy += Math.sin(ang) * kick - 1.6;
+              clampSpeed(f);
+            }
+          }
+        },
+        triggerSend() {
+          for (const f of flies) {
+            f.perchBlade = -1;
+            pickTarget(f);
+          }
+          const n = cornerY.length;
+          if (n <= 48) return;
+          const count = 10;
+          for (let i = 0; i < count && bursts.length < 40; i++) {
+            // Evenly staggered across the composer width so bursts never clump into a muddy blob
+            const lx = Math.round(24 + ((i + 0.2 + rnd() * 0.6) / count) * (n - 48));
+            const sx = ledge.x + lx;
+            const sy = ledge.y + cornerY[lx] - 3 - rnd() * 6;
+            bursts.push({
+              x: sx,
+              y: sy,
+              vx: (rnd() - 0.5) * 26,
+              vy: -(22 + rnd() * 34),
+              r: 1.1 + rnd() * 0.95,
+              warm: rnd() < 0.58,
+              ph: rnd() * Math.PI * 2,
+              life: 0,
+              max: 1.15 + rnd() * 0.65,
+              trail: [{ x: sx, y: sy }],
+            });
+          }
+        },
+        hasActiveBurst() {
+          return bursts.length > 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+          const isLight = themeMode === 'light';
+
+          // 1. Update & draw refined botanical grass tufts (tapered silhouettes + depth layers + firefly rim-light)
+          if (presence > 0.05) {
+            for (let bi = 0; bi < blades.length; bi++) {
+              const b = blades[bi];
+              if (b.lx < 18 || b.lx >= n - 18) continue;
+              const hasPerch = flies.some((f) => f.perchBlade === bi);
+              if (dt > 0) b.bend = lerp(b.bend, hasPerch ? 2.8 : 0, Math.min(1, dt * 5));
+
+              const x = ledge.x + b.lx;
+              const y = ledge.y + cornerY[b.lx] + 0.8;
+              const windWave =
+                Math.sin(nowSec * 1.25 + b.lx * 0.018 + b.ph * 0.25) * 1.9 +
+                Math.sin(nowSec * 2.1 + b.ph) * 0.45;
+              const bh = b.h * (0.35 + 0.65 * presence);
+              const sway = windWave * (0.55 + 0.45 * (bh / 14));
+              const bendSign = b.lean >= 0 ? 1 : -1;
+              const tx = x + b.lean + sway + b.bend * 0.85 * bendSign;
+              const ty = y - bh + b.bend * 0.55;
+              const cpx = x + (b.lean + sway) * 0.36 + b.arch;
+              const cpy = y - bh * 0.56;
+              b.tipX = tx;
+              b.tipY = ty;
+
+              // Compute subtle rim-light intensity from nearest glowing firefly
+              let glowBoost = hasPerch ? 0.85 : 0;
+              if (!isLight && glowBoost < 0.85) {
+                for (let fi = 0; fi < flies.length; fi++) {
+                  const f = flies[fi];
+                  const d = Math.hypot(f.x - tx, f.y - ty);
+                  if (d < 28) {
+                    glowBoost = Math.max(glowBoost, (1 - d / 28) * 0.68);
+                  }
+                }
+              }
+
+              // Tapered botanical blade silhouette (wide grounded base -> razor-fine tip)
+              const hw = b.w * 0.5;
+              const grad = ctx.createLinearGradient(x, y, tx, ty);
+              if (isLight) {
+                if (b.layer === 0) {
+                  grad.addColorStop(0, `rgba(74,126,64,${0.32 * presence})`);
+                  grad.addColorStop(1, `rgba(116,172,94,${0.18 * presence})`);
+                } else {
+                  grad.addColorStop(0, `rgba(58,112,52,${0.54 * presence})`);
+                  grad.addColorStop(0.65, `rgba(92,154,78,${0.48 * presence})`);
+                  grad.addColorStop(1, `rgba(138,194,108,${0.36 * presence})`);
+                }
+              } else {
+                if (b.layer === 0) {
+                  grad.addColorStop(0, `rgba(38,68,54,${0.38 * presence})`);
+                  grad.addColorStop(1, `rgba(74,124,92,${0.2 * presence})`);
+                } else {
+                  grad.addColorStop(0, `rgba(42,82,62,${0.62 * presence})`);
+                  grad.addColorStop(0.6, `rgba(88,154,104,${0.46 * presence})`);
+                  grad.addColorStop(1, `rgba(146,214,138,${(0.38 + glowBoost * 0.34) * presence})`);
+                }
+              }
+
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.moveTo(x - hw, y);
+              ctx.quadraticCurveTo(cpx - hw * 0.42, cpy, tx, ty);
+              ctx.quadraticCurveTo(cpx + hw * 0.42, cpy, x + hw, y);
+              ctx.closePath();
+              ctx.fill();
+
+              // Delicate hairline rim-light along illuminated blade edge when firefly passes near
+              if (b.layer === 1 && glowBoost > 0.08) {
+                ctx.strokeStyle = `rgba(222,255,152,${glowBoost * 0.48 * presence})`;
+                ctx.lineWidth = 0.6;
+                ctx.beginPath();
+                ctx.moveTo(lerp(x, cpx, 0.45), lerp(y, cpy, 0.45));
+                ctx.quadraticCurveTo(cpx, cpy, tx, ty);
+                ctx.stroke();
+              }
+
+              // Miniature delicate foxtail/seed-head accents on occasional tall foreground stems
+              if (b.plume && bh > 8) {
+                const seedAlpha = (isLight ? 0.42 : 0.34 + glowBoost * 0.35) * presence;
+                ctx.fillStyle = isLight
+                  ? `rgba(118,168,86,${seedAlpha})`
+                  : `rgba(176,228,148,${seedAlpha})`;
+                for (let s = 0; s < 4; s++) {
+                  const u = 0.72 + s * 0.075;
+                  const omt = 1 - u;
+                  const sx = omt * omt * x + 2 * omt * u * cpx + u * u * tx;
+                  const sy = omt * omt * y + 2 * omt * u * cpy + u * u * ty;
+                  const side = s % 2 === 0 ? -1 : 1;
+                  ctx.beginPath();
+                  ctx.ellipse(sx + side * 0.9, sy, 0.65, 1.25, side * 0.38, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+            }
+          }
+
+          // 2. Fireflies (flying or perched on grass tips)
+          const shyLift = (1 - presence) * 14;
+          const usableW = Math.max(1, W - MARGIN_X * 2);
+          const minSep = Math.min(34, Math.max(18, usableW / 14));
+          const minSepSq = minSep * minSep;
+          for (let idx = 0; idx < flies.length; idx++) {
+            const f = flies[idx];
+            if (dt > 0) {
+              if (f.perchBlade >= 0) {
+                const b = blades[f.perchBlade];
+                f.perchTimer -= dt;
+                if (!b || presence < 0.45 || f.perchTimer <= 0) {
+                  f.perchBlade = -1;
+                  f.vy = -(7 + rnd() * 9);
+                  f.vx = (rnd() - 0.5) * 12;
+                  pickTarget(f);
+                } else {
+                  f.x = lerp(f.x, b.tipX, Math.min(1, dt * 8));
+                  f.y = lerp(f.y, b.tipY - 1, Math.min(1, dt * 8));
+                }
+              } else {
+                // Gentle roaming target within each firefly's overlapping home band
+                f.wanderTimer -= dt;
+                const tdx = f.tx - f.x;
+                const tdy = f.ty - f.y;
+                const tDist = Math.hypot(tdx, tdy);
+                if (f.wanderTimer <= 0 || tDist < 14) {
+                  pickTarget(f);
+                } else {
+                  const pull = Math.min(1, tDist / 50) * 18;
+                  f.vx += (tdx / tDist) * pull * dt;
+                  f.vy += (tdy / tDist) * pull * dt;
+                }
+
+                // Organic wandering drift + gentle damping
+                f.vx += (Math.sin(nowSec * 0.85 + f.ph) * 7 - f.vx * 1.15) * dt;
+                f.vy += (Math.cos(nowSec * 0.65 + f.ph * 1.37) * 4.5 - shyLift * 0.35 - f.vy * 1.15) * dt;
+
+                // Adaptive soft separation force to prevent fireflies from clumping together
+                for (let j = 0; j < flies.length; j++) {
+                  if (j === idx) continue;
+                  const o = flies[j];
+                  if (o.perchBlade >= 0) continue;
+                  const sx = f.x - o.x;
+                  const sy = f.y - o.y;
+                  const dSq = sx * sx + sy * sy;
+                  if (dSq < minSepSq) {
+                    const d = Math.sqrt(dSq);
+                    const nx = d > 0.01 ? sx / d : Math.cos(f.ph + idx);
+                    const ny = d > 0.01 ? sy / d : Math.sin(f.ph + idx);
+                    const push = (1 - d / minSep) * 28;
+                    f.vx += nx * push * dt;
+                    f.vy += ny * push * dt;
+                  }
+                }
+
+                clampSpeed(f);
+                f.x += f.vx * dt;
+                f.y += f.vy * dt;
+
+                // Bounce cleanly inside safe bounds so fireflies never pin to walls/corners
+                const minX = MARGIN_X;
+                const maxX = Math.max(minX, W - MARGIN_X);
+                const minY = MARGIN_TOP;
+                const maxY = Math.max(minY, ledge.y - MARGIN_BOT);
+                if (f.x < minX) {
+                  f.x = minX;
+                  f.vx = Math.abs(f.vx) * 0.45 + 4;
+                } else if (f.x > maxX) {
+                  f.x = maxX;
+                  f.vx = -Math.abs(f.vx) * 0.45 - 4;
+                }
+                if (f.y < minY) {
+                  f.y = minY;
+                  f.vy = Math.abs(f.vy) * 0.45 + 3;
+                } else if (f.y > maxY) {
+                  f.y = maxY;
+                  f.vy = -Math.abs(f.vy) * 0.45 - 3;
+                }
+
+                // Occasionally land on a nearby grass tip when calm
+                if (presence > 0.65 && f.y > ledge.y - 16 && blades.length > 0 && rnd() < dt * 0.35) {
+                  let best = -1;
+                  let bestD = 18;
+                  for (let bi = 0; bi < blades.length; bi++) {
+                    const dx = Math.abs(blades[bi].tipX - f.x);
+                    if (dx < bestD && !flies.some((o) => o.perchBlade === bi)) {
+                      bestD = dx;
+                      best = bi;
+                    }
+                  }
+                  if (best >= 0) {
+                    f.perchBlade = best;
+                    f.perchTimer = 2.5 + rnd() * 3.5;
+                  }
+                }
+                if (f.perchBlade < 0) {
+                  f.trail.push({ x: f.x, y: f.y });
+                  if (f.trail.length > 6) f.trail.shift();
+                } else if (f.trail.length > 0) {
+                  f.trail.shift();
+                }
+              }
+            }
+
+            const densityVis = clamp01((presence * flies.length - idx) * 0.45 + 0.08);
+            const pulse = (0.24 + 0.76 * Math.pow(0.5 + 0.5 * Math.sin(nowSec * f.blinkSpd + f.ph), 1.7)) * densityVis;
+            const rgb = isLight
+              ? f.warm ? '230,178,44' : '128,186,88'
+              : f.warm ? '224,255,134' : '168,244,174';
+            drawFirefly(ctx, f.x, f.y, f.r, pulse, rgb, f.trail, isLight);
+          }
+
+          // Send burst (crisp rising fireflies with delicate luminous trails)
+          for (let i = bursts.length - 1; i >= 0; i--) {
+            const b = bursts[i];
+            if (dt > 0) {
+              b.life += dt;
+              b.x += (b.vx + Math.sin(nowSec * 3.2 + b.ph) * 10) * dt;
+              b.y += b.vy * dt;
+              b.vx *= Math.pow(0.55, dt);
+              b.vy *= Math.pow(0.75, dt);
+              b.trail.push({ x: b.x, y: b.y });
+              if (b.trail.length > 6) b.trail.shift();
+            }
+            if (b.life >= b.max) {
+              bursts.splice(i, 1);
+              continue;
+            }
+            const progress = b.life / b.max;
+            const a = Math.pow(1 - progress, 1.25) * clamp01(b.life / 0.14);
+            const rgb = isLight ? '230,178,44' : b.warm ? '228,255,142' : '176,248,182';
+            drawFirefly(ctx, b.x, b.y, b.r * (0.75 + 0.25 * (1 - progress)), a, rgb, b.trail, isLight);
+          }
+        },
+      };
+    }
+
+    // 7. SUMMER BEACH TIDE (Refined: ebb-and-flow tide + wet-sand drying on typing, zero bubble overlap)
+    function createSummerTideEngine() {
+      const rnd = mulberry32(911);
+      const sandDots = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let ebbRetreat = 0; // typing pushes the tide gently back into ebb
+      let sendWaveT = -1; // sending rolls a smooth surge-and-recede wave wash (0..1)
+      let wetSand = 0.6;  // lingering wet-sand sheen after a wave recedes
+
+      function seedSand() {
+        sandDots.length = 0;
+        const n = cornerY.length;
+        if (n <= 48) return;
+        for (let i = 0; i < 48; i++) {
+          sandDots.push({
+            lx: 20 + Math.floor(rnd() * (n - 40)),
+            yOff: -(rnd() * 2.2),
+            r: 0.55 + rnd() * 0.75,
+            a: 0.35 + rnd() * 0.45,
+          });
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            seedSand();
+          }
+        },
+        triggerType() {
+          // Distinct from bubbles: typing gently ebbs the wave back so the wet sand quietly dries
+          ebbRetreat = Math.min(1.0, ebbRetreat + 0.32);
+        },
+        triggerSend() {
+          ebbRetreat = 0;
+          sendWaveT = 0;
+          wetSand = 1.0;
+        },
+        hasActiveBurst() {
+          return sendWaveT >= 0 || ebbRetreat > 0.04;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+
+          let sendWash = 0;
+          if (dt > 0) {
+            ebbRetreat = Math.max(0, ebbRetreat - dt * 0.65);
+            if (sendWaveT >= 0) {
+              sendWaveT += dt / 1.35;
+              if (sendWaveT >= 1) sendWaveT = -1;
+            }
+          }
+          if (sendWaveT >= 0) {
+            // Smooth surge up (~0.35s) followed by a gentle receding wash (~1.0s).
+            sendWash = Math.sin(Math.PI * Math.pow(sendWaveT, 0.52));
+          }
+
+          const isLight = themeMode === 'light';
+          const naturalTide = 0.5 + 0.5 * Math.sin(nowSec * 1.05);
+          const tideLevel = clamp01((naturalTide * (1 - ebbRetreat * 0.75) + sendWash * 0.85) * presence);
+
+          // Wet sand sheen follows peak tide and dries slowly
+          if (dt > 0) {
+            if (tideLevel > wetSand) wetSand = tideLevel;
+            else wetSand = lerp(wetSand, tideLevel, Math.min(1, dt * 0.75));
+          }
+
+          // 1. Warm sandy shore ridge + glistening wet-sand margin
+          if (presence > 0.05) {
+            ctx.beginPath();
+            ctx.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.8);
+            for (let i = 18; i < n - 18; i += 4) {
+              const fade = clamp01((Math.min(i, n - 1 - i) - 18) / 26);
+              const h = (2.1 + 0.65 * Math.sin(i * 0.035 + 0.8) + 0.35 * Math.sin(i * 0.11 + 2.1)) * fade * presence;
+              ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] - h);
+            }
+            for (let i = n - 19; i >= 18; i -= 4) ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] + 0.8);
+            ctx.closePath();
+            const sg = ctx.createLinearGradient(0, ledge.y - 4.5, 0, ledge.y + 2);
+            sg.addColorStop(0, isLight ? 'rgba(218,184,126,0.74)' : 'rgba(238,210,158,0.6)');
+            sg.addColorStop(1, isLight ? 'rgba(186,148,88,0.45)' : 'rgba(196,162,108,0.3)');
+            ctx.fillStyle = sg;
+            ctx.fill();
+
+            // Wet-sand specular reflection strip that dries smoothly as tide recedes
+            if (wetSand > 0.08) {
+              ctx.beginPath();
+              for (let i = 20; i < n - 20; i += 4) {
+                const fade = clamp01((Math.min(i, n - 1 - i) - 18) / 26);
+                const h = (2.2 + 0.65 * Math.sin(i * 0.035 + 0.8)) * fade * presence;
+                const y = ledge.y + cornerY[i] - h;
+                if (i === 20) ctx.moveTo(ledge.x + i, y);
+                else ctx.lineTo(ledge.x + i, y);
+              }
+              ctx.strokeStyle = isLight
+                ? `rgba(116,184,202,${0.36 * wetSand})`
+                : `rgba(196,238,248,${0.34 * wetSand})`;
+              ctx.lineWidth = 1.1;
+              ctx.stroke();
+            }
+
+            ctx.fillStyle = isLight ? 'rgba(182,138,68,0.5)' : 'rgba(255,238,202,0.55)';
+            for (const sd of sandDots) {
+              if (sd.lx < 18 || sd.lx >= n - 18) continue;
+              ctx.globalAlpha = clamp01(sd.a * presence);
+              ctx.beginPath();
+              ctx.arc(ledge.x + sd.lx, ledge.y + cornerY[sd.lx] + sd.yOff * presence, sd.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+          }
+
+          // 2. Dual-layer rhythmic turquoise tide wash with pronounced surge & delicate seafoam lace
+          const backTide = clamp01(((0.5 + 0.5 * Math.sin(nowSec * 1.05 - 1.15)) * (1 - ebbRetreat * 0.65) + sendWash * 0.65) * presence);
+          if (backTide > 0.04) {
+            ctx.beginPath();
+            ctx.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.5);
+            for (let i = 18; i < n - 18; i += 4) {
+              const fade = clamp01((Math.min(i, n - 1 - i) - 18) / 28);
+              const waveH = (1.5 + 6.4 * backTide + Math.sin(i * 0.032 - nowSec * 1.45) * 1.8) * fade;
+              ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] - waveH);
+            }
+            for (let i = n - 19; i >= 18; i -= 4) ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] + 0.5);
+            ctx.closePath();
+            const bg = ctx.createLinearGradient(0, ledge.y - 10, 0, ledge.y + 1);
+            bg.addColorStop(0, isLight ? `rgba(56,176,204,${0.32 * backTide})` : `rgba(116,216,238,${0.26 * backTide})`);
+            bg.addColorStop(1, isLight ? `rgba(38,142,174,${0.12 * backTide})` : `rgba(76,184,212,${0.08 * backTide})`);
+            ctx.fillStyle = bg;
+            ctx.fill();
+          }
+
+          if (tideLevel > 0.04) {
+            ctx.beginPath();
+            ctx.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.5);
+            for (let i = 18; i < n - 18; i += 4) {
+              const fade = clamp01((Math.min(i, n - 1 - i) - 18) / 28);
+              const waveH = (1.4 + 6.8 * tideLevel + Math.sin(i * 0.04 + nowSec * 1.8) * 1.7 + Math.cos(i * 0.085 - nowSec * 1.2) * 0.6) * fade;
+              ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] - waveH);
+            }
+            for (let i = n - 19; i >= 18; i -= 4) ctx.lineTo(ledge.x + i, ledge.y + cornerY[i] + 0.5);
+            ctx.closePath();
+            const wg = ctx.createLinearGradient(0, ledge.y - 11, 0, ledge.y + 1);
+            wg.addColorStop(0, isLight ? `rgba(48,168,198,${0.58 * tideLevel})` : `rgba(122,220,240,${0.48 * tideLevel})`);
+            wg.addColorStop(1, isLight ? `rgba(38,142,174,${0.24 * tideLevel})` : `rgba(76,184,212,${0.18 * tideLevel})`);
+            ctx.fillStyle = wg;
+            ctx.fill();
+
+            ctx.beginPath();
+            for (let i = 20; i < n - 20; i += 4) {
+              const fade = clamp01((Math.min(i, n - 1 - i) - 18) / 28);
+              const waveH = (1.4 + 6.8 * tideLevel + Math.sin(i * 0.04 + nowSec * 1.8) * 1.7 + Math.cos(i * 0.085 - nowSec * 1.2) * 0.6) * fade;
+              const y = ledge.y + cornerY[i] - waveH;
+              if (i === 20) ctx.moveTo(ledge.x + i, y);
+              else ctx.lineTo(ledge.x + i, y);
+            }
+            ctx.strokeStyle = isLight
+              ? `rgba(255,255,255,${0.88 * tideLevel})`
+              : `rgba(240,252,255,${0.8 * tideLevel})`;
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
+        },
+      };
+    }
+
+    // 8. SUMMER STARRY NIGHT & METEORS (Upgraded with optical diffraction stars & stellar color temperatures)
+    function createSummerMeteorEngine() {
+      const rnd = mulberry32(977);
+      const stars = [];
+      const meteors = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let nextMeteorIn = 1.6;
+
+      function spawnMeteor(fast = false) {
+        if (W <= 60 || meteors.length >= 12) return;
+        const startX = W * (0.28 + rnd() * 0.66);
+        const startY = 6 + rnd() * 34;
+        const spd = (fast ? 260 : 190) + rnd() * 110;
+        const ang = Math.PI * (0.76 + rnd() * 0.12);
+        meteors.push({
+          x: startX,
+          y: startY,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          tail: 42 + rnd() * 36,
+          life: 0,
+          max: 0.55 + rnd() * 0.35,
+        });
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+          }
+          if (stars.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 24; i++) {
+              stars.push({
+                x: 20 + rnd() * Math.max(10, W - 40),
+                y: 12 + rnd() * Math.max(10, ledge.y - 22),
+                r: 0.55 + rnd() * 1.05,
+                ph: rnd() * Math.PI * 2,
+                spd: 0.9 + rnd() * 1.8,
+                sparkle: rnd() < 0.22,
+                tempIdx: Math.floor(rnd() * 3),
+                glint: 0,
+              });
+            }
+          }
+        },
+        triggerType() {
+          // Subtle celestial response: 1~2 random stars softly flare with a brief pinpoint glint
+          if (stars.length > 0) {
+            const picks = rnd() < 0.5 ? 1 : 2;
+            for (let i = 0; i < picks; i++) {
+              const s = stars[Math.floor(rnd() * stars.length)];
+              s.glint = Math.max(s.glint, 0.85 + rnd() * 0.15);
+            }
+          }
+        },
+        triggerSend() {
+          for (let i = 0; i < 3; i++) spawnMeteor(true);
+        },
+        hasActiveBurst() {
+          return meteors.length > 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+          const isLight = themeMode === 'light';
+
+          // 1. Whisper-soft starlight horizon rim (keeps top edge calm; brightens locally when meteors pass)
+          if (presence > 0.05) {
+            ctx.beginPath();
+            for (let i = 20; i < n - 20; i += 4) {
+              const y = ledge.y + cornerY[i];
+              if (i === 20) ctx.moveTo(ledge.x + i, y);
+              else ctx.lineTo(ledge.x + i, y);
+            }
+            ctx.strokeStyle = isLight
+              ? `rgba(88,118,210,${0.12 * presence})`
+              : `rgba(186,204,255,${0.12 * presence})`;
+            ctx.lineWidth = 0.85;
+            ctx.stroke();
+          }
+
+          // 2. Astronomical stars with tapered 4-point diffraction spikes & stellar temperatures
+          const tempsDark = ['196,220,255', '238,244,255', '255,230,192'];
+          const tempsLight = ['72,102,196', '92,122,212', '186,142,74'];
+          const temps = isLight ? tempsLight : tempsDark;
+
+          for (let idx = 0; idx < stars.length; idx++) {
+            const s = stars[idx];
+            if (dt > 0 && s.glint > 0) s.glint = Math.max(0, s.glint - dt * 1.9);
+            const vis = clamp01((presence * stars.length - idx) * 0.5 + 0.08);
+            const tw = (0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(nowSec * s.spd + s.ph), 1.8)) * vis;
+            const power = clamp01(tw * 0.92 + s.glint * 0.55);
+            if (power < 0.025) continue;
+            drawAstronomicalStar(ctx, s.x, s.y, s.r * (1 + s.glint * 0.25), power, temps[s.tempIdx], s.sparkle || s.glint > 0.35);
+          }
+
+          // 3. Occasional tapered shooting stars + localized starlight reflection sweeping along the top border
+          if (dt > 0 && presence > 0.3) {
+            nextMeteorIn -= dt;
+            if (nextMeteorIn <= 0) {
+              spawnMeteor(false);
+              nextMeteorIn = 2.6 + rnd() * 2.8;
+            }
+          }
+          const meteorRgb = isLight ? '74,104,196' : '236,244,255';
+          for (let i = meteors.length - 1; i >= 0; i--) {
+            const m = meteors[i];
+            if (dt > 0) {
+              m.life += dt;
+              m.x += m.vx * dt;
+              m.y += m.vy * dt;
+            }
+            if (m.life >= m.max || m.y > ledge.y + 4) {
+              meteors.splice(i, 1);
+              continue;
+            }
+            const env = Math.sin((m.life / m.max) * Math.PI);
+
+            // Localized cool starlight reflection gliding along the composer top edge beneath the meteor
+            const lxCenter = Math.round(m.x - ledge.x);
+            const halfSpan = 52;
+            const startI = Math.max(20, lxCenter - halfSpan);
+            const endI = Math.min(n - 20, lxCenter + halfSpan);
+            if (endI > startI) {
+              const rg = ctx.createLinearGradient(ledge.x + startI, 0, ledge.x + endI, 0);
+              rg.addColorStop(0, `rgba(${meteorRgb},0)`);
+              rg.addColorStop(0.5, `rgba(${meteorRgb},${env * (isLight ? 0.38 : 0.52) * presence})`);
+              rg.addColorStop(1, `rgba(${meteorRgb},0)`);
+              ctx.strokeStyle = rg;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              for (let lx = startI; lx <= endI; lx += 4) {
+                const py = ledge.y + cornerY[lx];
+                if (lx === startI) ctx.moveTo(ledge.x + lx, py);
+                else ctx.lineTo(ledge.x + lx, py);
+              }
+              ctx.stroke();
+            }
+
+            const mag = Math.hypot(m.vx, m.vy) || 1;
+            const tx = m.x - (m.vx / mag) * m.tail;
+            const ty = m.y - (m.vy / mag) * m.tail;
+            const g = ctx.createLinearGradient(m.x, m.y, tx, ty);
+            g.addColorStop(0, `rgba(255,255,255,${env * 0.96})`);
+            g.addColorStop(0.28, `rgba(${meteorRgb},${env * 0.5})`);
+            g.addColorStop(1, `rgba(${meteorRgb},0)`);
+            ctx.strokeStyle = g;
+            ctx.lineWidth = 1.25;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(m.x, m.y);
+            ctx.lineTo(tx, ty);
+            ctx.stroke();
+
+            // Tiny bright head glint
+            drawAstronomicalStar(ctx, m.x, m.y, 0.8, env * 0.85, meteorRgb, false);
+          }
+        },
+      };
+    }
+
+    // 9. WINTER NEW-YEAR FIREWORKS (Layered willow / dual-ring peony / starburst / crackle micro-fireworks)
+    function createWinterFireworksEngine() {
+      const rnd = mulberry32(1319);
+      const rockets = [];
+      const sparks = [];
+      const embers = [];  // delicate falling dust motes shed by rising rockets
+      const pops = [];    // brief 4-point diffraction star flash at apex ignition
+      const flashes = []; // localized reflection glints on the composer top border beneath each burst
+      const queued = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let nextAutoLaunch = 0.75;
+      let typeCooldown = 0;
+      let lastShape = '';
+      let lastColor = -1;
+
+      const DARK_PALETTES = [
+        '255,204,96',  // 0: champagne amber gold
+        '116,214,255', // 1: glacier ice cyan-blue
+        '244,148,212', // 2: twilight rose-violet
+        '255,242,208', // 3: warm champagne ivory
+        '128,236,212', // 4: cool jade mint
+      ];
+      const LIGHT_PALETTES = [
+        '214,138,24',  // 0: warm amber gold
+        '42,134,218',  // 1: crisp sapphire blue
+        '204,78,154',  // 2: refined orchid rose
+        '188,152,96',  // 3: antique champagne
+        '36,158,136',  // 4: muted jade teal
+      ];
+      const CORE_PAIR = [3, 3, 0, 0, 3];
+      const SHAPES = ['willow', 'ring', 'burst', 'crackle'];
+
+      function pickShape() {
+        const candidates = SHAPES.filter((s) => s !== lastShape);
+        const next = candidates[Math.floor(rnd() * candidates.length)];
+        lastShape = next;
+        return next;
+      }
+
+      function pickColor() {
+        // Favor gold, ice-blue, rose, and jade for primary shells; keep ivory mostly as accent/core
+        const pool = [0, 1, 2, 4, 0, 1].filter((c) => c !== lastColor);
+        const next = pool[Math.floor(rnd() * pool.length)];
+        lastColor = next;
+        return next;
+      }
+
+      function launchRocket(targetU, mini = false, opts = {}) {
+        const n = cornerY.length;
+        if (n <= 72 || rockets.length >= 12) return;
+        const u = typeof targetU === 'number' ? clamp01(targetU) : 0.14 + rnd() * 0.72;
+        const lx = Math.round(32 + u * (n - 64));
+        const startX = ledge.x + lx;
+        const startY = ledge.y + (cornerY[lx] || 0) - 1;
+        const scale = typeof opts.scale === 'number' ? opts.scale : mini ? 0.72 : 0.92 + rnd() * 0.18;
+        const apexY = typeof opts.apexY === 'number'
+          ? opts.apexY
+          : mini
+            ? 28 + rnd() * 26
+            : (scale < 0.8 ? 28 + rnd() * 24 : 15 + rnd() * 26);
+        const travel = Math.max(22, startY - apexY);
+        const dur = mini ? 0.34 + rnd() * 0.12 : 0.44 + rnd() * 0.16;
+        const colorIdx = typeof opts.colorIdx === 'number' && opts.colorIdx >= 0
+          ? opts.colorIdx % DARK_PALETTES.length
+          : pickColor();
+        const coreColorIdx = typeof opts.coreColorIdx === 'number' && opts.coreColorIdx >= 0
+          ? opts.coreColorIdx % DARK_PALETTES.length
+          : CORE_PAIR[colorIdx];
+        const shape = opts.shape || (mini ? (rnd() < 0.4 ? 'burst' : 'ring') : pickShape());
+        rockets.push({
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          driftX: (rnd() - 0.5) * 14,
+          travel,
+          t: 0,
+          dur,
+          mini,
+          scale,
+          shape,
+          colorIdx,
+          coreColorIdx,
+          emberTimer: 0.05 + rnd() * 0.04,
+          trail: [{ x: startX, y: startY }],
+        });
+      }
+
+      function pushSpark(x, y, vx, vy, colorIdx, opts = {}) {
+        if (sparks.length >= 240) return;
+        sparks.push({
+          x,
+          y,
+          vx,
+          vy,
+          colorIdx,
+          life: 0,
+          max: opts.max || 1.2,
+          grav: opts.grav !== undefined ? opts.grav : 22,
+          dragBase: opts.dragBase !== undefined ? opts.dragBase : 0.16,
+          maxTrail: opts.maxTrail || 8,
+          width: opts.width || 0.82,
+          headScale: opts.headScale || 1,
+          twinklePh: rnd() * Math.PI * 2,
+          crackleFlicker: opts.crackleFlicker !== false,
+          splitAt: opts.splitAt || 0,
+          splitDone: false,
+          isChild: !!opts.isChild,
+          trail: [{ x, y }],
+        });
+      }
+
+      function burstAt(rk) {
+        const { x, y, mini, scale, shape, colorIdx, coreColorIdx } = rk;
+        const s = mini ? 0.68 : scale;
+
+        if (flashes.length < 18) {
+          flashes.push({
+            x,
+            colorIdx,
+            life: 0,
+            max: mini ? 0.65 : 1.15 * Math.max(0.85, s),
+            halfSpan: mini ? 46 : Math.round(56 * Math.max(0.85, s)),
+          });
+        }
+
+        // Brief 4-point diffraction star flash right at ignition
+        if (pops.length < 12) {
+          pops.push({
+            x,
+            y,
+            colorIdx: coreColorIdx,
+            life: 0,
+            max: mini ? 0.14 : 0.2,
+            r: mini ? 0.9 : 1.35 * Math.max(0.85, s),
+          });
+        }
+
+        if (mini) {
+          const count = 10;
+          const baseSpeed = 24 + rnd() * 12;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + (rnd() - 0.5) * 0.24;
+            const spd = baseSpeed * (shape === 'burst' && i % 2 === 1 ? 0.58 : 0.72 + rnd() * 0.36);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.85, i % 3 === 0 ? coreColorIdx : colorIdx, {
+              max: 0.78 + rnd() * 0.32,
+              grav: shape === 'burst' ? 14 : 18,
+              dragBase: 0.18,
+              maxTrail: 6,
+              width: 0.74,
+              headScale: 0.88,
+            });
+          }
+          return;
+        }
+
+        if (shape === 'willow') {
+          const count = Math.round(20 * Math.max(0.85, s));
+          const baseSpeed = (44 + rnd() * 16) * s;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + (rnd() - 0.5) * 0.2;
+            const spd = baseSpeed * (0.68 + rnd() * 0.42);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.82, i % 5 === 0 ? coreColorIdx : colorIdx, {
+              max: 1.55 + rnd() * 0.48,
+              grav: 27,
+              dragBase: 0.14,
+              maxTrail: 10,
+              width: 0.82,
+            });
+          }
+        } else if (shape === 'ring') {
+          const outerCount = Math.round(18 * Math.max(0.85, s));
+          const outerSpeed = (48 + rnd() * 14) * s;
+          for (let i = 0; i < outerCount; i++) {
+            const ang = (i / outerCount) * Math.PI * 2 + (rnd() - 0.5) * 0.14;
+            const spd = outerSpeed * (0.9 + rnd() * 0.16);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.86, colorIdx, {
+              max: 1.25 + rnd() * 0.35,
+              grav: 17,
+              dragBase: 0.18,
+              maxTrail: 8,
+              width: 0.84,
+            });
+          }
+          const innerCount = Math.round(10 * Math.max(0.85, s));
+          const innerSpeed = outerSpeed * 0.48;
+          const offset = rnd() * Math.PI * 2;
+          for (let i = 0; i < innerCount; i++) {
+            const ang = offset + (i / innerCount) * Math.PI * 2 + (rnd() - 0.5) * 0.18;
+            const spd = innerSpeed * (0.86 + rnd() * 0.24);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.86, coreColorIdx, {
+              max: 0.88 + rnd() * 0.24,
+              grav: 13,
+              dragBase: 0.2,
+              maxTrail: 6,
+              width: 0.72,
+              headScale: 0.9,
+            });
+          }
+        } else if (shape === 'burst') {
+          const pairs = Math.round(11 * Math.max(0.85, s));
+          const total = pairs * 2;
+          const baseSpeed = (52 + rnd() * 14) * s;
+          for (let i = 0; i < total; i++) {
+            const isLong = i % 2 === 0;
+            const ang = (i / total) * Math.PI * 2 + (rnd() - 0.5) * 0.12;
+            const spd = baseSpeed * (isLong ? 0.92 + rnd() * 0.18 : 0.48 + rnd() * 0.16);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.84, isLong ? colorIdx : coreColorIdx, {
+              max: (isLong ? 1.15 : 0.82) + rnd() * 0.28,
+              grav: isLong ? 13 : 10,
+              dragBase: 0.22,
+              maxTrail: isLong ? 9 : 5,
+              width: isLong ? 0.86 : 0.68,
+              headScale: isLong ? 1.05 : 0.85,
+            });
+          }
+        } else {
+          // crackle: sparser primary rays where a few tips split into delicate secondary sparks
+          const count = Math.round(15 * Math.max(0.85, s));
+          const baseSpeed = (44 + rnd() * 14) * s;
+          const splitPick = new Set();
+          const targetSplits = Math.min(5, Math.max(3, Math.round(count * 0.3)));
+          while (splitPick.size < targetSplits) {
+            splitPick.add(Math.floor(rnd() * count));
+          }
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + (rnd() - 0.5) * 0.2;
+            const spd = baseSpeed * (0.76 + rnd() * 0.34);
+            pushSpark(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd * 0.84, colorIdx, {
+              max: 1.2 + rnd() * 0.34,
+              grav: 19,
+              dragBase: 0.16,
+              maxTrail: 8,
+              width: 0.8,
+              splitAt: splitPick.has(i) ? 0.54 + rnd() * 0.14 : 0,
+            });
+          }
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+          }
+        },
+        triggerType() {
+          // Restrained mini micro-burst on typing (throttled so it stays classy)
+          if (typeCooldown <= 0 && rockets.length < 3) {
+            typeCooldown = 0.72;
+            launchRocket(0.16 + rnd() * 0.68, true);
+          }
+        },
+        triggerSend() {
+          // Festive New Year mini-finale: balanced wing volleys leading into a centered dual-ring crown
+          const finale = [
+            { delay: 0.0, u: 0.18 + rnd() * 0.06, shape: 'willow', colorIdx: 0, coreColorIdx: 3, scale: 0.88 },
+            { delay: 0.14, u: 0.78 + rnd() * 0.06, shape: 'burst', colorIdx: 1, coreColorIdx: 3, scale: 0.9 },
+            { delay: 0.28, u: 0.34 + rnd() * 0.05, shape: 'crackle', colorIdx: 2, coreColorIdx: 0, scale: 0.86 },
+            { delay: 0.42, u: 0.63 + rnd() * 0.05, shape: 'willow', colorIdx: 4, coreColorIdx: 3, scale: 0.88 },
+            { delay: 0.58, u: 0.49 + rnd() * 0.04, shape: 'ring', colorIdx: 0, coreColorIdx: 2, scale: 1.16, apexY: 16 },
+          ];
+          for (let i = 0; i < finale.length && queued.length < 12; i++) {
+            queued.push({ mini: false, ...finale[i] });
+          }
+        },
+        hasActiveBurst() {
+          return rockets.length > 0 || sparks.length > 0 || embers.length > 0 || pops.length > 0 || flashes.length > 0 || queued.length > 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+
+          const isLight = themeMode === 'light';
+          const palette = isLight ? LIGHT_PALETTES : DARK_PALETTES;
+
+          if (dt > 0) {
+            if (typeCooldown > 0) typeCooldown = Math.max(0, typeCooldown - dt);
+
+            // Process staggered send / paired idle queue
+            for (let i = queued.length - 1; i >= 0; i--) {
+              queued[i].delay -= dt;
+              if (queued[i].delay <= 0) {
+                const q = queued.splice(i, 1)[0];
+                launchRocket(q.u, q.mini, q);
+              }
+            }
+
+            // Rhythmic idle launches, occasionally paired in depth (lead + smaller companion)
+            nextAutoLaunch -= dt;
+            if (nextAutoLaunch <= 0 && rockets.length <= 1 && sparks.length < 56) {
+              const leadU = 0.16 + rnd() * 0.68;
+              launchRocket(leadU, false);
+              if (rnd() < 0.38 && queued.length < 10) {
+                const companionU = leadU < 0.5
+                  ? Math.min(0.84, leadU + 0.24 + rnd() * 0.22)
+                  : Math.max(0.16, leadU - 0.24 - rnd() * 0.22);
+                queued.push({
+                  delay: 0.28 + rnd() * 0.24,
+                  u: companionU,
+                  mini: false,
+                  scale: 0.72 + rnd() * 0.12,
+                  apexY: 28 + rnd() * 20,
+                });
+              }
+              nextAutoLaunch = 2.0 + rnd() * 1.4;
+            }
+          }
+
+          // 1. Subtle localized reflection shimmer along the top border directly under active bursts
+          for (let i = flashes.length - 1; i >= 0; i--) {
+            const fl = flashes[i];
+            if (dt > 0) fl.life += dt;
+            if (fl.life >= fl.max) {
+              flashes.splice(i, 1);
+              continue;
+            }
+            const k = 1 - fl.life / fl.max;
+            const rgb = palette[fl.colorIdx];
+            const lxCenter = Math.round(fl.x - ledge.x);
+            const halfSpan = fl.halfSpan || 56;
+            const startI = Math.max(20, lxCenter - halfSpan);
+            const endI = Math.min(n - 20, lxCenter + halfSpan);
+            if (endI > startI) {
+              const rg = ctx.createLinearGradient(ledge.x + startI, 0, ledge.x + endI, 0);
+              rg.addColorStop(0, `rgba(${rgb},0)`);
+              rg.addColorStop(0.5, `rgba(${rgb},${k * k * (isLight ? 0.45 : 0.62) * presence})`);
+              rg.addColorStop(1, `rgba(${rgb},0)`);
+              ctx.strokeStyle = rg;
+              ctx.lineWidth = 1.3;
+              ctx.beginPath();
+              for (let lx = startI; lx <= endI; lx += 4) {
+                const py = ledge.y + cornerY[lx];
+                if (lx === startI) ctx.moveTo(ledge.x + lx, py);
+                else ctx.lineTo(ledge.x + lx, py);
+              }
+              ctx.stroke();
+            }
+          }
+
+          // 2. Rising hairline rockets + sparse falling ember motes
+          ctx.lineCap = 'round';
+          for (let i = rockets.length - 1; i >= 0; i--) {
+            const rk = rockets[i];
+            if (dt > 0) {
+              rk.t += dt / rk.dur;
+              const k = easeOutCubic(rk.t);
+              rk.x = rk.startX + rk.driftX * k;
+              rk.y = rk.startY - rk.travel * k;
+              rk.trail.push({ x: rk.x, y: rk.y });
+              if (rk.trail.length > 7) rk.trail.shift();
+
+              // Shed tiny drifting gold dust embers while climbing
+              rk.emberTimer -= dt;
+              if (rk.emberTimer <= 0 && rk.t < 0.88 && embers.length < 48) {
+                rk.emberTimer = rk.mini ? 0.14 + rnd() * 0.08 : 0.075 + rnd() * 0.05;
+                embers.push({
+                  x: rk.x + (rnd() - 0.5) * 1.4,
+                  y: rk.y + 1,
+                  vx: (rnd() - 0.5) * 7,
+                  vy: 7 + rnd() * 10,
+                  colorIdx: rk.colorIdx,
+                  life: 0,
+                  max: 0.34 + rnd() * 0.22,
+                  r: 0.48 + rnd() * 0.36,
+                });
+              }
+            }
+            if (rk.t >= 1) {
+              burstAt(rk);
+              rockets.splice(i, 1);
+              continue;
+            }
+            const rgb = palette[rk.colorIdx];
+            if (rk.trail.length > 1) {
+              const first = rk.trail[0];
+              const tg = ctx.createLinearGradient(first.x, first.y, rk.x, rk.y);
+              tg.addColorStop(0, `rgba(${rgb},0)`);
+              tg.addColorStop(1, `rgba(${rgb},${0.68 * presence})`);
+              ctx.strokeStyle = tg;
+              ctx.lineWidth = rk.mini ? 0.72 : 0.86;
+              ctx.beginPath();
+              ctx.moveTo(first.x, first.y);
+              for (let j = 1; j < rk.trail.length; j++) ctx.lineTo(rk.trail[j].x, rk.trail[j].y);
+              ctx.stroke();
+            }
+            drawAstronomicalStar(ctx, rk.x, rk.y, rk.mini ? 0.58 : 0.74, 0.9 * presence, rgb, false);
+          }
+
+          // Falling ember motes from rocket ascent
+          for (let i = embers.length - 1; i >= 0; i--) {
+            const em = embers[i];
+            if (dt > 0) {
+              em.life += dt;
+              em.x += em.vx * dt;
+              em.y += em.vy * dt;
+              em.vx *= Math.pow(0.4, dt);
+            }
+            if (em.life >= em.max || em.y > ledge.y + 2) {
+              embers.splice(i, 1);
+              continue;
+            }
+            const k = 1 - em.life / em.max;
+            const rgb = palette[em.colorIdx];
+            ctx.fillStyle = `rgba(${rgb},${k * k * 0.75 * presence})`;
+            ctx.beginPath();
+            ctx.arc(em.x, em.y, em.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 3. Brief 4-point diffraction star flash at apex ignition
+          for (let i = pops.length - 1; i >= 0; i--) {
+            const p = pops[i];
+            if (dt > 0) p.life += dt;
+            if (p.life >= p.max) {
+              pops.splice(i, 1);
+              continue;
+            }
+            const u = p.life / p.max;
+            const alpha = (u < 0.25 ? u / 0.25 : Math.pow(1 - (u - 0.25) / 0.75, 1.5)) * presence;
+            const radius = p.r * (0.65 + 0.5 * easeOutCubic(u));
+            drawAstronomicalStar(ctx, p.x, p.y, radius, alpha, palette[p.colorIdx], true);
+          }
+
+          // 4. Hairline gravity-drooping willow, dual-ring, starburst & crackle filaments
+          for (let i = sparks.length - 1; i >= 0; i--) {
+            const sp = sparks[i];
+            if (dt > 0) {
+              sp.life += dt;
+              const drag = Math.pow(sp.dragBase, dt);
+              sp.vx *= drag;
+              sp.vy = sp.vy * drag + sp.grav * dt;
+              sp.x += sp.vx * dt;
+              sp.y += sp.vy * dt;
+              sp.trail.push({ x: sp.x, y: sp.y });
+              if (sp.trail.length > sp.maxTrail) sp.trail.shift();
+
+              // Secondary miniature crackle split near the tip
+              if (sp.splitAt > 0 && !sp.splitDone && sp.life / sp.max >= sp.splitAt) {
+                sp.splitDone = true;
+                const subCount = 3;
+                const subOffset = rnd() * Math.PI * 2;
+                for (let s = 0; s < subCount; s++) {
+                  const sa = subOffset + (s / subCount) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+                  const ss = 10 + rnd() * 9;
+                  pushSpark(sp.x, sp.y, Math.cos(sa) * ss, Math.sin(sa) * ss, 3, {
+                    max: 0.36 + rnd() * 0.18,
+                    grav: 16,
+                    dragBase: 0.22,
+                    maxTrail: 4,
+                    width: 0.56,
+                    headScale: 0.72,
+                    isChild: true,
+                  });
+                }
+                if (pops.length < 12) {
+                  pops.push({ x: sp.x, y: sp.y, colorIdx: 3, life: 0, max: 0.09, r: 0.55 });
+                }
+              }
+            }
+            if (sp.life >= sp.max || sp.y > ledge.y + 4) {
+              sparks.splice(i, 1);
+              continue;
+            }
+            const progress = sp.life / sp.max;
+            const fade = Math.pow(1 - progress, sp.isChild ? 1.5 : 1.32);
+            const crackle = sp.crackleFlicker && progress > 0.52
+              ? 0.52 + 0.48 * Math.sin(nowSec * 30 + sp.twinklePh)
+              : 1;
+            const a = fade * crackle * 0.92 * presence;
+            if (a < 0.02) continue;
+
+            const rgb = palette[sp.colorIdx];
+            if (sp.trail.length > 1) {
+              const tail = sp.trail[0];
+              const sg = ctx.createLinearGradient(tail.x, tail.y, sp.x, sp.y);
+              sg.addColorStop(0, `rgba(${rgb},0)`);
+              sg.addColorStop(0.5, `rgba(${rgb},${a * 0.72})`);
+              sg.addColorStop(0.88, `rgba(${rgb},${a * 0.96})`);
+              sg.addColorStop(1, `rgba(255,252,246,${a * 0.92})`);
+              ctx.strokeStyle = sg;
+              ctx.lineWidth = sp.width;
+              ctx.beginPath();
+              ctx.moveTo(tail.x, tail.y);
+              for (let j = 1; j < sp.trail.length; j++) ctx.lineTo(sp.trail[j].x, sp.trail[j].y);
+              ctx.stroke();
+            }
+
+            // Crisp pinpoint spark head (subtle tinted glow + white pinpoint)
+            const hs = sp.headScale;
+            ctx.fillStyle = `rgba(${rgb},${clamp01(a * 0.65)})`;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, (progress < 0.25 ? 1.55 : 1.12) * hs, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(255,252,246,${clamp01(a * 1.1)})`;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, (progress < 0.25 ? 0.72 : 0.5) * hs, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        },
+      };
+    }
+
+    // 10. WINTER FAIRY LIGHTS (Delicate catenary wire + crisp champagne-gold micro bulbs with living idle breeze & shimmer)
+    function createWinterLightsEngine() {
+      const rnd = mulberry32(1451);
+      const bulbs = [];
+      const motes = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+      let swayPos = 0;
+      let swayVel = 0;
+      let waveSweep = -1;
+      let idleSweep = -1;
+      let nextIdleSweepIn = 2.4;
+
+      function spawnMote(m, fromTop) {
+        m.x = 18 + rnd() * Math.max(10, W - 36);
+        m.y = fromTop ? -4 - rnd() * 14 : rnd() * Math.max(12, ledge.y + 4);
+        m.vy = 5.5 + rnd() * 7.5;
+        m.vx = -3 + rnd() * 6;
+        m.r = 0.55 + rnd() * 0.6;
+        m.ph = rnd() * Math.PI * 2;
+        m.a = 0.28 + rnd() * 0.34;
+        return m;
+      }
+
+      function seedBulbs() {
+        bulbs.length = 0;
+        const n = cornerY.length;
+        if (n <= 64) return;
+        const count = Math.max(7, Math.min(13, Math.round(n / 60)));
+        const span = n - 56;
+        for (let i = 0; i < count; i++) {
+          const u = count === 1 ? 0.5 : i / (count - 1);
+          bulbs.push({
+            u,
+            lx: Math.round(28 + u * span),
+            ph: rnd() * Math.PI * 2,
+            spd: 1.15 + rnd() * 1.45,
+            warm: i % 2 === 0,
+            glint: 0,
+          });
+        }
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+            seedBulbs();
+          }
+          if (motes.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 10; i++) motes.push(spawnMote({}, false));
+          }
+        },
+        triggerType() {
+          // Gentle elastic spring nudge along the fairy-light wire + subtle 1-2 bulb twinkle
+          swayVel += (rnd() < 0.5 ? -1 : 1) * 14;
+          if (bulbs.length > 0) {
+            const picks = rnd() < 0.5 ? 1 : 2;
+            for (let i = 0; i < picks; i++) {
+              const b = bulbs[Math.floor(rnd() * bulbs.length)];
+              b.glint = Math.max(b.glint, 0.72 + rnd() * 0.24);
+            }
+          }
+        },
+        triggerSend() {
+          swayVel += 26;
+          waveSweep = 0;
+        },
+        hasActiveBurst() {
+          return Math.abs(swayPos) > 0.05 || Math.abs(swayVel) > 0.1 || waveSweep >= 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32 || bulbs.length === 0) return;
+
+          if (dt > 0) {
+            // Damped harmonic spring for natural wire sway
+            const subDt = Math.min(0.03, dt);
+            swayVel += (-42 * swayPos - 5.2 * swayVel) * subDt;
+            swayPos = Math.max(-5, Math.min(5, swayPos + swayVel * subDt));
+            if (waveSweep >= 0) {
+              waveSweep += dt * 1.35;
+              if (waveSweep > 1.25) waveSweep = -1;
+            }
+            // Gentle periodic ambient shimmer wave while idle
+            if (idleSweep >= 0) {
+              idleSweep += dt * 0.42;
+              if (idleSweep > 1.25) {
+                idleSweep = -1;
+                nextIdleSweepIn = 3.8 + rnd() * 2.8;
+              }
+            } else {
+              nextIdleSweepIn -= dt;
+              if (nextIdleSweepIn <= 0) idleSweep = -0.15;
+            }
+          }
+
+          const isLight = themeMode === 'light';
+          const wireCol = isLight ? 'rgba(92,102,118,0.42)' : 'rgba(196,204,218,0.28)';
+
+          // 0. Sparse winter night dust / micro snow motes gently drifting in the warm light
+          const moteRgb = isLight ? '196,158,86' : '248,236,206';
+          for (const m of motes) {
+            if (dt > 0) {
+              m.y += m.vy * dt;
+              m.x += (m.vx + Math.sin(nowSec * 0.9 + m.ph) * 4.5) * dt;
+              if (m.y > ledge.y + 12 || m.x < 8 || m.x > W - 8) spawnMote(m, true);
+            }
+            const nearWire = clamp01(1 - Math.abs(m.y - ledge.y) / 36);
+            const fade = clamp01(m.y / 18) * clamp01((ledge.y + 12 - m.y) / 14);
+            const twinkle = 0.65 + 0.35 * Math.sin(nowSec * 2.2 + m.ph);
+            const a = m.a * (0.55 + 0.45 * nearWire) * fade * twinkle * presence;
+            if (a < 0.015) continue;
+            ctx.fillStyle = `rgba(${moteRgb},${a})`;
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Helper: scalloped catenary sag with subtle idle breeze + interactive spring sway
+          const segments = 3;
+          const breezeAt = (u) => {
+            const segIdx = Math.min(segments - 1, Math.floor(u * segments));
+            return (
+              Math.sin(nowSec * 0.85 + segIdx * 1.35) * 0.9 +
+              Math.sin(nowSec * 1.45 + u * 4.2) * 0.35
+            );
+          };
+          const wireYAt = (lx, u) => {
+            const segU = (u * segments) % 1;
+            const arch = Math.sin(segU * Math.PI);
+            const sag = arch * 5.2;
+            const dyn = arch * (swayPos * 0.55 + breezeAt(u) * 0.65);
+            return ledge.y + (cornerY[Math.min(n - 1, Math.max(0, Math.round(lx)))] || 0) + sag + dyn;
+          };
+
+          // 1. Hairline catenary wire draped gracefully along the top edge
+          ctx.strokeStyle = wireCol;
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          const startX = 22;
+          const endX = n - 22;
+          for (let lx = startX; lx <= endX; lx += 4) {
+            const u = (lx - startX) / Math.max(1, endX - startX);
+            const wy = wireYAt(lx, u);
+            if (lx === startX) ctx.moveTo(ledge.x + lx, wy);
+            else ctx.lineTo(ledge.x + lx, wy);
+          }
+          ctx.stroke();
+
+          // 2. Crisp miniature champagne-gold & warm-white glass bulbs
+          for (const b of bulbs) {
+            if (dt > 0 && b.glint > 0) b.glint = Math.max(0, b.glint - dt * 1.9);
+            const breezeX = breezeAt(b.u) * 0.85;
+            const x = ledge.x + b.lx + swayPos * 0.32 + breezeX;
+            const wy = wireYAt(b.lx, b.u);
+            const by = wy + 3.0;
+
+            const baseTw = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(nowSec * b.spd + b.ph));
+            const idleBoost = idleSweep >= 0 ? Math.max(0, 1 - Math.abs(b.u - idleSweep) * 3.6) * 0.42 : 0;
+            const sweepBoost = waveSweep >= 0 ? Math.max(0, 1 - Math.abs(b.u - waveSweep) * 4.5) : 0;
+            const power = clamp01((baseTw * 0.82 + idleBoost + sweepBoost * 0.65 + b.glint * 0.5) * presence);
+            const rgb = b.warm
+              ? isLight ? '218,152,36' : '255,216,138'
+              : isLight ? '196,162,78' : '255,244,214';
+
+            // Tiny dark socket cap
+            ctx.fillStyle = isLight ? 'rgba(84,92,106,0.65)' : 'rgba(176,184,198,0.45)';
+            ctx.fillRect(x - 1.0, wy, 2.0, 1.6);
+
+            // Crisp glass bulb outline + warm fill
+            ctx.fillStyle = `rgba(${rgb},${0.32 + power * 0.58})`;
+            ctx.beginPath();
+            ctx.ellipse(x, by + 0.8, 1.75, 2.3, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(255,252,238,${0.28 + power * 0.48})`;
+            ctx.lineWidth = 0.5;
+            ctx.stroke();
+
+            // Sharp astronomical pinpoint filament sparkle (breathes & glints naturally even while idle)
+            const showSpikes = sweepBoost > 0.22 || idleBoost > 0.18 || b.glint > 0.28 || baseTw > 0.78;
+            drawAstronomicalStar(
+              ctx,
+              x,
+              by + 0.7,
+              0.7 + idleBoost * 0.22 + sweepBoost * 0.36 + b.glint * 0.24,
+              power * 0.94,
+              rgb,
+              showSpikes
+            );
+          }
+        },
+      };
+    }
+
+    // 10. AUTUMN SKY LANTERNS
+    // Refined curved rice-paper sky lanterns with inner-flame translucency, subtle ribs, gentle sway, and localized rim glow.
+    function createAutumnLanternEngine() {
+      const rnd = mulberry32(1091);
+      const lanterns = [];
+      const bursts = [];
+      let W = 0;
+      let H = 0;
+      let ledge = { x: 0, y: 0, w: 0 };
+      let cornerY = new Float32Array(0);
+
+      function spawnLantern(lt, fromBottom) {
+        const n = Math.max(48, cornerY.length);
+        const lx = 28 + rnd() * (n - 56);
+        const depth = 0.55 + rnd() * 0.45; // 0.55 (far) .. 1.0 (near)
+        lt.x = ledge.x + lx;
+        lt.y = fromBottom ? ledge.y + (cornerY[Math.floor(lx)] || 0) - 2 : 14 + rnd() * Math.max(12, ledge.y - 20);
+        lt.vy = -(5.5 + depth * 6.5 + rnd() * 2.5);
+        lt.w = (4.8 + rnd() * 2.6) * depth;
+        lt.h = lt.w * 1.32;
+        lt.depth = depth;
+        lt.ph = rnd() * Math.PI * 2;
+        lt.sw = 0.55 + rnd() * 0.75;
+        lt.flickerSpd = 3.2 + rnd() * 3.4;
+        return lt;
+      }
+
+      function drawLantern(ctx, x, y, w, h, alpha, tilt, flicker, isLight) {
+        if (alpha < 0.02 || w < 1.2) return;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(tilt);
+
+        // 1. Tight, exponential-falloff warm inner aura (never a muddy big yellow disc)
+        const haloR = w * 2.05;
+        const hg = ctx.createRadialGradient(0, h * 0.12, 0, 0, h * 0.12, haloR);
+        const haloRgb = isLight ? '234,142,42' : '255,176,78';
+        hg.addColorStop(0, `rgba(${haloRgb},${alpha * flicker * (isLight ? 0.24 : 0.34)})`);
+        hg.addColorStop(0.42, `rgba(${haloRgb},${alpha * flicker * (isLight ? 0.08 : 0.11)})`);
+        hg.addColorStop(1, `rgba(${haloRgb},0)`);
+        ctx.fillStyle = hg;
+        ctx.beginPath();
+        ctx.arc(0, h * 0.12, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Curved, full-bodied rice-paper lantern dome silhouette
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.28, h * 0.48);
+        ctx.bezierCurveTo(-w * 0.58, h * 0.08, -w * 0.56, -h * 0.42, 0, -h * 0.52);
+        ctx.bezierCurveTo(w * 0.56, -h * 0.42, w * 0.58, h * 0.08, w * 0.28, h * 0.48);
+        ctx.closePath();
+
+        // Translucent rice-paper glow: hot incandescent core at bottom -> warm amber -> deeper burnt-orange crown
+        const lg = ctx.createRadialGradient(0, h * 0.28, w * 0.06, 0, -h * 0.04, h * 0.78);
+        lg.addColorStop(0, `rgba(255,250,224,${alpha * 0.98})`);
+        lg.addColorStop(0.32, `rgba(255,214,124,${alpha * 0.94})`);
+        lg.addColorStop(0.72, `rgba(${isLight ? '224,116,32' : '242,134,48'},${alpha * 0.88})`);
+        lg.addColorStop(1, `rgba(${isLight ? '176,72,22' : '188,76,28'},${alpha * 0.78})`);
+        ctx.fillStyle = lg;
+        ctx.fill();
+
+        // Subtle warm edge definition
+        ctx.strokeStyle = `rgba(${isLight ? '164,68,20' : '255,198,118'},${alpha * 0.32})`;
+        ctx.lineWidth = 0.45;
+        ctx.stroke();
+
+        // 3. Whisper-thin vertical bamboo paper ribs (adds miniature craftsmanship)
+        if (w > 3.6) {
+          ctx.strokeStyle = `rgba(${isLight ? '148,62,20' : '168,68,24'},${alpha * 0.28})`;
+          ctx.lineWidth = 0.4;
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.14, h * 0.46);
+          ctx.quadraticCurveTo(-w * 0.28, -h * 0.04, 0, -h * 0.5);
+          ctx.moveTo(w * 0.14, h * 0.46);
+          ctx.quadraticCurveTo(w * 0.28, -h * 0.04, 0, -h * 0.5);
+          ctx.stroke();
+        }
+
+        // 4. Tiny dark-bronze bottom collar rim + luminous inner flame bead
+        ctx.strokeStyle = `rgba(${isLight ? '118,52,18' : '132,58,24'},${alpha * 0.65})`;
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.28, h * 0.48);
+        ctx.lineTo(w * 0.28, h * 0.48);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(255,253,238,${clamp01(alpha * flicker * 1.1)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, h * 0.34, Math.max(0.55, w * 0.14), Math.max(0.75, h * 0.14), 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawRimReflection(ctx, x, strength, n, isLight) {
+        if (strength < 0.03) return;
+        const lxCenter = Math.round(x - ledge.x);
+        const halfSpan = 34;
+        const startI = Math.max(20, lxCenter - halfSpan);
+        const endI = Math.min(n - 20, lxCenter + halfSpan);
+        if (endI <= startI) return;
+        const rgb = isLight ? '224,132,38' : '255,196,104';
+        const rg = ctx.createLinearGradient(ledge.x + startI, 0, ledge.x + endI, 0);
+        rg.addColorStop(0, `rgba(${rgb},0)`);
+        rg.addColorStop(0.5, `rgba(${rgb},${strength * (isLight ? 0.38 : 0.52)})`);
+        rg.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (let lx = startI; lx <= endI; lx += 4) {
+          const py = ledge.y + cornerY[lx];
+          if (lx === startI) ctx.moveTo(ledge.x + lx, py);
+          else ctx.lineTo(ledge.x + lx, py);
+        }
+        ctx.stroke();
+      }
+
+      return {
+        resize(w, h, l) {
+          W = w;
+          H = h;
+          ledge = l;
+          const n = Math.max(2, Math.round(ledge.w));
+          if (n !== cornerY.length) {
+            cornerY = new Float32Array(n);
+            for (let i = 0; i < n; i++) cornerY[i] = computeCornerDrop(i, n, 26);
+          }
+          if (lanterns.length === 0 && W > 0 && H > 0) {
+            for (let i = 0; i < 7; i++) lanterns.push(spawnLantern({}, false));
+          }
+        },
+        triggerType() {
+          // Gentle warm updraft lifts lanterns slightly faster
+          for (const lt of lanterns) lt.y -= 1.0 * lt.depth;
+        },
+        triggerSend() {
+          const n = cornerY.length;
+          if (n <= 56) return;
+          for (let i = 0; i < 4 && bursts.length < 24; i++) {
+            const lx = 32 + Math.floor(((i + 0.3 + rnd() * 0.4) / 4) * (n - 64));
+            bursts.push({
+              x: ledge.x + lx,
+              y: ledge.y + cornerY[lx] - 2,
+              vx: (rnd() - 0.5) * 12,
+              vy: -(16 + rnd() * 14),
+              w: 5.4 + rnd() * 2.2,
+              ph: rnd() * Math.PI * 2,
+              life: 0,
+              max: 1.9 + rnd() * 0.7,
+            });
+          }
+        },
+        hasActiveBurst() {
+          return bursts.length > 0;
+        },
+        stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
+          ctx.clearRect(0, 0, W, H);
+          const n = cornerY.length;
+          if (W <= 0 || H <= 0 || n <= 32) return;
+          const isLight = themeMode === 'light';
+
+          // 1. Ambient rising rice-paper lanterns + localized warm reflection on the top border when launching
+          for (let idx = 0; idx < lanterns.length; idx++) {
+            const lt = lanterns[idx];
+            const swayVel = Math.sin(nowSec * lt.sw + lt.ph) * 5.2;
+            if (dt > 0) {
+              lt.y += lt.vy * dt;
+              lt.x += swayVel * dt;
+              if (lt.y < -14) spawnLantern(lt, true);
+            }
+            const heightRatio = clamp01(lt.y / Math.max(1, ledge.y));
+            const scale = 0.66 + 0.34 * heightRatio;
+            const edgeFade = clamp01(lt.y / 22) * clamp01((ledge.y - lt.y + 6) / 14);
+            const nearLedge = clamp01(1 - Math.max(0, ledge.y - lt.y) / 34);
+            const flicker = 0.88 + 0.12 * Math.sin(nowSec * lt.flickerSpd + lt.ph);
+            const tilt = swayVel * 0.018;
+            const alpha = (0.55 + 0.4 * lt.depth) * edgeFade * presence;
+
+            if (nearLedge > 0.04) {
+              drawRimReflection(ctx, lt.x, nearLedge * alpha * 0.9, n, isLight);
+            }
+            drawLantern(ctx, lt.x, lt.y, lt.w * scale, lt.h * scale, alpha, tilt, flicker, isLight);
+          }
+
+          // 2. Released burst lanterns on send
+          for (let i = bursts.length - 1; i >= 0; i--) {
+            const b = bursts[i];
+            if (dt > 0) {
+              b.life += dt;
+              b.x += (b.vx + Math.sin(nowSec * 1.4 + b.ph) * 6) * dt;
+              b.y += b.vy * dt;
+            }
+            if (b.life >= b.max) {
+              bursts.splice(i, 1);
+              continue;
+            }
+            const k = 1 - b.life / b.max;
+            const scale = 0.68 + 0.32 * k;
+            const nearLedge = clamp01(1 - Math.max(0, ledge.y - b.y) / 36);
+            const flicker = 0.9 + 0.1 * Math.sin(nowSec * 5.2 + b.ph);
+            if (nearLedge > 0.04) {
+              drawRimReflection(ctx, b.x, nearLedge * k, n, isLight);
+            }
+            drawLantern(ctx, b.x, b.y, b.w * scale, b.w * 1.32 * scale, k * 0.94, b.vx * 0.01, flicker, isLight);
+          }
+        },
+      };
+    }
+
+    function createTopLayerEngine(presetId) {
+      switch (presetId) {
+        case 'winter-snow':
+          return createWinterSnowTopEngine();
+        case 'winter-fireworks':
+          return createWinterFireworksEngine();
+        case 'winter-lights':
+          return createWinterLightsEngine();
+        case 'spring-sakura':
+        case 'autumn-maple':
+        case 'autumn-ginkgo':
+          return createFallingBotanicalEngine(presetId);
+        case 'spring-rain':
+          return createRainEngine(presetId);
+        case 'spring-dandelion':
+          return createDandelionEngine();
+        case 'summer-firefly':
+          return createFireflyEngine();
+        case 'summer-tide':
+          return createSummerTideEngine();
+        case 'summer-meteor':
+          return createSummerMeteorEngine();
+        case 'autumn-lantern':
+          return createAutumnLanternEngine();
+        default:
+          return createWinterSnowTopEngine();
+      }
+    }
+
+    // END AGY seasonal engine
+
+    // An ordinary send freezes the draft until acceptance. Failure leaves it intact.
+    function acceptedSend(previous, current) {
+      return !!previous?.sending && (previous.length > 0 || previous.attached) &&
+        !current.sending && !current.length && !current.attached
+    }
+
+    const cornerRestore = 900
+    function smooth(t) {
+      t = clamp01(t)
+      return t * t * (3 - 2 * t)
+    }
+
+    function clearingDuration(from) {
+      return Math.round(lerp(240, cornerRestore, clamp01((1 - from) / .94)))
+    }
+
+    function cornerTransition(from, goal, start, previous) {
+      // Retyping a few characters during recovery should cap the original sweep,
+      // not restart it with the faster backspace curve.
+      if (previous?.clearing && from < previous.goal && goal > from) {
+        return { ...previous, goal, start: Math.min(previous.start, start) }
+      }
+      return { from, goal, start, clearing: goal === 1 }
+    }
+
+    function cornerGrowth({ from, goal, start, clearing }, now) {
+      const duration = clearing ? clearingDuration(from) : goal > from ? 460 : 240
+      const t = clamp01((now - start) / duration)
+      if (t === 1) return goal
+      if (clearing) return Math.min(goal, lerp(from, 1, smooth(t)))
+      return lerp(from, goal, easeOutCubic(t))
+    }
+
+    function cornerMotion(win, canAnimate, draw) {
+      const queue = frameQueue(win, step)
+      let grow, goal, transition, last = 0
+      function settle() {
+        queue.cancel()
+        transition = undefined
+        grow = goal
+        draw(grow)
+      }
+      function step(now) {
+        last = now
+        const next = cornerGrowth(transition, now)
+        if (next !== grow) { grow = next; draw(grow) }
+        if (grow !== goal) queue.request(now + 1000 / 30)
+      }
+      function update(length) {
+        const next = targetGrowFromTextLen(length)
+        if (next === goal) return
+        goal = next
+        if (grow === goal) { queue.cancel(); transition = undefined; return }
+        if (grow === undefined || !canAnimate()) return settle()
+        const now = win.performance.now()
+        transition = cornerTransition(grow, goal, now, transition)
+        queue.request(Math.max(last + 1000 / 30, transition.start))
+      }
+      return {
+        update, settle, redraw: () => draw(grow), dispose: queue.cancel,
+        blur() { if (grow !== goal) settle() },
+      }
+    }
+
+    // Only drive the settings canvases. No editor, message or session is involved.
+    function previewPlayback(win, level, update, setPlaying) {
+      let timer = null
+      function dispose() {
+        if (timer !== null) win.clearTimeout(timer)
+        timer = null
+      }
+      function edit(length) {
+        if (timer !== null) {
+          dispose()
+          setPlaying(false)
+        }
+        update(length, false)
+      }
+      function play(length) {
+        if (timer !== null || level === 'still') return false
+        setPlaying(true)
+        update(0, true)
+        const restore = length ? clearingDuration(targetGrowFromTextLen(length)) : 900
+        timer = win.setTimeout(() => {
+          timer = null
+          setPlaying(false)
+        }, Math.max(700, restore) + 50)
+        return true
+      }
+      return {
+        play, edit, dispose,
+        cancel() { if (timer !== null) edit(0) },
+      }
+    }
+
+    // Overhanging top canvas dimensions mirroring agy-seasonal-touches's flush-edge alignment.
+    const topGeo = {
+      composer: { side: 16, above: 96, below: 28, topOffset: -96.5 },
+      preview: { side: 12, above: 84, below: 28, topOffset: -84.5 },
+    }
+
+    function warmEngine(engine, ctx, themeMode, steps, stepDt = .05) {
+      let sec = 0
+      for (let i = 0; i < steps; i++) {
+        sec += stepDt
+        engine.stepAndDraw(ctx, sec, stepDt, themeMode, 1)
+      }
+      return sec
+    }
+
+    function animateTop(canvas, card, scene, dark, level, { phase = 0, viewport = canvas, preview = false, onPause } = {}) {
+      const doc = canvas.ownerDocument, win = doc.defaultView, ctx = canvas.getContext('2d')
+      if (!ctx) return
+      const still = level === 'still', lively = level === 'lively'
+      const themeMode = dark ? 'dark' : 'light'
+      const geo = preview ? topGeo.preview : topGeo.composer
+      const totalH = geo.above + geo.below
+      const engine = createTopLayerEngine(cornerPresets[scene])
+      let cardW = 0, visible = false, t = phase, painted = false, warmed = false
+      let lastLength = 0, lastTypeAt = 0
+      function draw(dt) {
+        if (!cardW) return
+        engine.stepAndDraw(ctx, t, dt, themeMode, 1)
+        painted = true
+      }
+      const loop = motionLoop(win, level, dt => {
+        const step = min(.05, dt)
+        t += step * (lively ? 1.15 : .88)
+        draw(step)
+      })
+      const events = ['pointermove', 'pointerdown', 'keydown', 'wheel']
+      let listening = false, disposed = false
+      function setActive(active) {
+        if (still || active === listening) return
+        listening = active
+        loop.setActive(active)
+        if (!active && !disposed) onPause?.()
+        for (const event of events) {
+          if (active) win.addEventListener(event, loop.wake, { passive: true, capture: true })
+          else win.removeEventListener(event, loop.wake, true)
+        }
+      }
+      function sync() {
+        if (disposed) return
+        const ready = cardW > 0 && !doc.hidden
+        setActive(ready && visible && doc.hasFocus())
+        if (ready && !painted) {
+          if (!warmed) {
+            warmed = true
+            t = max(t, warmEngine(engine, ctx, themeMode, still ? 32 : 8, .05))
+          } else {
+            draw(0)
+          }
+          painted = true
+        }
+      }
+      const resize = new win.ResizeObserver(([entry]) => {
+        const nextW = Math.round(entry.borderBoxSize[0].inlineSize)
+        if (nextW <= 0) return
+        cardW = nextW
+        const canvasW = cardW + geo.side * 2
+        const ratio = min(2, win.devicePixelRatio || 1)
+        const pxW = Math.max(1, Math.round(canvasW * ratio))
+        const pxH = Math.max(1, Math.round(totalH * ratio))
+        if (canvas.width !== pxW) canvas.width = pxW
+        if (canvas.height !== pxH) canvas.height = pxH
+        canvas.style.width = canvasW + 'px'
+        canvas.style.height = totalH + 'px'
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+        engine.resize(canvasW, totalH, { x: geo.side - 5, y: geo.above, w: cardW + 10 })
+        painted = false
+        sync()
+      })
+      const view = still ? null : new win.IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync() })
+      resize.observe(card, { box: 'border-box' })
+      view?.observe(viewport)
+      doc.addEventListener('visibilitychange', sync)
+      if (!still) { win.addEventListener('focus', sync); win.addEventListener('blur', sync) }
+      return {
+        get phase() { return t },
+        input(length, sent, changed) {
+          if (still) return
+          const added = length > lastLength
+          lastLength = length
+          if (!listening) return
+          if (sent) {
+            engine.triggerSend()
+            loop.wake()
+          } else if (changed && added) {
+            const now = win.performance.now()
+            const gap = lively ? 110 : 180
+            if (now - lastTypeAt >= gap) {
+              lastTypeAt = now
+              engine.triggerType(1)
+            }
+            loop.wake()
+          }
+        },
+        dispose() {
+          disposed = true
+          setActive(false)
+          view?.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', sync)
+          win.removeEventListener('focus', sync); win.removeEventListener('blur', sync)
+        },
+      }
+    }
 
     // DSH's overlay anchor has zero height. Observe the owning card's border box,
     // not the editor or any of the controls. Only the decoration canvas is resized.
-    function CornerLayer({ scene, level, dark, length = 0, preview = false }) {
-      const ref = useRef(null), update = useRef(null)
-      const target = targetGrowFromTextLen(length)
+    function CornerLayer({ scene, level, dark, inputRef, preview = false }) {
+      const ref = useRef(null)
       useLayoutEffect(() => {
         const canvas = ref.current, win = canvas.ownerDocument.defaultView
         const card = preview ? canvas.parentElement : canvas.closest('[data-composer-card]')
         const ctx = canvas.getContext('2d')
         if (!card || !ctx) return
         let width = 0, height = 0, topRightRadius, bottomLeftRadius
-        const doc = canvas.ownerDocument, queue = frameQueue(win, step)
-        let grow, goal, start, from, last = 0
-        function draw() {
+        const doc = canvas.ownerDocument
+        const motion = cornerMotion(win, () => level !== 'still' && width && height && !doc.hidden && doc.hasFocus(), draw)
+        function draw(grow) {
           if (!width || !height || grow === undefined || doc.hidden) return
           renderCornerLayer({ ctx, width, height, grow, topRightRadius, bottomLeftRadius,
             presetId: cornerPresets[scene], themeMode: dark ? 'dark' : 'light' })
         }
-        function settle() {
-          queue.cancel()
-          grow = goal
-          draw()
-        }
-        function step(now) {
-          last = now
-          const t = clamp01((now - start) / (goal > from ? 460 : 240))
-          grow = t === 1 ? goal : lerp(from, goal, easeOutCubic(t))
-          draw()
-          if (t < 1) queue.request(now + 1000 / 30)
-        }
-        update.current = next => {
-          if (next === goal) return
-          goal = next
-          if (grow === undefined || level === 'still' || !width || !height || doc.hidden || !doc.hasFocus()) {
-            settle()
-          } else {
-            start = win.performance.now(); from = grow
-            // Retarget the pending paint instead of restarting the queue on every key.
-            queue.request(last + 1000 / 30)
-          }
-        }
+        if (preview) motion.update(0)
+        inputRef.current = motion
         const observer = new win.ResizeObserver(([entry]) => {
           const box = entry.borderBoxSize[0]
           width = box.inlineSize; height = box.blockSize
@@ -1759,20 +4643,19 @@ window.__ModuleLoader__.load({
           if (canvas.height !== py) canvas.height = py
           canvas.style.height = height + 'px'
           ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-          if (!width || !height) settle()
-          else draw()
+          if (!width || !height) motion.settle()
+          else motion.redraw()
         })
-        function blur() { if (grow !== goal) settle() }
-        doc.addEventListener('visibilitychange', settle)
-        win.addEventListener('blur', blur)
+        doc.addEventListener('visibilitychange', motion.settle)
+        win.addEventListener('blur', motion.blur)
         observer.observe(card, { box: 'border-box' })
         return () => {
-          doc.removeEventListener('visibilitychange', settle)
-          win.removeEventListener('blur', blur)
-          observer.disconnect(); queue.cancel(); update.current = null
+          doc.removeEventListener('visibilitychange', motion.settle)
+          win.removeEventListener('blur', motion.blur)
+          observer.disconnect(); motion.dispose()
+          inputRef.current = null
         }
-      }, [scene, dark, level, preview])
-      useLayoutEffect(() => { update.current?.(target) }, [target, scene, dark, level, preview])
+      }, [scene, dark, level, preview, inputRef])
       return h('canvas', { ref, ...layerProps(scene, level), style: {
         position: 'absolute', inset: '0 0 auto', width: '100%', height: 0,
         pointerEvents: 'none', userSelect: 'none',
@@ -1790,13 +4673,17 @@ window.__ModuleLoader__.load({
 
     function Scenery({ useInput, scene, level, dark }) {
       const root = useRef(null), canvas = useRef(null), engine = useRef(null), previous = useRef(null)
+      const corners = useRef(null)
       const length = useInput(s => s.draft.length)
       const sending = useInput(s => s.phase === 'sending')
+      const attached = useInput(s => s.attachmentIds.length > 0)
       useLayoutEffect(() => {
-        const doc = canvas.current.ownerDocument, clock = doc.defaultView.performance
+        const el = canvas.current, card = el.closest('[data-composer-card]')
+        if (!card) return
+        const doc = el.ownerDocument, clock = doc.defaultView.performance
         const prior = takePhase(doc, scene, clock.now())
         root.current.toggleAttribute('data-sst-continuous', !!prior?.continuous)
-        const instance = animate(canvas.current, scene, dark, level, prior?.phase)
+        const instance = animateTop(el, card, scene, dark, level, { phase: prior?.phase })
         engine.current = instance
         return () => {
           if (!instance) return
@@ -1805,10 +4692,12 @@ window.__ModuleLoader__.load({
         }
       }, [scene, dark, level])
       useLayoutEffect(() => {
-        const prev = previous.current
-        engine.current?.input(length, sending && prev?.sending === false, !!prev && length !== prev.length)
-        previous.current = { length, sending }
-      }, [length, sending, scene, dark, level])
+        const prev = previous.current, current = { length, sending, attached }
+        const sent = acceptedSend(prev, current)
+        engine.current?.input(length, sent, !!prev && length !== prev.length)
+        corners.current?.update(length)
+        previous.current = current
+      }, [length, sending, attached, scene, dark, level])
       return h('div', {
         ref: root, style: { display: 'contents' },
         // A cached composer can be shown again without remounting Scenery.
@@ -1816,12 +4705,10 @@ window.__ModuleLoader__.load({
           if (e.animationName === 'sst-enter') e.currentTarget.setAttribute('data-sst-continuous', '')
         },
       },
-        h('style', null, entranceCss), h(CornerLayer, { scene, level, dark, length }),
+        h('style', null, entranceCss), h(CornerLayer, { scene, level, dark, inputRef: corners }),
         h('canvas', { ref: canvas, ...layerProps(scene, level), style: {
-          position: 'absolute', top: -32, left: 14, width: 'calc(100% - 28px)', height: 39,
-          pointerEvents: 'none', userSelect: 'none',
-          // Fade before reaching the adjacent task/queue row. Keep the rim crisp.
-          maskImage: 'linear-gradient(transparent, rgb(0 0 0 / .12) 49%, rgb(0 0 0 / .5) 62%, black 73%)',
+          position: 'absolute', left: -topGeo.composer.side, top: topGeo.composer.topOffset,
+          zIndex: 2, display: 'block', pointerEvents: 'none', userSelect: 'none',
         } }))
     }
 
@@ -1830,19 +4717,64 @@ window.__ModuleLoader__.load({
       useLayoutEffect(() => {
         const c = ref.current.getContext('2d')
         if (!c) return
-        c.setTransform(2,0,0,2,0,0)
-        paint(c, 86, 29, scene, dark, 1.3, false, 0, 1, true)
+        const w = 108, height = 42, ledgeY = 33
+        c.setTransform(2, 0, 0, 2, 0, 0)
+        const eng = createTopLayerEngine(cornerPresets[scene])
+        eng.resize(w, height, { x: 4, y: ledgeY, w: w - 8 })
+        warmEngine(eng, c, dark ? 'dark' : 'light', 36, .05)
       }, [scene, dark])
-      return h('canvas', { ref, width: 172, height: 58, 'aria-hidden': true })
+      return h('canvas', { ref, width: 216, height: 84, 'aria-hidden': true })
     }
 
-    function LivePreview({ scene, dark, level }) {
-      const ref = useRef(null)
+    function LivePreview({ scene, dark, level, reduced, label, t }) {
+      const ref = useRef(null), cardRef = useRef(null), corners = useRef(null), playback = useRef(null)
+      const editor = useRef(null)
+      const [playing, setPlaying] = useState(false)
+      const still = level === 'still'
       useLayoutEffect(() => {
-        const instance = animate(ref.current, scene, dark, level)
-        return () => instance?.dispose()
+        const win = ref.current.ownerDocument.defaultView
+        const instance = animateTop(ref.current, cardRef.current, scene, dark, level, {
+          preview: true,
+          viewport: cardRef.current.parentElement,
+          onPause() {
+            playback.current?.cancel()
+            corners.current?.blur()
+          },
+        })
+        playback.current = previewPlayback(win, level, (length, sent) => {
+          instance?.input(length, sent, true)
+          corners.current?.update(length)
+        }, setPlaying)
+        setPlaying(false)
+        // Keep test text in this one native field when comparing scenes.
+        if (editor.current.value.length) playback.current.edit(editor.current.value.length)
+        return () => {
+          playback.current.dispose(); playback.current = null
+          instance?.dispose()
+        }
       }, [scene, dark, level])
-      return h('canvas', { ref, className: 'sst-live', ...layerProps(scene, level) })
+      return h('div', { className: 'sst-live-stage' },
+        h('label', { ref: cardRef, className: 'sst-status sst-try' },
+          h(CornerLayer, { scene, level, dark, preview: true, inputRef: corners }),
+          h('canvas', { ref, ...layerProps(scene, level), style: {
+            position: 'absolute', left: -topGeo.preview.side, top: topGeo.preview.topOffset,
+            zIndex: 2, display: 'block', pointerEvents: 'none', userSelect: 'none',
+          } }),
+          h('span', { role: 'status' }, label),
+          h('textarea', { ref: editor, rows: 2, placeholder: t('tryText'), 'aria-label': t('testLabel'),
+            autoComplete: 'off', spellCheck: false,
+            onKeyDown: e => { if (e.key === 'Enter') e.stopPropagation() },
+            onInput: e => playback.current?.edit(e.currentTarget.value.length) })),
+        h('div', { className: 'sst-row sst-actions' },
+          h('button', { type: 'button', disabled: still, 'aria-disabled': still || playing,
+            onClick: () => {
+              if (still || playing) return
+              cardRef.current.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+              const field = editor.current
+              if (playback.current?.play(field.value.length)) field.value = ''
+            } },
+            h('span', { 'aria-hidden': true }, '▶'), t(playing ? 'playing' : 'previewSend')),
+          h('small', null, t(reduced ? 'reduced' : still ? 'previewStill' : 'previewHint'))))
     }
 
     const css = `
@@ -1850,16 +4782,23 @@ window.__ModuleLoader__.load({
       .sst-panel { color:var(--dsw-alias-label-primary); font-size:13px; line-height:1.5; min-width:0; }
       .sst-panel .sst-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
       .sst-panel strong { margin-inline-end:auto; font-size:14px; font-weight:600; }
+      .sst-panel .sst-live-stage { position:relative; padding-top:86px; }
       .sst-panel .sst-status { display:grid; position:relative; place-items:center; min-height:70px; padding:0 14px;
         background:var(--dsw-alias-bg-layer-1); border-radius:16px; font-size:13px; color:var(--dsw-alias-label-primary); }
-      .sst-panel .sst-live { display:block; width:calc(100% - 28px); height:44px; margin:0 14px -7px; pointer-events:none; position:relative; z-index:1; }
-      .sst-panel .sst-resume { display:flex; align-items:center; color:var(--dsw-alias-label-secondary); }
+      .sst-panel .sst-try { display:block; cursor:text; margin:0 12px; padding:12px 18px; box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l1); }
+      .sst-panel .sst-try span { position:relative; z-index:1; font-size:12px; color:var(--dsw-alias-label-secondary); }
+      .sst-panel .sst-try:focus-within span { color:var(--dsw-alias-label-primary); text-decoration:underline; text-underline-offset:3px; }
+      .sst-panel .sst-try textarea { display:block; position:relative; z-index:1; width:100%; box-sizing:border-box; resize:none;
+        padding:0; margin:5px 0 0; background:transparent; font:inherit; color:inherit; border:0; outline:none; }
+      .sst-panel .sst-try textarea:focus { outline:none; box-shadow:none; }
+      .sst-panel .sst-try textarea::placeholder { color:var(--dsw-alias-label-secondary); }
+      .sst-panel .sst-resume { display:flex; align-items:center; min-height:42px; margin:8px 2px 6px; color:var(--dsw-alias-label-secondary); }
       .sst-panel button { font:inherit; color:inherit; cursor:pointer; border:1px solid var(--dsw-alias-border-l1);
         background:var(--dsw-alias-bg-layer-1); border-radius:9px; box-sizing:border-box; min-height:32px; padding:4px 10px; }
-      .sst-panel .sst-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0 16px; }
+      .sst-panel .sst-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0 16px; }
       .sst-panel .sst-grid button { position:relative; min-width:0; padding:5px 3px 7px; overflow-wrap:anywhere; }
-      .sst-panel button canvas { display:block; width:min(100%,86px); height:29px; margin:0 auto 3px; pointer-events:none; }
-      @media (hover:hover) { .sst-panel button:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); } }
+      .sst-panel button canvas { display:block; width:min(100%,108px); height:42px; margin:0 auto 3px; pointer-events:none; }
+      @media (hover:hover) { .sst-panel button:hover:not(:disabled,[aria-disabled=true]) { background:var(--dsw-alias-bg-layer-2); } }
       .sst-panel button[aria-pressed=true] { border-color:var(--dsw-alias-brand-primary); font-weight:600;
         background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent); }
       .sst-panel .sst-grid button[aria-pressed=true]::after { position:absolute; content:'✓'; top:2px; right:6px; color:var(--dsw-alias-brand-primary); }
@@ -1867,6 +4806,11 @@ window.__ModuleLoader__.load({
       .sst-panel button:disabled { opacity:.5; cursor:default; }
       .sst-panel .sst-foot { border-top:1px solid var(--dsw-alias-border-l1); padding-top:14px; }
       .sst-panel small { display:block; margin-top:8px; font-size:12px; color:var(--dsw-alias-label-secondary); }
+      .sst-panel .sst-actions { margin-top:10px; gap:6px 10px; }
+      .sst-panel .sst-actions button { display:inline-flex; align-items:center; gap:6px; min-width:7em; justify-content:center; }
+      .sst-panel .sst-actions button[aria-disabled=true] { cursor:default; }
+      .sst-panel .sst-actions button span { font-size:10px; }
+      .sst-panel .sst-actions small { margin:0; flex:1 1 12em; }
       .sst-panel small[role=alert] { color:var(--dsw-alias-state-error-primary); }
       @media (pointer:coarse) { .sst-panel button { min-height:44px; } }
     `
@@ -1880,10 +4824,10 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'sst-panel', 'aria-label': t('title') }, h('style', null, css),
         h('div', { className: 'sst-row' }, h('strong', null, t('title')),
           option('auto', 'scene', state.scene === 'auto'), option('off', 'scene', scene === 'off')),
-        scene === 'off' ? h('div', { className: 'sst-live sst-resume' }, t('resume')) : h(LivePreview, { scene, level, dark }),
-        h('div', { className: 'sst-status', role: 'status' },
-          scene !== 'off' && h(CornerLayer, { scene, level, dark, preview: true }),
-          h('span', { style: { position: 'relative' } }, label)),
+        scene === 'off' ? h('div', null,
+          h('div', { className: 'sst-resume' }, t('resume')),
+          h('div', { className: 'sst-status', role: 'status' }, label))
+          : h(LivePreview, { scene, level, dark, reduced, label, t }),
         h('div', { className: 'sst-grid', role: 'group', 'aria-label': t('fixed'), onKeyDown: e => {
           const step = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 3, ArrowUp: -3 }[e.key]
           if (!step) return
@@ -1912,14 +4856,6 @@ window.__ModuleLoader__.load({
           const view = useView(props)
           return view.scene === 'off' ? null : h(Scenery, { ...view, useInput: props.useInput, key: props.sessionId })
         }
-        function RimClearance() {
-          const state = useSyncExternalStore(prefs.subscribe, prefs.get)
-          // One extra stack gap plus this spacer gives the artwork 8px more headroom.
-          return state.scene === 'off' ? null : h('div', { 'aria-hidden': true, style: {
-            height: 'max(0px, calc(8px - var(--dsh-composer-stack-gap, 6px)))',
-            flex: 'none', pointerEvents: 'none',
-          } })
-        }
         function ConfigPage(props) {
           const view = useView(props)
           return props.view === 'summary' ? props.t(view.scene === 'off' ? 'disabled' : view.scene)
@@ -1928,9 +4864,6 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
           name: 'conversation.input.overlay', id: 'seasonal-touches', order: -5,
         }, Overlay))
-        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-          name: 'conversation.input.dock', id: 'seasonal-touches-clearance', order: 1000,
-        }, RimClearance))
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: '@local/seasonal-touches', locale: NS,
         }, ConfigPage))
