@@ -3111,8 +3111,7 @@ window.__ModuleLoader__.load({
       let H = 0;
       let ledge = { x: 0, y: 0, w: 0 };
       let cornerY = new Float32Array(0);
-      let ebbRetreat = 0; // typing pushes the tide gently back into ebb
-      let sendWaveT = -1; // sending rolls a smooth surge-and-recede wave wash (0..1)
+      let ebbRetreat = 0; // typing and sending push the tide gently back into ebb
       let wetSand = 0.6;  // lingering wet-sand sheen after a wave recedes
 
       function seedSand() {
@@ -3146,34 +3145,24 @@ window.__ModuleLoader__.load({
           ebbRetreat = Math.min(1.0, ebbRetreat + 0.32);
         },
         triggerSend() {
-          ebbRetreat = 0;
-          sendWaveT = 0;
-          wetSand = 1.0;
+          // Treat sending the same as one more keystroke so continuous typing flows smoothly back to natural tide
+          ebbRetreat = Math.min(1.0, ebbRetreat + 0.32);
         },
         hasActiveBurst() {
-          return sendWaveT >= 0 || ebbRetreat > 0.04;
+          return ebbRetreat > 0.04;
         },
         stepAndDraw(ctx, nowSec, dt, themeMode, presence = 1) {
           ctx.clearRect(0, 0, W, H);
           const n = cornerY.length;
           if (W <= 0 || H <= 0 || n <= 32) return;
 
-          let sendWash = 0;
           if (dt > 0) {
             ebbRetreat = Math.max(0, ebbRetreat - dt * 0.65);
-            if (sendWaveT >= 0) {
-              sendWaveT += dt / 1.35;
-              if (sendWaveT >= 1) sendWaveT = -1;
-            }
-          }
-          if (sendWaveT >= 0) {
-            // Smooth surge up (~0.35s) followed by a gentle receding wash (~1.0s).
-            sendWash = Math.sin(Math.PI * Math.pow(sendWaveT, 0.52));
           }
 
           const isLight = themeMode === 'light';
           const naturalTide = 0.5 + 0.5 * Math.sin(nowSec * 1.05);
-          const tideLevel = clamp01((naturalTide * (1 - ebbRetreat * 0.75) + sendWash * 0.85) * presence);
+          const tideLevel = clamp01(naturalTide * (1 - ebbRetreat * 0.75) * presence);
 
           // Wet sand sheen follows peak tide and dries slowly
           if (dt > 0) {
@@ -3227,7 +3216,7 @@ window.__ModuleLoader__.load({
           }
 
           // 2. Dual-layer rhythmic turquoise tide wash with pronounced surge & delicate seafoam lace
-          const backTide = clamp01(((0.5 + 0.5 * Math.sin(nowSec * 1.05 - 1.15)) * (1 - ebbRetreat * 0.65) + sendWash * 0.65) * presence);
+          const backTide = clamp01((0.5 + 0.5 * Math.sin(nowSec * 1.05 - 1.15)) * (1 - ebbRetreat * 0.65) * presence);
           if (backTide > 0.04) {
             ctx.beginPath();
             ctx.moveTo(ledge.x + 18, ledge.y + cornerY[18] + 0.5);

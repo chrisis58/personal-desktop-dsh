@@ -76,6 +76,20 @@ test('all twelve upstream top-overlay engines render full, thumbnail, typing and
     }
   }
   assert.ok(drawCalls > 500)
+
+  // Summer tide treats send the same as typing ebb, avoiding an abrupt jump up on send.
+  const tide = agy.createTopLayerEngine('summer-tide')
+  tide.resize(672, 124, { x: 11, y: 96, w: 650 })
+  for (let i = 0; i < 4; i++) tide.triggerType(1)
+  let minYBefore = Infinity, minYAfter = Infinity
+  const probe = (onY) => ({
+    ...ctx,
+    lineTo(x, y) { finite(x, y); onY(y) },
+  })
+  tide.stepAndDraw(probe(y => { if (y < minYBefore) minYBefore = y }), 1.5, .05, 'dark', 1)
+  tide.triggerSend()
+  tide.stepAndDraw(probe(y => { if (y < minYAfter) minYAfter = y }), 1.55, .05, 'dark', 1)
+  assert.ok(Math.abs(minYAfter - minYBefore) < 1.5, `tide jumped abruptly on send: ${minYBefore} -> ${minYAfter}`)
 })
 
 test('AGY growth shrinks over 24 characters, and clearing restores the original pattern', () => {
