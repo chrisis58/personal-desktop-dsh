@@ -10,8 +10,8 @@ on:
       - 'tests/**'
       - '.github/workflows/catalog.yml'
   schedule:
-    # Monday 09:17 in China (UTC+8).
-    - cron: '17 1 * * 1'
+    # Daily at 03:17, 09:17, 15:17 and 21:17 in China (UTC+8).
+    - cron: '17 1,7,13,19 * * *'
   workflow_dispatch:
 
 permissions:

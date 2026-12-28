@@ -7,7 +7,7 @@
 [Update plugin catalog](../../.github/workflows/catalog.yml) 在 `main` 上运行。
 
 - 修改插件、清单、构建脚本、测试或工作流后推送，自动刷新 Git 引用并查询新增的 npm 包。已有 npm 包的版本保持不变。
-- 每周一北京时间 09:17 计划刷新全部 npm 包版本。如需提前刷新，在 GitHub 的「Actions → Update plugin catalog」中选择「Run workflow」，使用 `main` 分支。
+- 每 6 小时计划刷新全部 npm 包版本（北京时间 03:17、09:17、15:17、21:17）。GitHub Actions 可能延迟执行。如需提前刷新，在 GitHub 的「Actions → Update plugin catalog」中选择「Run workflow」，使用 `main` 分支。
 - 校验和测试通过后，机器人只提交有变化的 `catalog/plugin-index.json`。构建失败会保留上一次的索引。工作流不会向 npm 发布包，也不会在本机安装或升级插件。
 
 ## 选择分类
@@ -18,7 +18,7 @@
 
 图标跟随插件的 `package.json`，优先使用顶层 `icon`，其次使用 `exports["./icon"]`。没有声明时省略 `icon`，由 DSH 使用默认图标。无需手填图标或修改插件清单。
 
-构建器从锁定的 Git 提交或索引中最新的稳定 npm 版本读取原文件。支持 SVG、PNG、JPEG 和 WebP，内嵌上限为 32 KiB。npm 构建使用系统 `tar` 读取经过完整性校验的公开发布包，不安装或执行插件。已有 npm 图标随版本快照复用，每周或手动全量构建时重新读取。第三方图标的许可文件见 [notices](notices/)。
+构建器从锁定的 Git 提交或索引中最新的稳定 npm 版本读取原文件。支持 SVG、PNG、JPEG 和 WebP，内嵌上限为 32 KiB。npm 构建使用系统 `tar` 读取经过完整性校验的公开发布包，不安装或执行插件。已有 npm 图标随版本快照复用，定时或手动全量构建时重新读取。第三方图标的许可文件见 [notices](notices/)。
 
 ## 更新仓库内的插件
 

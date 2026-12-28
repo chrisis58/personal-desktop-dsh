@@ -20,7 +20,7 @@
 2. 在本地运行相关插件的回归测试。将源码、版本号、测试、文档和清单等本次改动推送到 `main` 后，相关路径的变更会触发 [Update plugin catalog](.github/workflows/catalog.yml)。
 3. CI 生成并校验索引、运行全仓测试。全部通过且索引有变化时，`github-actions[bot]` 会自动将索引提交到 `main`。发布后检查[工作流运行结果](https://github.com/chrisis58/personal-desktop-dsh/actions/workflows/catalog.yml)。若失败，查看日志并修复原因，不要手动补交索引。
 
-普通推送复用已收录的 npm 版本，只查询新增的 npm 包。每周一北京时间 09:17 定时刷新全部 npm 包，也可在上述工作流页面选择 **Run workflow** 提前刷新。
+普通推送复用已收录的 npm 版本，只查询新增的 npm 包。每 6 小时定时刷新全部 npm 包（北京时间 03:17、09:17、15:17、21:17），也可在上述工作流页面选择 **Run workflow** 提前刷新。
 
 ## 验证与提交
 
