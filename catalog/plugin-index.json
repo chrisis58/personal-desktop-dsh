@@ -140,12 +140,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBmaWxsPSIjNTQ5NmRmIiBkPSJNMTUgN2MxLjQgOC40IDIuNyA5LjggMTAgMTEuNUMxNy43IDIwIDE2LjQgMjEuNiAxNSAzMGMtMS40LTguNC0yLjctMTAtMTAtMTEuNUMxMi4zIDE2LjggMTMuNiAxNS40IDE1IDdaIi8+CiAgPHBhdGggZmlsbD0iI2RmYTA0YSIgZD0iTTI1IDVjLjcgNC4xIDEuNCA0LjggNS41IDUuNS00LjEuNy00LjggMS40LTUuNSA1LjUtLjctNC4xLTEuNC00LjgtNS41LTUuNUMyMy42IDkuOCAyNC4zIDkuMSAyNSA1WiIvPgogIDxjaXJjbGUgY3g9IjI1IiBjeT0iMjUiIHI9IjIiIGZpbGw9IiM3MmI3YTEiLz4KPC9zdmc+Cg==",
       "versions": [
         {
-          "version": "1.0.13",
-          "publishTimestamp": 1798465533,
+          "version": "1.0.14",
+          "publishTimestamp": 1798473733,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "2217c015a80b57aab984e0d415e57f4114204ffc",
+            "commit": "d1b9be0a9b95fd2635836bc97a426138d62c934d",
             "path": "plugins/seasonal-touches"
           },
           "engines": {
