@@ -346,6 +346,16 @@
       },
       "versions": [
         {
+          "version": "0.101.3",
+          "publishTimestamp": 1798530987,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.5 || >=0.4.0-rc.1"
+          }
+        },
+        {
           "version": "0.101.2",
           "publishTimestamp": 1798444158,
           "source": {
@@ -358,16 +368,6 @@
         {
           "version": "0.101.1",
           "publishTimestamp": 1798385827,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.5 || >=0.4.0-rc.1"
-          }
-        },
-        {
-          "version": "0.101.0",
-          "publishTimestamp": 1798364263,
           "source": {
             "type": "npm"
           },
@@ -625,6 +625,13 @@
       },
       "versions": [
         {
+          "version": "1.28.20",
+          "publishTimestamp": 1798518559,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
           "version": "1.28.19",
           "publishTimestamp": 1798207533,
           "source": {
@@ -637,19 +644,13 @@
           "source": {
             "type": "npm"
           }
-        },
-        {
-          "version": "1.28.17",
-          "publishTimestamp": 1798122415,
-          "source": {
-            "type": "npm"
-          }
         }
       ],
       "repository": {
         "url": "https://github.com/chromoany/dsh-notify-me"
       },
-      "homepage": "https://github.com/chromoany/dsh-notify-me#readme"
+      "homepage": "https://github.com/chromoany/dsh-notify-me#readme",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9ImRzaC1ub3RpZnktbWUiPgogIDx0aXRsZT5kc2gtbm90aWZ5LW1lPC90aXRsZT4KICA8IS0tIFRyYW5zcGFyZW50IHBsdWdpbiBpY29uOiB0aGUgaG9zdCBkcmF3cyB0aGUgc3Vycm91bmRpbmcgdGlsZS4gLS0+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMS45IDIuNzUpIHNjYWxlKDEuMjUpIj4KICAgIDxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzNCODJGNiIgc3Ryb2tlLXdpZHRoPSIxLjkiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+CiAgICAgIDxwYXRoIGQ9Ik0xMiAzLjRhNS4xIDUuMSAwIDAgMC01LjEgNS4xdjMuMWMwIC45LS4zIDEuNy0uOSAyLjRsLTEuMSAxLjNjLS41LjYtLjEgMS41LjcgMS41aDEyLjhjLjggMCAxLjItLjkuNy0xLjVsLTEuMS0xLjNhMy44IDMuOCAwIDAgMS0uOS0yLjRWOC41QTUuMSA1LjEgMCAwIDAgMTIgMy40WiIvPgogICAgICA8cGF0aCBkPSJNOS44IDE5LjJhMi40IDIuNCAwIDAgMCA0LjQgMCIvPgogICAgPC9nPgogICAgPGNpcmNsZSBjeD0iMTguMyIgY3k9IjUuMyIgcj0iMi4zNSIgZmlsbD0iI0Y1OUUwQiIvPgogIDwvZz4KPC9zdmc+Cg=="
     }
   ]
 }
