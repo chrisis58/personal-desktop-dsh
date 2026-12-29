@@ -4443,8 +4443,12 @@ window.__ModuleLoader__.load({
         transition = cornerTransition(grow, goal, now, transition)
         queue.request(Math.max(last + 1000 / 30, transition.start))
       }
+      function snap(length) {
+        goal = targetGrowFromTextLen(length)
+        settle()
+      }
       return {
-        update, settle, redraw: () => draw(grow), dispose: queue.cancel,
+        update, snap, settle, redraw: () => draw(grow), dispose: queue.cancel,
         blur() { if (grow !== goal) settle() },
       }
     }
@@ -4517,6 +4521,11 @@ window.__ModuleLoader__.load({
       return { entry, continuous: false }
     }
 
+    function isSharedContinuous(doc, scene, now) {
+      const entry = sharedEngines.get(doc)
+      return !!entry && entry.scene === scene && now - entry.at < 1500
+    }
+
     function animateTop(canvas, card, scene, dark, level, { shared, viewport = canvas, preview = false, onPause } = {}) {
       const doc = canvas.ownerDocument, win = doc.defaultView, ctx = canvas.getContext('2d')
       if (!ctx) return
@@ -4576,26 +4585,34 @@ window.__ModuleLoader__.load({
           painted = true
         }
       }
-      const resize = new win.ResizeObserver(([entry]) => {
-        const nextW = Math.round(entry.borderBoxSize[0].inlineSize)
+      function applyWidth(rawW) {
+        const nextW = Math.round(rawW)
         if (nextW <= 0) return
-        cardW = nextW
-        const canvasW = cardW + geo.side * 2
+        const canvasW = nextW + geo.side * 2
         const ratio = min(2, win.devicePixelRatio || 1)
         const pxW = Math.max(1, Math.round(canvasW * ratio))
         const pxH = Math.max(1, Math.round(totalH * ratio))
-        if (canvas.width !== pxW) canvas.width = pxW
-        if (canvas.height !== pxH) canvas.height = pxH
+        const bitmapChanged = canvas.width !== pxW || canvas.height !== pxH
+        if (bitmapChanged) {
+          canvas.width = pxW
+          canvas.height = pxH
+        }
         canvas.style.width = canvasW + 'px'
         canvas.style.height = totalH + 'px'
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+        cardW = nextW
         if (state.cardW !== cardW) {
           state.cardW = cardW
           engine.resize(canvasW, totalH, { x: geo.side - 5, y: geo.above, w: cardW + 10 })
+          painted = false
+        } else if (bitmapChanged) {
+          painted = false
         }
-        painted = false
         sync()
-      })
+      }
+      // Measure and paint synchronously before the first browser frame to prevent a 1-frame blank flash.
+      applyWidth(card.getBoundingClientRect().width)
+      const resize = new win.ResizeObserver(([entry]) => applyWidth(entry.borderBoxSize[0].inlineSize))
       const view = still ? null : new win.IntersectionObserver(([entry]) => {
         const nextVisible = entry.isIntersecting
         if (nextVisible && !visible) painted = false
@@ -4608,6 +4625,7 @@ window.__ModuleLoader__.load({
       if (!still) { win.addEventListener('focus', sync); win.addEventListener('blur', sync) }
       return {
         get phase() { return state.phase },
+        syncLength(length) { lastLength = length },
         input(length, sent, changed) {
           if (still) return
           const added = length > lastLength
@@ -4653,23 +4671,32 @@ window.__ModuleLoader__.load({
           renderCornerLayer({ ctx, width, height, grow, topRightRadius, bottomLeftRadius,
             presetId: cornerPresets[scene], themeMode: dark ? 'dark' : 'light' })
         }
-        if (preview) motion.update(0)
-        inputRef.current = motion
-        const observer = new win.ResizeObserver(([entry]) => {
-          const box = entry.borderBoxSize[0]
-          width = box.inlineSize; height = box.blockSize
+        function applyBox(nextW, nextH) {
           const style = win.getComputedStyle(card)
-          topRightRadius = parseFloat(style.borderTopRightRadius) || 0
-          bottomLeftRadius = parseFloat(style.borderBottomLeftRadius) || 0
-          canvas.style.borderRadius = style.borderRadius
+          const nextTR = parseFloat(style.borderTopRightRadius) || 0
+          const nextBL = parseFloat(style.borderBottomLeftRadius) || 0
           const ratio = min(2, win.devicePixelRatio || 1)
-          const px = Math.round(width*ratio), py = Math.round(height*ratio)
+          const px = Math.round(nextW * ratio), py = Math.round(nextH * ratio)
+          const changed = canvas.width !== px || canvas.height !== py ||
+            width !== nextW || height !== nextH || topRightRadius !== nextTR || bottomLeftRadius !== nextBL
+          width = nextW; height = nextH
+          topRightRadius = nextTR; bottomLeftRadius = nextBL
+          canvas.style.borderRadius = style.borderRadius
           if (canvas.width !== px) canvas.width = px
           if (canvas.height !== py) canvas.height = py
           canvas.style.height = height + 'px'
           ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
           if (!width || !height) motion.settle()
-          else motion.redraw()
+          else if (changed) motion.redraw()
+        }
+        if (preview) motion.update(0)
+        inputRef.current = motion
+        // Measure synchronously before the first paint so corners never blink empty on mount.
+        const rect = card.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) applyBox(rect.width, rect.height)
+        const observer = new win.ResizeObserver(([entry]) => {
+          const box = entry.borderBoxSize[0]
+          applyBox(box.inlineSize, box.blockSize)
         })
         doc.addEventListener('visibilitychange', motion.settle)
         win.addEventListener('blur', motion.blur)
@@ -4696,18 +4723,23 @@ window.__ModuleLoader__.load({
       }
     `
 
-    function Scenery({ useInput, scene, level, dark }) {
-      const root = useRef(null), canvas = useRef(null), engine = useRef(null), previous = useRef(null)
+    function Scenery({ useInput, sessionId, scene, level, dark }) {
+      const root = useRef(null), canvas = useRef(null), engine = useRef(null)
+      const previous = useRef(null), sessionRef = useRef(sessionId), continuousScene = useRef(null)
       const corners = useRef(null)
       const length = useInput(s => s.draft.length)
       const sending = useInput(s => s.phase === 'sending')
       const attached = useInput(s => s.attachmentIds.length > 0)
+      if (continuousScene.current !== scene && isSharedContinuous(window.document, scene, window.performance.now())) {
+        continuousScene.current = scene
+      }
       useLayoutEffect(() => {
         const el = canvas.current, card = el.closest('[data-composer-card]')
         if (!card) return
         const doc = el.ownerDocument, clock = doc.defaultView.performance
         const { entry, continuous } = getSharedEngine(doc, scene, clock.now())
-        root.current.toggleAttribute('data-sst-continuous', continuous)
+        if (continuous) continuousScene.current = scene
+        root.current.toggleAttribute('data-sst-continuous', continuousScene.current === scene)
         const instance = animateTop(el, card, scene, dark, level, { shared: entry })
         engine.current = instance
         return () => {
@@ -4716,17 +4748,28 @@ window.__ModuleLoader__.load({
         }
       }, [scene, dark, level])
       useLayoutEffect(() => {
-        const prev = previous.current, current = { length, sending, attached }
-        const sent = acceptedSend(prev, current)
-        engine.current?.input(length, sent, !!prev && length !== prev.length)
-        corners.current?.update(length)
+        const current = { length, sending, attached }
+        if (sessionRef.current !== sessionId || previous.current === null) {
+          sessionRef.current = sessionId
+          engine.current?.syncLength(length)
+          corners.current?.snap(length)
+        } else {
+          const prev = previous.current
+          const sent = acceptedSend(prev, current)
+          engine.current?.input(length, sent, length !== prev.length)
+          corners.current?.update(length)
+        }
         previous.current = current
-      }, [length, sending, attached, scene, dark, level])
+      }, [sessionId, length, sending, attached, scene, dark, level])
       return h('div', {
         ref: root, style: { display: 'contents' },
+        'data-sst-continuous': continuousScene.current === scene ? '' : undefined,
         // A cached composer can be shown again without remounting Scenery.
         onAnimationEnd(e) {
-          if (e.animationName === 'sst-enter') e.currentTarget.setAttribute('data-sst-continuous', '')
+          if (e.animationName === 'sst-enter') {
+            continuousScene.current = scene
+            e.currentTarget.setAttribute('data-sst-continuous', '')
+          }
         },
       },
         h('style', null, entranceCss), h(CornerLayer, { scene, level, dark, inputRef: corners }),
@@ -4878,7 +4921,7 @@ window.__ModuleLoader__.load({
         }
         function Overlay(props) {
           const view = useView(props)
-          return view.scene === 'off' ? null : h(Scenery, { ...view, useInput: props.useInput, key: props.sessionId })
+          return view.scene === 'off' ? null : h(Scenery, { ...view, useInput: props.useInput, sessionId: props.sessionId })
         }
         function ConfigPage(props) {
           const view = useView(props)

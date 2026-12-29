@@ -22,7 +22,7 @@ class MockPath2D {
 
 const agy = vm.runInNewContext(source.slice(engineStart, cornerLayerStart) +
   '\n;({ targetGrowFromTextLen, CORNER_PALETTES, getWinterCornerData, renderCornerLayer, createTopLayerEngine,' +
-  ' acceptedSend, clearingDuration, cornerTransition, cornerGrowth, cornerMotion, previewPlayback, topGeo, warmEngine, sharedEngines, getSharedEngine })',
+  ' acceptedSend, clearingDuration, cornerTransition, cornerGrowth, cornerMotion, previewPlayback, topGeo, warmEngine, sharedEngines, getSharedEngine, isSharedContinuous })',
   { frameQueue: model.frameQueue, cornerPresets, Path2D: MockPath2D, min: Math.min, max: Math.max })
 
 test('all DSH scenes map to unique AGY corner palettes for both themes', () => {
@@ -211,6 +211,9 @@ test('switch sessions seamlessly by reusing the live engine and resume after vis
   first.entry.warmed = true
 
   // Switching to another session in the same window reuses the exact engine instance without restarting.
+  assert.equal(agy.isSharedContinuous(doc, 'snow', 120), true)
+  assert.equal(agy.isSharedContinuous(doc, 'rain', 120), false)
+  assert.equal(agy.isSharedContinuous(doc, 'snow', 3600000), false)
   const next = agy.getSharedEngine(doc, 'snow', 120)
   assert.equal(next.continuous, true)
   assert.equal(next.entry, first.entry)
@@ -330,6 +333,7 @@ test('blur, teardown and still mode leave no pending corner work', () => {
   corners.update(0); win.until(700); corners.blur()
   assert.equal(draws.at(-1), 1); assert.equal(win.pending, 0)
   corners.update(24); win.until(900); corners.update(0)
+  corners.snap(12); assert.equal(draws.at(-1), agy.targetGrowFromTextLen(12)); assert.equal(win.pending, 0)
   corners.dispose(); assert.equal(win.pending, 0)
   const still = agy.cornerMotion(win, () => false, value => draws.push(value))
   still.update(12); still.update(0)
