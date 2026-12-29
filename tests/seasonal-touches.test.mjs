@@ -11,7 +11,7 @@ const cornerLayerStart = source.indexOf('function CornerLayer(')
 assert.ok(start > 0 && engineStart > start && cornerLayerStart > engineStart)
 
 const model = vm.runInNewContext(source.slice(start, engineStart) +
-  '\n;({ preferences, resolveView, layerProps, handoffs, takePhase, frameQueue, motionLoop, scenes, cornerPresets, en, zh, KEY })')
+  '\n;({ preferences, resolveView, layerProps, frameQueue, motionLoop, scenes, cornerPresets, en, zh, KEY })')
 const { preferences, resolveView, layerProps, scenes, cornerPresets, en, zh, KEY } = model
 
 class MockPath2D {
@@ -22,8 +22,8 @@ class MockPath2D {
 
 const agy = vm.runInNewContext(source.slice(engineStart, cornerLayerStart) +
   '\n;({ targetGrowFromTextLen, CORNER_PALETTES, getWinterCornerData, renderCornerLayer, createTopLayerEngine,' +
-  ' acceptedSend, clearingDuration, cornerTransition, cornerGrowth, cornerMotion, previewPlayback, topGeo, warmEngine })',
-  { frameQueue: model.frameQueue, Path2D: MockPath2D, min: Math.min, max: Math.max })
+  ' acceptedSend, clearingDuration, cornerTransition, cornerGrowth, cornerMotion, previewPlayback, topGeo, warmEngine, sharedEngines, getSharedEngine })',
+  { frameQueue: model.frameQueue, cornerPresets, Path2D: MockPath2D, min: Math.min, max: Math.max })
 
 test('all DSH scenes map to unique AGY corner palettes for both themes', () => {
   assert.deepEqual(Object.keys(cornerPresets), Array.from(scenes))
@@ -203,16 +203,37 @@ test('entrance follows scene identity and respects still and reduced motion', ()
   assert.equal(layer('snow', 'lively', true)['data-sst-enter'], undefined)
 })
 
-test('switch sessions seamlessly and resume a paused phase after visiting other panels', () => {
-  const doc = {}, prior = { scene: 'snow', phase: 8.4, at: 100 }
-  model.handoffs.set(doc, prior)
-  assert.equal(model.takePhase({}, 'snow', 120), undefined)
-  assert.deepEqual({ ...model.takePhase(doc, 'snow', 120) }, { phase: 8.4, continuous: true })
-  assert.equal(model.takePhase(doc, 'snow', 130), undefined)
-  model.handoffs.set(doc, prior)
-  assert.equal(model.takePhase(doc, 'rain', 150), undefined)
-  model.handoffs.set(doc, prior)
-  assert.deepEqual({ ...model.takePhase(doc, 'snow', 3600000) }, { phase: 8.4, continuous: false })
+test('switch sessions seamlessly by reusing the live engine and resume after visiting other panels', () => {
+  const doc = {}, otherDoc = {}
+  const first = agy.getSharedEngine(doc, 'snow', 100)
+  assert.equal(first.continuous, false)
+  first.entry.phase = 8.4
+  first.entry.warmed = true
+
+  // Switching to another session in the same window reuses the exact engine instance without restarting.
+  const next = agy.getSharedEngine(doc, 'snow', 120)
+  assert.equal(next.continuous, true)
+  assert.equal(next.entry, first.entry)
+  assert.equal(next.entry.engine, first.entry.engine)
+  assert.equal(next.entry.phase, 8.4)
+  assert.equal(next.entry.warmed, true)
+
+  // Another window gets its own independent engine.
+  const isolated = agy.getSharedEngine(otherDoc, 'snow', 125)
+  assert.equal(isolated.continuous, false)
+  assert.notEqual(isolated.entry.engine, first.entry.engine)
+
+  // Returning after visiting another main panel (> 1.5s) preserves the engine state but lets entrance fade in.
+  const resumed = agy.getSharedEngine(doc, 'snow', 3600000)
+  assert.equal(resumed.continuous, false)
+  assert.equal(resumed.entry.engine, first.entry.engine)
+  assert.equal(resumed.entry.phase, 8.4)
+
+  // Switching to a different scene creates a fresh engine.
+  const changed = agy.getSharedEngine(doc, 'rain', 3600050)
+  assert.equal(changed.continuous, false)
+  assert.notEqual(changed.entry.engine, first.entry.engine)
+  assert.equal(changed.entry.warmed, false)
 })
 
 // Deterministic timer and display ticks only; no DOM or simulated canvas.

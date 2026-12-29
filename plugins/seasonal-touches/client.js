@@ -57,14 +57,6 @@ window.__ModuleLoader__.load({
       return { key: scene, 'aria-hidden': true, 'data-sst-enter': level === 'still' ? undefined : '' }
     }
 
-    // Keep one phase per window, even if a different main panel stays open for hours.
-    const handoffs = new WeakMap()
-    function takePhase(doc, scene, now) {
-      const prev = handoffs.get(doc)
-      handoffs.delete(doc)
-      if (prev?.scene === scene) return { phase: prev.phase, continuous: now - prev.at < 1500 }
-    }
-
     // Wait until near the next paint instead of waking on every monitor refresh.
     function frameQueue(win, paint) {
       let timer = null, frame = null, due = 0
@@ -4503,24 +4495,55 @@ window.__ModuleLoader__.load({
       return sec
     }
 
-    function animateTop(canvas, card, scene, dark, level, { phase = 0, viewport = canvas, preview = false, onPause } = {}) {
+    // Keep one live composer top-layer engine per window so switching sessions
+    // (whether remounted or revealed from cache) continues seamlessly without resetting particles.
+    const sharedEngines = new WeakMap()
+    function getSharedEngine(doc, scene, now) {
+      let entry = sharedEngines.get(doc)
+      if (entry?.scene === scene) {
+        const continuous = now - entry.at < 1500
+        entry.at = now
+        return { entry, continuous }
+      }
+      entry = {
+        scene,
+        engine: createTopLayerEngine(cornerPresets[scene]),
+        phase: 0,
+        warmed: false,
+        cardW: 0,
+        at: now,
+      }
+      sharedEngines.set(doc, entry)
+      return { entry, continuous: false }
+    }
+
+    function animateTop(canvas, card, scene, dark, level, { shared, viewport = canvas, preview = false, onPause } = {}) {
       const doc = canvas.ownerDocument, win = doc.defaultView, ctx = canvas.getContext('2d')
       if (!ctx) return
       const still = level === 'still', lively = level === 'lively'
       const themeMode = dark ? 'dark' : 'light'
       const geo = preview ? topGeo.preview : topGeo.composer
       const totalH = geo.above + geo.below
-      const engine = createTopLayerEngine(cornerPresets[scene])
-      let cardW = 0, visible = false, t = phase, painted = false, warmed = false
+      const state = shared ?? {
+        scene,
+        engine: createTopLayerEngine(cornerPresets[scene]),
+        phase: 0,
+        warmed: false,
+        cardW: 0,
+        at: 0,
+      }
+      const { engine } = state
+      let cardW = 0, visible = false, painted = false
       let lastLength = 0, lastTypeAt = 0
       function draw(dt) {
         if (!cardW) return
-        engine.stepAndDraw(ctx, t, dt, themeMode, 1)
+        engine.stepAndDraw(ctx, state.phase, dt, themeMode, 1)
         painted = true
       }
       const loop = motionLoop(win, level, dt => {
         const step = min(.05, dt)
-        t += step * (lively ? 1.15 : .88)
+        state.phase += step * (lively ? 1.15 : .88)
+        state.at = win.performance.now()
         draw(step)
       })
       const events = ['pointermove', 'pointerdown', 'keydown', 'wheel']
@@ -4529,7 +4552,10 @@ window.__ModuleLoader__.load({
         if (still || active === listening) return
         listening = active
         loop.setActive(active)
-        if (!active && !disposed) onPause?.()
+        if (!active) {
+          state.at = win.performance.now()
+          if (!disposed) onPause?.()
+        }
         for (const event of events) {
           if (active) win.addEventListener(event, loop.wake, { passive: true, capture: true })
           else win.removeEventListener(event, loop.wake, true)
@@ -4540,12 +4566,13 @@ window.__ModuleLoader__.load({
         const ready = cardW > 0 && !doc.hidden
         setActive(ready && visible && doc.hasFocus())
         if (ready && !painted) {
-          if (!warmed) {
-            warmed = true
-            t = max(t, warmEngine(engine, ctx, themeMode, still ? 32 : 8, .05))
+          if (!state.warmed) {
+            state.warmed = true
+            state.phase = max(state.phase, warmEngine(engine, ctx, themeMode, still ? 32 : 8, .05))
           } else {
             draw(0)
           }
+          state.at = win.performance.now()
           painted = true
         }
       }
@@ -4562,17 +4589,25 @@ window.__ModuleLoader__.load({
         canvas.style.width = canvasW + 'px'
         canvas.style.height = totalH + 'px'
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-        engine.resize(canvasW, totalH, { x: geo.side - 5, y: geo.above, w: cardW + 10 })
+        if (state.cardW !== cardW) {
+          state.cardW = cardW
+          engine.resize(canvasW, totalH, { x: geo.side - 5, y: geo.above, w: cardW + 10 })
+        }
         painted = false
         sync()
       })
-      const view = still ? null : new win.IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync() })
+      const view = still ? null : new win.IntersectionObserver(([entry]) => {
+        const nextVisible = entry.isIntersecting
+        if (nextVisible && !visible) painted = false
+        visible = nextVisible
+        sync()
+      })
       resize.observe(card, { box: 'border-box' })
       view?.observe(viewport)
       doc.addEventListener('visibilitychange', sync)
       if (!still) { win.addEventListener('focus', sync); win.addEventListener('blur', sync) }
       return {
-        get phase() { return t },
+        get phase() { return state.phase },
         input(length, sent, changed) {
           if (still) return
           const added = length > lastLength
@@ -4594,6 +4629,7 @@ window.__ModuleLoader__.load({
         dispose() {
           disposed = true
           setActive(false)
+          state.at = win.performance.now()
           view?.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', sync)
           win.removeEventListener('focus', sync); win.removeEventListener('blur', sync)
         },
@@ -4670,13 +4706,12 @@ window.__ModuleLoader__.load({
         const el = canvas.current, card = el.closest('[data-composer-card]')
         if (!card) return
         const doc = el.ownerDocument, clock = doc.defaultView.performance
-        const prior = takePhase(doc, scene, clock.now())
-        root.current.toggleAttribute('data-sst-continuous', !!prior?.continuous)
-        const instance = animateTop(el, card, scene, dark, level, { phase: prior?.phase })
+        const { entry, continuous } = getSharedEngine(doc, scene, clock.now())
+        root.current.toggleAttribute('data-sst-continuous', continuous)
+        const instance = animateTop(el, card, scene, dark, level, { shared: entry })
         engine.current = instance
         return () => {
           if (!instance) return
-          handoffs.set(doc, { scene, phase: instance.phase, at: clock.now() })
           instance.dispose()
         }
       }, [scene, dark, level])
