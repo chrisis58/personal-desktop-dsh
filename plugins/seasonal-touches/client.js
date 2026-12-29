@@ -1559,10 +1559,12 @@ window.__ModuleLoader__.load({
               }
             }
             if (melted) pathDirty = true;
+          }
 
-            ctx.fillStyle = `rgb(${pal.flakeRgb})`;
-            for (let idxF = 0; idxF < flakes.length; idxF++) {
-              const f = flakes[idxF];
+          ctx.fillStyle = `rgb(${pal.flakeRgb})`;
+          for (let idxF = 0; idxF < flakes.length; idxF++) {
+            const f = flakes[idxF];
+            if (dt > 0) {
               const prevY = f.y;
               f.y += f.vy * dt;
               f.x += Math.sin(nowSec * f.sw + f.ph) * 7 * dt;
@@ -1590,15 +1592,15 @@ window.__ModuleLoader__.load({
                 }
               }
               if (f.y > H + 4) resetFlake(f, true);
-              // Fewer flakes visible as typing grows
-              const densityVis = clamp01((presence * flakes.length - idxF) * 0.45 + 0.15);
-              const alpha = f.a * pal.flakeA * densityVis * clamp01(f.y / 22) * (f.y > ledge.y + 4 ? clamp01(1 - (f.y - (ledge.y + 4)) / 18) : 1);
-              if (alpha > 0.01) {
-                ctx.globalAlpha = clamp01(alpha);
-                ctx.beginPath();
-                ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-                ctx.fill();
-              }
+            }
+            // Fewer flakes visible as typing grows
+            const densityVis = clamp01((presence * flakes.length - idxF) * 0.45 + 0.15);
+            const alpha = f.a * pal.flakeA * densityVis * clamp01(f.y / 22) * (f.y > ledge.y + 4 ? clamp01(1 - (f.y - (ledge.y + 4)) / 18) : 1);
+            if (alpha > 0.01) {
+              ctx.globalAlpha = clamp01(alpha);
+              ctx.beginPath();
+              ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+              ctx.fill();
             }
           }
 
@@ -4505,7 +4507,7 @@ window.__ModuleLoader__.load({
     function getSharedEngine(doc, scene, now) {
       let entry = sharedEngines.get(doc)
       if (entry?.scene === scene) {
-        const continuous = now - entry.at < 1500
+        const continuous = entry.visible > 0 || now - entry.at < 1500
         entry.at = now
         return { entry, continuous }
       }
@@ -4515,6 +4517,7 @@ window.__ModuleLoader__.load({
         phase: 0,
         warmed: false,
         cardW: 0,
+        visible: 0,
         at: now,
       }
       sharedEngines.set(doc, entry)
@@ -4523,7 +4526,7 @@ window.__ModuleLoader__.load({
 
     function isSharedContinuous(doc, scene, now) {
       const entry = sharedEngines.get(doc)
-      return !!entry && entry.scene === scene && now - entry.at < 1500
+      return !!entry && entry.scene === scene && (entry.visible > 0 || now - entry.at < 1500)
     }
 
     function animateTop(canvas, card, scene, dark, level, { shared, viewport = canvas, preview = false, onPause } = {}) {
@@ -4539,11 +4542,18 @@ window.__ModuleLoader__.load({
         phase: 0,
         warmed: false,
         cardW: 0,
+        visible: 0,
         at: 0,
       }
       const { engine } = state
-      let cardW = 0, visible = false, painted = false
+      let cardW = 0, visible = false, painted = false, countedVisible = false
       let lastLength = 0, lastTypeAt = 0
+      function setVisibleState(next) {
+        if (next === countedVisible) return
+        countedVisible = next
+        state.visible = max(0, (state.visible || 0) + (next ? 1 : -1))
+        state.at = win.performance.now()
+      }
       function draw(dt) {
         if (!cardW) return
         engine.stepAndDraw(ctx, state.phase, dt, themeMode, 1)
@@ -4617,6 +4627,7 @@ window.__ModuleLoader__.load({
         const nextVisible = entry.isIntersecting
         if (nextVisible && !visible) painted = false
         visible = nextVisible
+        setVisibleState(nextVisible)
         sync()
       })
       resize.observe(card, { box: 'border-box' })
@@ -4646,6 +4657,7 @@ window.__ModuleLoader__.load({
         },
         dispose() {
           disposed = true
+          setVisibleState(false)
           setActive(false)
           state.at = win.performance.now()
           view?.disconnect(); resize.disconnect(); doc.removeEventListener('visibilitychange', sync)

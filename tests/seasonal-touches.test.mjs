@@ -90,6 +90,27 @@ test('all twelve upstream top-overlay engines render full, thumbnail, typing and
   tide.triggerSend()
   tide.stepAndDraw(probe(y => { if (y < minYAfter) minYAfter = y }), 1.55, .05, 'dark', 1)
   assert.ok(Math.abs(minYAfter - minYBefore) < 1.5, `tide jumped abruptly on send: ${minYBefore} -> ${minYAfter}`)
+
+  // Zero-dt redraws (used on session reveal, mount, resize and still mode) must keep rendering snowflakes and particles.
+  const snow = agy.createTopLayerEngine('winter-snow')
+  snow.resize(672, 124, { x: 11, y: 96, w: 650 })
+  const snowPhase = agy.warmEngine(snow, ctx, 'light', 12, .05)
+  let arcsDt0 = 0, arcsStep = 0
+  snow.stepAndDraw({ ...ctx, arc(...args) { finite(...args); arcsDt0++ } }, snowPhase, 0, 'light', 1)
+  snow.stepAndDraw({ ...ctx, arc(...args) { finite(...args); arcsStep++ } }, snowPhase + .05, .05, 'light', 1)
+  assert.ok(arcsDt0 >= 15, `expected falling snowflakes to render at dt=0, got ${arcsDt0} arc calls`)
+  assert.ok(Math.abs(arcsDt0 - arcsStep) <= 4, `dt=0 flake count (${arcsDt0}) diverged from stepped frame (${arcsStep})`)
+
+  for (const scene of scenes) {
+    const presetId = cornerPresets[scene]
+    const eng = agy.createTopLayerEngine(presetId)
+    eng.resize(672, 124, { x: 11, y: 96, w: 650 })
+    const t0 = agy.warmEngine(eng, ctx, 'dark', 20, .05)
+    let drawsAt0 = 0
+    const counter = { ...ctx, fill() { drawsAt0++ }, stroke() { drawsAt0++ }, fillRect(...args) { finite(...args); drawsAt0++ } }
+    eng.stepAndDraw(counter, t0, 0, 'dark', 1)
+    assert.ok(drawsAt0 > 0, `${presetId} rendered blank frame at dt=0`)
+  }
 })
 
 test('AGY growth shrinks over 24 characters, and clearing restores the original pattern', () => {
@@ -225,6 +246,14 @@ test('switch sessions seamlessly by reusing the live engine and resume after vis
   const isolated = agy.getSharedEngine(otherDoc, 'snow', 125)
   assert.equal(isolated.continuous, false)
   assert.notEqual(isolated.entry.engine, first.entry.engine)
+
+  // While another session is still visibly mounted (even after 30s idle), switching stays continuous.
+  first.entry.visible = 1
+  assert.equal(agy.isSharedContinuous(doc, 'snow', 3600000), true)
+  const idleSwitch = agy.getSharedEngine(doc, 'snow', 3600000)
+  assert.equal(idleSwitch.continuous, true)
+  first.entry.visible = 0
+  first.entry.at = 120
 
   // Returning after visiting another main panel (> 1.5s) preserves the engine state but lets entrance fade in.
   const resumed = agy.getSharedEngine(doc, 'snow', 3600000)
