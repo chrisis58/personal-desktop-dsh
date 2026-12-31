@@ -119,8 +119,8 @@
       "category": "sessions",
       "title": { "en": "Permission Preferences", "zh": "权限偏好" },
       "description": {
-        "en": "Set permissions for new sessions or remember the last manual selection. Defaults to Auto review, which requires Auto authorization review.",
-        "zh": "在通用设置中指定新会话权限，或记住上次手动选择。默认选用自动审查，需启用官方「自动授权审查」。"
+        "en": "Choose a default or remember the last choice. Settings and composer menus switch without confirmation. Auto review is the default and requires Auto authorization review.",
+        "zh": "指定新会话权限或记住上次选择。设置页和输入框菜单均无需二次确认。默认使用自动审查，需启用官方「自动授权审查」。"
       }
     },
     {

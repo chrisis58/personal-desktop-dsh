@@ -185,8 +185,24 @@ test('installed DSH pins its default, admits Auto before input, and restores a m
     assert.equal(presets.current(restored), 'workspace-write')
   })
 
-test('installed SlotCore shows one permission row and reveals the original on disposal',
-  { skip: !process.env.DSH_INSTALL_DIR }, () => {
+test('both menus submit a changed choice directly but ignore locked, unchanged or missing choices', () => {
+  const source = readFileSync(new URL('../plugins/permission-preferences/client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('function selectMode(')
+  const end = source.indexOf('function Picker(', start)
+  assert.ok(start >= 0 && end > start)
+  const select = runInNewContext(source.slice(start, end) + ';selectMode')
+  const calls = []
+  const options = [...modes, 'remember'].map(value => ({ value }))
+  const props = { value: 'read-only', options, onSelect: value => calls.push(value) }
+  for (const choice of ['auto', 'danger-full-access', 'remember', 'workspace-write']) select(choice, props)
+  select('danger-full-access', { ...props, disabled: true })
+  select('read-only', props)
+  select('custom', props)
+  assert.deepEqual(calls, ['auto', 'danger-full-access', 'remember', 'workspace-write'])
+})
+
+test('installed SlotCore replaces both menus, targets the right session and restores both on disposal',
+  { skip: !process.env.DSH_INSTALL_DIR }, async () => {
     const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
     function load(file) {
       let module
@@ -196,9 +212,13 @@ test('installed SlotCore shows one permission row and reveals the original on di
     const { SlotCore } = load(require.resolve('@deepseek-ai/dsh-client-ui-slots/client')).factory(require)
     const slots = new SlotCore()
     const name = 'settings.general.group.display.item'
-    slots.register({ name: 'root', children: { [name]: { kind: 'list', scope: 'root' } } }, () => {})
+    const composer = 'conversation.input.permission'
+    slots.register({ name: 'root', children: {
+      [name]: { kind: 'list', scope: 'root' }, [composer]: { kind: 'single', scope: 'session' },
+    } }, () => {})
     const original = () => {}
     slots.register({ name, id: 'permission', order: 0 }, original)
+    slots.register({ name: composer }, original)
     const bundle = new URL('../plugins/permission-preferences/', import.meta.url)
     const client = load(new URL('client.js', bundle))
     const pkg = JSON.parse(readFileSync(new URL('package.json', bundle)))
@@ -206,13 +226,34 @@ test('installed SlotCore shows one permission row and reveals the original on di
     assert.equal(client.id, pkg.name)
     assert.equal(row.name, pkg.name)
     const off = []
+    const calls = []
+    let refresh, reconnect
+    let values = [...modes]
     client.factory(() => ({})).apply({
       effect(register) { off.push(register()) },
+      connection: { generation: { subscribe(fn) { reconnect = fn; return () => { reconnect = null } } } },
+      remote: {
+        $on(event, fn) {
+          assert.equal(event, 'permission-presets/catalog-changed')
+          refresh = fn
+          return () => { refresh = null }
+        },
+        permissionPresets: { catalog: async () => ({ ok: true, value: { options: values.map(value => ({ value })) } }) },
+        commands: { async execute(id, line, attachments) {
+          assert.equal(attachments.length, 0)
+          calls.push([id, line])
+          return { ok: true, value: { result: { kind: id === 'failed' ? 'error' : 'success' } } }
+        } },
+      },
       configForms: {
         get(id) { assert.equal(id, row.id); return {} },
         whileServed([id], register) { assert.equal(id, row.id); return register() },
       },
-      slots: { inject: (_, register) => register(), register: slots.register.bind(slots) },
+      slots: { inject(_, register) {
+        const dispose = register()
+        off.push(dispose)
+        return () => {}
+      }, register: slots.register.bind(slots) },
       locale: { register(ns, { en, zh }) {
         assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
         for (const value of [...modes, 'remember']) assert.ok(en[value] && zh[value])
@@ -221,7 +262,24 @@ test('installed SlotCore shows one permission row and reveals the original on di
     })
     assert.equal(slots.entriesOfSlot(name).length, 1)
     assert.notEqual(slots.entriesOfSlot(name)[0].component, original)
+    assert.equal(slots.entriesOfSlot(composer).length, 1)
+    const entry = slots.entriesOfSlot(composer)[0]
+    assert.notEqual(entry.component, original)
+    await refresh()
+    assert.equal(await entry.inject('a').selectPermission('auto'), true)
+    assert.equal(await entry.inject('b').selectPermission('danger-full-access'), true)
+    assert.equal(await entry.inject('failed').selectPermission('auto'), false)
+    assert.equal(await entry.inject('a').selectPermission('remember'), false)
+    values = ['read-only']
+    await refresh()
+    assert.equal(await entry.inject('a').selectPermission('auto'), false)
+    assert.deepEqual(calls, [
+      ['a', '/permission auto'], ['b', '/permission danger-full-access'], ['failed', '/permission auto'],
+    ])
     for (const dispose of off.reverse()) dispose()
+    assert.equal(refresh, null)
+    assert.equal(reconnect, null)
     assert.equal(slots.entriesOfSlot(name).length, 1)
     assert.equal(slots.entriesOfSlot(name)[0].component, original)
+    assert.equal(slots.entriesOfSlot(composer)[0].component, original)
   })

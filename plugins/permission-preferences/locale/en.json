@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Permission Preferences",
-    "description": "Choose a mode in General → Chat experience or remember the last manual choice. Defaults to Auto review, which requires Auto authorization review and runs approved tools outside the sandbox."
+    "description": "Set a default in General → Chat experience or remember the last choice. Settings and composer menus switch without confirmation and mark Full access in red. Auto review is the default and requires Auto authorization review."
   }
 }
