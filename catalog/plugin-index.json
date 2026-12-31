@@ -511,8 +511,8 @@
         "zh": "权限偏好"
       },
       "description": {
-        "en": "Set permissions for new sessions or remember the last manual selection. Defaults to Auto review, which requires Auto authorization review.",
-        "zh": "在通用设置中指定新会话权限，或记住上次手动选择。默认选用自动审查，需启用官方「自动授权审查」。"
+        "en": "Choose a default or remember the last choice. Settings and composer menus switch without confirmation. Auto review is the default and requires Auto authorization review.",
+        "zh": "指定新会话权限或记住上次选择。设置页和输入框菜单均无需二次确认。默认使用自动审查，需启用官方「自动授权审查」。"
       },
       "metadata": {
         "category": "sessions",
@@ -521,12 +521,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icmV2aWV3LWxvb3AiIHgxPSI5IiB5MT0iOCIgeDI9IjI1IiB5Mj0iMjgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzIxQjZBMSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM1MDc5RTQiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxnIHN0cm9rZT0idXJsKCNyZXZpZXctbG9vcCkiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogICAgPHBhdGggZD0iTTI4IDE4YTEwIDEwIDAgMSAxLTIuMi02LjNNMjUuOCA2Ljh2NWgtNSIvPgogIDwvZz4KICA8cGF0aCBkPSJtMTMuNSAxOC4zIDMuMSAzLjEgNi02IiBzdHJva2U9IiMyODlFQUEiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPC9zdmc+Cg==",
       "versions": [
         {
-          "version": "1.0.1",
-          "publishTimestamp": 1798741004,
+          "version": "1.0.2",
+          "publishTimestamp": 1798743704,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "88e681b47c3da7a08df3b6e7c210076aa48b29a7",
+            "commit": "110d34935fbdf0bff5ddf333d4ea5471664d42c0",
             "path": "plugins/permission-preferences"
           },
           "engines": {
