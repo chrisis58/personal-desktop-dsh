@@ -546,8 +546,8 @@
         "zh": "规格看板"
       },
       "description": {
-        "en": "Manage OpenSpec changes with Spec Manager and built-in Spec Swarm. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills.",
-        "zh": "用 Spec Manager 管理 OpenSpec 变更，通过内置的 Spec Swarm 协调子代理。需启用 sidebar-compact 和 thread-shelves 1.1.1 或更新版。按角色挂载技能需安装角色库。"
+        "en": "Manage OpenSpec changes with Spec Manager and built-in Spec Swarm. Requires sidebar-compact. Optionally use Thread Shelves to hide settled discussions and Role Library for Worker skills.",
+        "zh": "用 Spec Manager 管理 OpenSpec 变更，通过内置的 Spec Swarm 协调子代理。需启用 sidebar-compact。可选用 Thread Shelves 隐藏已收尾的讨论，用角色库为子代理挂载技能。"
       },
       "metadata": {
         "category": "workflow",
@@ -556,12 +556,12 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjYwIiBoZWlnaHQ9IjYwIiByeD0iMTYiIGZpbGw9IiMxNTU5NTIiLz4KICA8cGF0aCBmaWxsPSIjZTlmZmY0IiBkPSJNMTMgMTVoMTB2MzFIMTN6TTI3IDE1aDEwdjE5SDI3ek00MSAxNWgxMHYxMUg0MXoiLz4KICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNhM2VkYmEiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJtMzQgNDQgNSA1IDEyLTEzIi8+Cjwvc3ZnPgo=",
       "versions": [
         {
-          "version": "1.4.19",
-          "publishTimestamp": 1798727874,
+          "version": "1.4.20",
+          "publishTimestamp": 1798737711,
           "source": {
             "type": "git",
             "url": "https://github.com/chrisis58/personal-desktop-dsh",
-            "commit": "e8a763ef4e80f76b0158686f0e84b25bd502ce13",
+            "commit": "d9458455e494d83f88f2d86f3e108e667c16b5ed",
             "path": "plugins/task-board"
           },
           "engines": {
