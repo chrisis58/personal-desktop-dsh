@@ -115,6 +115,15 @@
       }
     },
     {
+      "name": "@local/permission-preferences",
+      "category": "sessions",
+      "title": { "en": "Permission Preferences", "zh": "权限偏好" },
+      "description": {
+        "en": "Set permissions for new sessions or remember the last manual selection. Defaults to Auto review, which requires Auto authorization review.",
+        "zh": "在通用设置中指定新会话权限，或记住上次手动选择。默认选用自动审查，需启用官方「自动授权审查」。"
+      }
+    },
+    {
       "name": "@local/role-library",
       "category": "workflow",
       "title": { "en": "Role Library", "zh": "角色库" },

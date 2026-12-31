@@ -1,0 +1,4 @@
+- insert:
+    - id: permission-preferences
+      name: '@local/permission-preferences'
+      config: {}

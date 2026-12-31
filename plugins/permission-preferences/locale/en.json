@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Permission Preferences",
+    "description": "Choose a mode in General → Chat experience or remember the last manual choice. Defaults to Auto review, which requires Auto authorization review and runs approved tools outside the sandbox."
+  }
+}

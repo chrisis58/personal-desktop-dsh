@@ -1,0 +1,24 @@
+{
+  "name": "@local/permission-preferences",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Choose the permission mode for new sessions or remember the last manual selection. Defaults to Auto review.",
+  "engines": { "dsh": "^0.4.0-rc.1" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "preferences.js", "client.js", "cordis.patch.yml", "README.md", "locale/*.json", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings-general", "@deepseek-ai/dsh-client-ui-permission-presets"]
+    }
+  }
+}
