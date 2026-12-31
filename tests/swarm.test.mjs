@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { apply } from '../plugins/task-board/spec-swarm/index.js'
@@ -13,7 +16,7 @@ const load = process.env.DSH_INSTALL_DIR && createRequire(join(process.env.DSH_I
 const schema = new Proxy(() => schema, { get: () => schema })
 const z = load ? load('zod').z : schema
 async function setup(t, optional = true) {
-  const sessions = new Map(), handlers = {}, contexts = {}, services = {}, cleanups = []
+  const sessions = new Map(), presets = new Map(), handlers = {}, contexts = {}, services = {}, cleanups = []
   const events = [], started = [], sent = [], stopped = [], assigned = []
   const change = { change_id: 'demo', path: 'openspec/changes/demo/', shared_prompt: 'first', progress: { done: 1, total: 3 } }
   let resolve, projection, native
@@ -30,7 +33,7 @@ async function setup(t, optional = true) {
     const session = { id, header: { parentSession: parent?.id, agentPreset: preset, origin: parent ? 'subagent' : 'user' },
       append(type, data) {
         events.push({ id, type, data })
-        session.state = projection.apply(session.state ?? projection.init(), { type, data })
+        session.state = projection.apply(session.state ?? projection.init(session.header), { type, data })
         if (load) projection.stateSchema.parse(session.state)
       } }
     const agent = { id, session, parent, status: 'idle', model: { current: () => ({ provider: 'p', model: 'main' }), select: assert.fail } }
@@ -47,8 +50,16 @@ async function setup(t, optional = true) {
     agent.tools = () => native ? native.tools.getAll(agent) : registries.flatMap(r => r.getAll(agent))
     agent.command = () => native ? native.commands.view(agent).get('spec-swarm')?.definition : commands[0]
     agent.run = rawInput => agent.command().handler({ agent, rawInput })
-    agent.call = (args, name = 'spec_swarm') => agent.tools().find(t => t.name === name).execute(args,
-      { agent, signal: new AbortController().signal })
+    agent.call = (args, name = 'spec_swarm', signal = new AbortController().signal) =>
+      agent.tools().find(t => t.name === name).execute(args, { agent, signal })
+    agent.choose = agentPreset => {
+      // DSH rebinds the same live Agent before appending the selection.
+      presets.set(agent.ctx, agentPreset)
+      const event = { type: 'agent-preset/selected', data: { agentPreset } }
+      session.append(event.type, event.data)
+      handlers['session/event'](session, event)
+      handlers['agent-preset/selected']?.(agent.id, agentPreset)
+    }
     sessions.set(id, agent)
     handlers['agent/created']?.({ agent })
     return agent
@@ -63,10 +74,10 @@ async function setup(t, optional = true) {
     } },
     sessionProjections: { register(spec) {
       projection = spec
-      return { stateOf: session => session.state ?? spec.init() }
+      return { stateOf: session => session.state ?? spec.init(session.header) }
     } },
     agents: { list: () => [...sessions.values()], get: id => sessions.get(id) },
-    agentPresets: { composedPreset: scope => [...sessions.values()].find(a => a.ctx === scope)?.session.header.agentPreset },
+    agentPresets: { composedPreset: scope => presets.get(scope) ?? [...sessions.values()].find(a => a.ctx === scope)?.session.header.agentPreset },
     systemPrompt: {
       context(c) { contexts.runtime = c; contexts.change = c.text },
       section(s) { contexts.section = s; contexts.policy = s.text },
@@ -96,6 +107,7 @@ async function setup(t, optional = true) {
         assigned.push(resolve?.(spec.childId))
         if (spec.name === 'bad-2') throw Error('capacity')
         const child = add(spec.childId, spec.agentPreset, spec.parent)
+        if (spec.agentOptions) child.model.current = () => spec.agentOptions
         handlers['session/event'](child.session, { type: 'turn/end', data: {} })
         return { childId: child.id, result: Promise.resolve() }
       },
@@ -110,6 +122,175 @@ async function setup(t, optional = true) {
   return { root, other, agy, existing, ctx, services, started, sent, stopped, assigned, contexts,
     events, handlers, change, resolve, unload, child: i => sessions.get(started[i].childId) }
 }
+
+function deferred() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
+// Pause a host call after starting it, without depending on timer ordering.
+function hold(service, method) {
+  const original = service[method]
+  const ready = deferred(), gate = deferred()
+  service[method] = async (...args) => {
+    const result = await original.apply(service, args)
+    ready.resolve()
+    await gate.promise
+    return result
+  }
+  return { ready: ready.promise, release: gate.resolve }
+}
+
+const dispatch = { action: 'add', name: 'dev', brief: 'Implement' }
+
+test('selecting a preset in place installs tools once and retires the old Manager scope', async t => {
+  const { other, root, child, contexts, services, resolve, ctx, unload } = await setup(t)
+  const tools = ['spec_swarm', 'spec_swarm_post']
+  other.choose('spec-manager')
+  other.choose('spec-manager')
+  assert.deepEqual(other.tools().map(t => t.name).sort(), tools)
+  assert.equal((await other.run('status')).kind, 'success')
+  other.choose('standard')
+  assert.equal(other.command(), undefined)
+  assert.deepEqual(other.tools(), [])
+  await root.run('config max-workers 6')
+  await root.run('title old-title')
+  await root.call({ ...dispatch, role: 'Reviewer' })
+  root.choose('spec-manager')
+  assert.equal(root.session.state.enabled, true)
+  assert.equal(root.session.state.members.dev.sessionId, child(0).id)
+  root.choose('standard')
+  assert.equal(root.command(), undefined)
+  assert.deepEqual(root.tools(), [])
+  assert.deepEqual(child(0).tools(), [])
+  assert.deepEqual(resolve(child(0).id), [])
+  assert.equal(contexts.change(root), '')
+  assert.equal(services.specSwarm.summary(root.id), undefined)
+  root.choose('spec-manager')
+  assert.deepEqual(root.tools().map(t => t.name).sort(), tools)
+  assert.equal(root.session.state.maxWorkers, 6)
+  assert.equal(root.session.state.title, '')
+  assert.equal(root.session.state.enabled, false)
+  assert.deepEqual(root.session.state.members, {})
+  assert.deepEqual(root.session.state.posts, [])
+  unload()
+  await apply(ctx)
+  assert.equal(root.tools().length, 2)
+  assert.equal(other.command(), undefined)
+  assert.equal(root.session.state.enabled, false)
+})
+
+test('legacy Swarm events replay independently of cached v1 state and preserve saved settings only on exit', () => {
+  const spec = createSwarmProjection(z)
+  assert.notEqual(spec.key, 'specSwarm')
+  const history = [
+    { type: SWARM_EVENTS.config, data: { enabled: true, title: 'old', defaultWorktree: true } },
+    { type: SWARM_EVENTS.member, data: { name: 'dev', sessionId: 'old', roleName: 'Developer' } },
+    { type: SWARM_EVENTS.post, data: { body: 'old note' } },
+  ]
+  const active = history.reduce(spec.apply, spec.init({ agentPreset: 'spec-manager' }))
+  assert.equal(active.members.dev.roleName, 'Developer')
+  assert.equal(active.posts[0].body, 'old note')
+  const select = agentPreset => ({ type: 'agent-preset/selected', data: { agentPreset } })
+  const reset = [select('standard'), ...history, select('spec-manager')].reduce(spec.apply, active)
+  assert.equal(reset.enabled, false)
+  assert.equal(reset.defaultWorktree, true)
+  assert.deepEqual(reset.posts, [])
+  assert.deepEqual(reset.members, {})
+  assert.equal(reset.title, '')
+  if (load) spec.wire.viewSchema.parse(spec.wire.view(reset))
+})
+
+test('installed DSH can register both generations during a live upgrade and replay the old log',
+  { skip: !load }, async t => {
+    const { Context } = load('@deepseek-ai/cordis')
+    const { SessionDataService } = load('@deepseek-ai/dsh-session-data')
+    const { SessionProjectionRegistry } = load('@deepseek-ai/dsh-session-projection')
+    const native = new Context()
+    new SessionDataService(native)
+    const registry = new SessionProjectionRegistry(native)
+    const legacy = await registry.register({ key: 'specSwarm', stateVersion: 1, stateSchema: z.string(),
+      init: () => 'cached v1', apply: state => state })
+    t.after(() => legacy.dispose())
+    const events = [
+      { seq: 0, type: SWARM_EVENTS.config, data: { enabled: true, title: 'Imported' } },
+      { seq: 1, type: SWARM_EVENTS.member, data: { name: 'review', roleName: 'Reviewer', sessionId: 'old' } },
+    ]
+    const view = { header: { agentPreset: 'spec-manager' }, inheritedEventCount: 0, seq: events.length,
+      snapshotEvents: () => events }
+    const session = { readonlyView: () => view }
+    assert.equal(legacy.stateOf(session), 'cached v1')
+    const next = await registry.register(createSwarmProjection(z))
+    t.after(() => next.dispose())
+    assert.equal(next.stateOf(session).members.review.roleName, 'Reviewer')
+    assert.equal(legacy.stateOf(session), 'cached v1')
+    const upgradedAgain = await registry.register(createSwarmProjection(z))
+    t.after(() => upgradedAgain.dispose())
+    assert.equal(upgradedAgain.stateOf(session).title, 'Imported')
+  })
+
+test('DSH 0.4 pauses a worker once on terminal quota errors and leaves recovery to DSH', async t => {
+  const { root, child, handlers } = await setup(t)
+  await root.call(dispatch)
+  const agent = child(0)
+  const finish = handlers['agent/request-finish']
+  assert.equal(typeof finish, 'function')
+  assert.equal(handlers['agent/request-error'], undefined)
+  const quota = { kind: 'error', failure: { status: 429, message: 'Too many requests' } }
+  const code = { kind: 'aborted', failure: { code: 'INSUFFICIENT_QUOTA' } }
+  const emit = async (type, reason) => {
+    handlers['session/event'](agent.session, { type, data: { turn: 1, reason } })
+    await Promise.resolve()
+  }
+  const attempt = (reason, decision) => finish({ agent, reason, turn: 1 }, async () => decision)
+  const current = () => root.session.state.members.dev.state
+  const notices = () => root.session.state.posts.filter(p => p.kind === 'status')
+  await emit('turn/start')
+  const retry = { kind: 'retry', beforeResend: assert.fail }
+  assert.equal(await attempt(quota, retry), retry)
+  assert.equal(current(), 'working')
+  // Even an outer retry listener can decide to try again after downstream returns.
+  await attempt(quota)
+  await attempt({ kind: 'stop' })
+  await emit('turn/end', { kind: 'completed' })
+  assert.equal(current(), 'waiting')
+  assert.deepEqual(notices(), [])
+  await emit('turn/start')
+  await attempt(quota)
+  await emit('turn/end', { kind: 'aborted', reason: { kind: 'user' } })
+  assert.deepEqual(notices(), [])
+  for (const reason of [quota, code]) {
+    await emit('turn/start')
+    await attempt(reason)
+    await emit('turn/end', { kind: 'error' })
+    await emit('turn/end', { kind: 'error' })
+    assert.equal(current(), 'paused')
+  }
+  assert.equal(notices().length, 2)
+  assert.deepEqual(notices()[0].to, ['coordinator'])
+  assert.match(notices()[0].body, /@dev.*action="model"/)
+  await emit('turn/start')
+  await attempt({ kind: 'error', failure: { status: 500 } })
+  await emit('turn/end', { kind: 'error' })
+  assert.equal(current(), 'stopped')
+  assert.equal(notices().length, 2)
+})
+
+test('an immediate 429 during activation is retained when the worker joins', async t => {
+  const { root, ctx, child, handlers } = await setup(t)
+  const start = ctx.subagents.startActivation
+  ctx.subagents.startActivation = async spec => {
+    const activation = await start(spec)
+    handlers['session/event'](child(0).session, { type: 'turn/end', data: {
+      reason: { kind: 'error', error: { code: 'RATE_LIMIT', status: 429 } },
+    } })
+    return activation
+  }
+  await root.call(dispatch)
+  assert.equal(root.session.state.members.dev.state, 'paused')
+  assert.equal(root.session.state.posts.filter(p => p.kind === 'status').length, 1)
+})
 
 test('stall timer waits for real Manager idle and ignores running or queued work', async t => {
   const { root, child, handlers, events } = await setup(t)
@@ -277,7 +458,9 @@ test('role exists before activation, shared instructions refresh, notices target
   await assert.rejects(review.call({ ...args, name: 'nested' }))
   await root.call({ action: 'add', name: 'dev', brief: 'Implement', model: 'p/other@low' })
   assert.equal(started[1].agentOptions.model, 'other')
-  await child(1).call({ message: '@review ready' }, 'spec_swarm_post')
+  const notice = await child(1).call({ message: '@review ready' }, 'spec_swarm_post')
+  assert.deepEqual(notice.delivered, ['review'])
+  assert.deepEqual(notice.skipped, [])
   assert.equal(sent.length, 1)
   assert.equal(sent[0][1], review.id)
   assert.equal((await root.call({ action: 'status' })).ok, true)
@@ -399,6 +582,174 @@ test('a late validation cannot change a team that was closed and reopened', asyn
   assert.deepEqual(changes, [])
 })
 
+for (const invalidation of ['Change lost', 'Change reassigned', 'unload', 'switch back', 'cancel']) {
+  test('an unfinished activation rolls back only its own dispatch on ' + invalidation, async t => {
+    const { root, ctx, child, services, events, stopped, unload, resolve, started, change } = await setup(t)
+    const controller = new AbortController()
+    const gate = hold(ctx.subagents, 'startActivation')
+    const add = root.call({ ...dispatch, n: 2, role: 'Reviewer' }, 'spec_swarm', controller.signal)
+    await gate.ready
+    const id = child(0).id
+    if (invalidation === 'Change lost') delete services.specBoard
+    if (invalidation === 'Change reassigned') change.change_id = 'other'
+    if (invalidation === 'unload') { unload(); await apply(ctx) }
+    if (invalidation === 'switch back') { root.choose('standard'); root.choose('spec-manager') }
+    if (invalidation === 'cancel') controller.abort()
+    const mark = events.length
+    gate.release()
+    await assert.rejects(add, /changed|no longer|aborted|expired/i)
+    assert.deepEqual(events.slice(mark), [])
+    assert.equal(started.length, 1)
+    assert.deepEqual(stopped, [id])
+    assert.deepEqual(resolve(id), [])
+    assert.deepEqual(child(0).tools(), [])
+  })
+}
+
+async function worktreeFixture(t) {
+  const repo = await realpath(await mkdtemp(join(tmpdir(), 'swarm worktree ')))
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 3 }))
+  const git = async (...args) => (await promisify(execFile)('git', [
+    '-c', 'user.name=Swarm Test', '-c', 'user.email=swarm@example.invalid',
+    '-c', 'commit.gpgSign=false', ...args,
+  ], { cwd: repo, windowsHide: true })).stdout.trim()
+  await git('init', '-q', '-b', 'main')
+  await git('commit', '--allow-empty', '-qm', 'baseline')
+  const team = await setup(t)
+  team.root.session.header.cwd = repo
+  return { ...team, repo, git }
+}
+
+test('stale activation releases clean worktrees but keeps edits made before rollback', async t => {
+  const { root, ctx, services, started, git } = await worktreeFixture(t)
+  const board = services.specBoard
+  for (const name of ['clean', 'dirty']) {
+    services.specBoard = board
+    const gate = hold(ctx.subagents, 'startActivation')
+    const add = root.call({ ...dispatch, name, workspace: 'worktree' })
+    await gate.ready
+    const file = join(started.at(-1).cwd, 'draft.md')
+    if (name === 'dirty') await writeFile(file, 'keep this draft')
+    delete services.specBoard
+    gate.release()
+    await assert.rejects(add, /Change binding changed/)
+    const listed = await git('worktree', 'list', '--porcelain')
+    if (name === 'clean') assert.doesNotMatch(listed, /spec-swarm\/clean/)
+    else assert.equal(await readFile(file, 'utf8'), 'keep this draft')
+  }
+})
+
+test('Worktree land and stop keep unmerged commits until the user explicitly lands them', async t => {
+  const { root, started, git, repo } = await worktreeFixture(t)
+  await root.call({ ...dispatch, workspace: 'worktree' })
+  const { cwd } = started[0]
+  await writeFile(join(cwd, 'ready.md'), 'verified')
+  await git('-C', cwd, 'add', 'ready.md')
+  await git('-C', cwd, 'commit', '-qm', 'worker commit')
+  assert.equal((await root.run('kill dev')).kind, 'error')
+  assert.equal((await root.run('land dev ff-only')).kind, 'success')
+  assert.equal(await readFile(join(repo, 'ready.md'), 'utf8'), 'verified')
+  assert.equal((await root.run('stop')).kind, 'success')
+  assert.doesNotMatch(await git('worktree', 'list', '--porcelain'), /spec-swarm\/dev/)
+})
+
+test('the kill tool can stop its target and reuse the name without reviving previous work', async t => {
+  const { root, child, stopped, change, events } = await setup(t)
+  await root.call(dispatch)
+  const member = child(0)
+  change.change_id = 'new-change'
+  const before = events.length
+  await assert.rejects(member.call({ message: '@coordinator old' }, 'spec_swarm_post'), /Change/)
+  assert.equal(events.length, before)
+  const result = await root.call({ action: 'kill', name: 'dev' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(stopped, [member.id])
+  await root.call(dispatch)
+  assert.equal(root.session.state.members.dev.sessionId, child(1).id)
+  assert.equal(root.session.state.members.dev.changeId, 'new-change')
+})
+
+test('a late model resolution cannot update a new worker with the same name', async t => {
+  const { root, ctx, child, events } = await setup(t)
+  await root.call(dispatch)
+  const gate = hold(ctx.llm, 'resolveCallConfig')
+  const old = root.call({ action: 'model', name: 'dev', model: 'p/expired' })
+  await gate.ready
+  assert.equal((await root.run('kill dev')).kind, 'success')
+  await root.call(dispatch)
+  const mark = events.length
+  gate.release()
+  await assert.rejects(old, /changed|no longer|expired/i)
+  assert.equal(root.session.state.members.dev.sessionId, child(1).id)
+  assert.equal(root.session.state.members.dev.model.model, 'main')
+  assert.equal(events.length, mark)
+})
+
+test('a late message after stop cannot wake a replacement or continue its delivery list', async t => {
+  const { root, ctx, sent, events } = await setup(t)
+  await root.call({ ...dispatch, n: 2 })
+  const gate = hold(ctx.subagents, 'sendMessage')
+  const old = root.call({ message: '@dev-1 @dev-2 check' }, 'spec_swarm_post')
+  await gate.ready
+  assert.equal((await root.run('stop')).kind, 'success')
+  await root.call({ ...dispatch, n: 2 })
+  const mark = events.length
+  gate.release()
+  await assert.rejects(old, /changed|no longer|expired/i)
+  assert.equal(sent.length, 1)
+  assert.equal(root.session.state.members['dev-1'].state, 'waiting')
+  assert.equal(events.length, mark)
+})
+
+test('a finished delivery is not resent or marked working after a fast reply', async t => {
+  const { root, child, ctx, handlers, sent } = await setup(t)
+  await root.call(dispatch)
+  const gate = hold(ctx.subagents, 'sendMessage')
+  const delivery = root.call({ message: '@dev check' }, 'spec_swarm_post')
+  await gate.ready
+  const worker = child(0)
+  for (const type of ['turn/start', 'turn/end']) {
+    handlers['session/event'](worker.session, { type, data: {} })
+    await Promise.resolve()
+  }
+  worker.model = { current: () => null, select() { throw Error('Agent no longer available') } }
+  gate.release()
+  const result = await delivery
+  assert.equal(sent.length, 1)
+  assert.deepEqual(result.delivered, ['dev'])
+  assert.deepEqual(result.skipped, [])
+  assert.equal(root.session.state.members.dev.state, 'waiting')
+})
+
+test('a delayed model validation does not overwrite a newer selection on the same worker', async t => {
+  const { root, ctx, child } = await setup(t)
+  await root.call(dispatch)
+  const changes = []
+  child(0).model.select = route => changes.push(route.model)
+  const validate = ctx.llm.resolveCallConfig
+  const gate = hold(ctx.llm, 'resolveCallConfig')
+  const old = root.call({ action: 'model', name: 'dev', model: 'p/outdated' })
+  await gate.ready
+  ctx.llm.resolveCallConfig = validate
+  await root.call({ action: 'model', name: 'dev', model: 'p/latest' })
+  gate.release()
+  await assert.rejects(old, /model changed/)
+  assert.deepEqual(changes, ['latest'])
+  assert.equal(root.session.state.members.dev.model.model, 'latest')
+})
+
+test('only the ongoing Change can apply a delayed coordinator effort change', async t => {
+  const { root, ctx, change } = await setup(t)
+  const changes = coordinatorModel(root, ctx, { provider: 'p', model: 'main' })
+  const gate = hold(ctx.llm, 'resolveCallConfig')
+  const old = root.call(effort('high'))
+  await gate.ready
+  change.change_id = 'other'
+  gate.release()
+  await assert.rejects(old, /changed|no longer|expired/i)
+  assert.deepEqual(changes, [])
+})
+
 test('event replay retains business roles and bounds history', () => {
   const projection = createSwarmProjection(z)
   let state = projection.init()
@@ -427,7 +778,7 @@ test('dock stays hidden until enabled, opens scoped panel and renders board, ros
       if (typeof type === 'function') return type(props)
       return { type, props, children }
     },
-    useRef: current => ({ current }), useEffect() {},
+    useRef: current => ({ current }), useEffect() {}, useSyncExternalStore: (_, read) => read(),
     useState: init => init === 'board' ? [tab, next => { tab = next }]
       : [typeof init === 'function' ? init() : init, () => {}],
   }))
@@ -445,8 +796,8 @@ test('dock stays hidden until enabled, opens scoped panel and renders board, ros
   assert.equal(dock(props), null)
   assert.ok(slots['sidebar.right.pane.tab.title'](props)[0].children[0].props.d.startsWith('M'))
   props.useProjection = key => {
-    assert.equal(key, 'specSwarm')
-    return { enabled: true, title: 'Demo', totalPosts: 1,
+    assert.equal(key, 'specSwarmV2')
+    return { enabled: true, presetActive: true, teamEpoch: 0, title: 'Demo', totalPosts: 1,
       members: { dev: { name: 'dev', parent: 'coordinator', roleName: 'Developer', state: 'working' } },
       posts: [{ id: 'post', from: 'dev', to: ['coordinator'], body: 'report', kind: 'post', ts: 42 }] }
   }
@@ -455,6 +806,14 @@ test('dock stays hidden until enabled, opens scoped panel and renders board, ros
     return Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.children)]
   }
   const buttons = nodes(dock(props)).filter(node => node.type === 'button')
+  assert.equal(buttons[1].props.type, 'button')
+  assert.equal(buttons[1].children[0].type, 'svg')
+  assert.equal(buttons[1].children[1], 'turnOff')
+  const busyStop = nodes(dock({ ...props, useSession: fn => fn({ running: true }) }))
+    .find(node => node.props?.['aria-label'] === 'turnOff')
+  assert.equal(busyStop.props.disabled, true)
+  busyStop.props.onClick()
+  assert.equal(calls.length, 0)
   buttons[0].props.onClick()
   assert.deepEqual(opened, [['p', 'spec-swarm']])
   const board = panel(props)
@@ -466,6 +825,53 @@ test('dock stays hidden until enabled, opens scoped panel and renders board, ros
   }
   await buttons[1].props.onClick()
   assert.deepEqual(calls, [['p', '/spec-swarm stop', []]])
+})
+
+test('dock drops late command errors and closes only the inactive preset panel', async () => {
+  const code = await readFile(new URL('../plugins/task-board/client.js', import.meta.url), 'utf8')
+  let entry, closed = 0
+  const slots = {}, effects = [], pending = deferred()
+  new Function('window', code)({ __ModuleLoader__: { load: spec => { entry = spec } } })
+  const plugin = entry.factory(() => ({})).__test.specSwarmClient(() => ({
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useSyncExternalStore: (_, read) => read(),
+    useState: x => [typeof x === 'function' ? x() : x, () => {}],
+    useEffect: fn => effects.push(fn), useRef: current => ({ current }),
+  }))
+  const ctx = {
+    slots: { inject: (_, fn) => fn(), register(spec, fn) { slots[spec.name] = fn } },
+    remote: { commands: { execute: () => pending.promise } },
+    sidebarRightTabs: { register() {} }, inject: (_, fn) => fn(ctx),
+    effect: fn => fn(), locale: { register() {} },
+  }
+  plugin.apply(ctx)
+  const dock = slots['conversation.input.dock'], panel = slots['sidebar.right.pane.tab']
+  let state = { enabled: true, presetActive: true, teamEpoch: 0 }
+  const props = { sessionId: 'demo', t: k => k, useProjection: () => state,
+    useTabInfo: () => ({ tab: { actions: { close() { closed++ } } } }) }
+  function render(slot) {
+    const tree = slot(props)
+    for (const run of effects.splice(0)) run()
+    return tree
+  }
+  const stop = tree => tree?.props?.['aria-label'] === 'turnOff' ? tree
+    : tree?.children?.map(stop).find(Boolean)
+  const command = stop(render(dock)).props.onClick()
+  assert.equal(stop(render(dock)).props.disabled, true)
+  state = undefined
+  render(panel)
+  assert.equal(closed, 0)
+  state = { enabled: false, presetActive: false, teamEpoch: 1 }
+  assert.equal(render(dock), null)
+  assert.equal(render(panel), null)
+  assert.equal(closed, 1)
+  state = { enabled: true, presetActive: true, teamEpoch: 1 }
+  pending.resolve({ ok: false, error: { message: 'stale error' } })
+  await command
+  assert.doesNotMatch(JSON.stringify(render(dock)), /stale error/)
+  assert.equal(stop(render(dock)).props.disabled, false)
+  await stop(render(dock)).props.onClick()
+  assert.match(JSON.stringify(render(dock)), /stale error/)
 })
 
 test('no dispatch without a bound Change and no stale team messages after archive', async t => {

@@ -1,14 +1,15 @@
 window.__ModuleLoader__.load({
   id: '@local/task-board',
   factory(require) {
-    // Adapted from dsh-antigravity-preset 0.8.7 (MIT). See spec-swarm/LICENSE.
+    // Adapted from dsh-antigravity-preset 0.8.7 and 0.9.3 (MIT). See spec-swarm/LICENSE.
     function specSwarmClient(require) {
-      const { createElement: h, useState, useEffect, useRef } = require('react');
+      const { createElement: h, useState, useEffect, useSyncExternalStore } = require('react');
+      const swarmKey = 'specSwarmV2';
       const swarmStyles = `
 .spec-swarm-ui-dock { box-sizing:border-box; width:calc(100% - var(--dsh-composer-side-clearance, 16px) * 2 - var(--dsh-composer-dock-inset, 8px) * 4); max-width:calc(var(--dsh-composer-card-max-width, 780px) - var(--dsh-composer-dock-inset, 8px) * 4); margin:0 auto; display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--dsw-alias-label-primary); font-size:13px; }
 .spec-swarm-ui-bar { isolation:isolate; box-sizing:border-box; width:100%; height:36px; border:0; border-radius:var(--dsw-radius-md, 10px); --dsw-elevation-stroke-color:var(--dsw-alias-border-l1); box-shadow:var(--dsw-elevation-panel, 0 1px 3px rgba(0,0,0,.06), 0 0 0 1px var(--dsw-alias-border-l1)); display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 5px 4px 10px; position:relative; min-width:0; }
 .spec-swarm-ui-bar::before { z-index:-1; border-radius:inherit; background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1)); backdrop-filter:var(--dsw-menu-backdrop-filter); content:""; pointer-events:none; position:absolute; inset:0; }
-.spec-swarm-ui-meta { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
+.spec-swarm-ui-meta { display:flex; align-items:center; gap:8px; min-width:0; flex:1; overflow:hidden; container:spec-swarm-meta / inline-size; }
 .spec-swarm-ui-bar[data-phase="executing"] .spec-swarm-ui-phase { background:rgba(16,185,129,.10); color:#059669; }
 .spec-swarm-ui-bar[data-phase="reviewing"] .spec-swarm-ui-phase { background:rgba(245,158,11,.12); color:#d97706; }
 .spec-swarm-ui-bar[data-phase="executing"] .spec-swarm-ui-dot { background:#10b981; }
@@ -17,6 +18,8 @@ window.__ModuleLoader__.load({
 .spec-swarm-ui-btn { border:none; border-radius:999px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; height:26px; padding:0 9px; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transition:background .12s ease, color .12s ease; }
 .spec-swarm-ui-btn:hover:not(:disabled) { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.10)); }
 .spec-swarm-ui-btn:disabled { opacity:.45; cursor:not-allowed; }
+.spec-swarm-ui-stop:hover:not(:disabled) { background:rgba(239,68,68,.10); color:var(--dsw-alias-state-error-primary, #e15050); }
+.spec-swarm-ui-stop:focus-visible { outline:2px solid var(--dsw-alias-brand-primary, #5689ec); outline-offset:1px; }
 .spec-swarm-ui-icon-btn { width:28px; height:28px; border:none; border-radius:999px; background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; transition:background .12s ease, color .12s ease; }
 .spec-swarm-ui-icon-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.10)); color:var(--dsw-alias-label-secondary); }
 .spec-swarm-ui-icon-btn:disabled { opacity:.45; cursor:not-allowed; }
@@ -29,10 +32,19 @@ window.__ModuleLoader__.load({
 .spec-swarm-ui-pill { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.08)); color:var(--dsw-alias-label-secondary); font-weight:500; }
 .spec-swarm-ui-output[data-kind="error"] .spec-swarm-ui-pill { color:var(--dsw-alias-state-error-primary, #e5484d); background:color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 12%, transparent); }
 .spec-swarm-ui-output[data-kind="error"] .spec-swarm-ui-pre { color:var(--dsw-alias-state-error-primary, #e5484d); }
-.spec-swarm-badge { display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:500; line-height:18px; white-space:nowrap; flex:none; background:rgba(139,92,246,.12); color:#7c3aed; }
+.spec-swarm-badge { display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:500; line-height:18px; white-space:nowrap; flex:none; background:rgba(139,92,246,.12); color:var(--dsw-alias-state-done-primary,#7c3aed); }
 .spec-swarm-dock-badge { flex:0 1 auto; min-width:0; max-width:min(380px, 60%); overflow:hidden; }
 .spec-swarm-badge-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .spec-swarm-dock-stats { flex:0 0 auto; white-space:nowrap; font-size:12.5px; color:var(--dsw-alias-label-tertiary); }
+.spec-swarm-dock-count { display:none; }
+@container spec-swarm-meta (max-width:360px) {
+  .spec-swarm-dock-badge { max-width:100%; }
+  .spec-swarm-dock-detail { display:none; }
+  .spec-swarm-dock-count { display:inline; }
+}
+@container spec-swarm-meta (max-width:145px) {
+  .spec-swarm-dock-stats { display:none; }
+}
 .spec-swarm-dot { width:6px; height:6px; border-radius:50%; flex:none; background:#8b5cf6; }
 .spec-swarm-panel { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--dsw-alias-label-primary); font-size:13px; background:var(--dsw-alias-bg-base); }
 .spec-swarm-head { container-type:inline-size; padding:10px 14px; border-bottom:1px solid var(--dsw-alias-border-l1); display:flex; flex-direction:column; gap:8px; flex:none; }
@@ -164,7 +176,7 @@ window.__ModuleLoader__.load({
         on: 'Active',
         off: 'Inactive',
         panel: 'Panel',
-        turnOff: 'Off',
+        turnOff: 'Stop team',
         dismiss: 'Dismiss',
         ok: 'OK',
         error: 'Error',
@@ -236,7 +248,7 @@ window.__ModuleLoader__.load({
         on: '运行中',
         off: '未开启',
         panel: '面板',
-        turnOff: '关闭',
+        turnOff: '停止团队',
         dismiss: '关闭提示',
         ok: '完成',
         error: '错误',
@@ -302,95 +314,57 @@ window.__ModuleLoader__.load({
         cmdDesc: '开启或管理原生多智能体 Spec Swarm 协作',
       };
 
-      function createCommandOutputStore() {
-        const map = new Map();
-        const listeners = new Set();
-        let seq = 0;
-        const notify = () => {
-          for (const listener of listeners) {
-            try { listener(); } catch { /* ignore listener error */ }
-          }
-        };
-        return {
-          get: (sessionId) => (sessionId ? map.get(sessionId) ?? null : null),
-          set(sessionId, payload) {
-            if (!sessionId) return;
-            seq += 1;
-            map.set(sessionId, {
-              seq,
-              kind: payload?.kind === 'error' ? 'error' : 'success',
-              text: typeof payload?.text === 'string' ? payload.text : '',
-            });
-            notify();
-          },
-          clear(sessionId) {
-            if (!sessionId || !map.has(sessionId)) return;
-            map.delete(sessionId);
-            notify();
-          },
-          subscribe(listener) {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-          clearAll() {
-            map.clear();
-            listeners.clear();
-          },
-        };
+      // Dock and panel share one in-flight command per team. Reusing a session
+      // after /stop or a preset change must not resurrect its old feedback.
+      const commands = new Map();
+      const listeners = new Set();
+      function subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+      function updateCommand(id, entry) {
+        if (entry) commands.set(id, entry);
+        else if (!commands.delete(id)) return;
+        for (const listener of listeners) listener();
       }
 
-      const swarmOutputStore = createCommandOutputStore();
-
-      function useCommandFeedback(store, sessionId, running) {
-        const [output, setOutput] = useState(() => store.get(sessionId));
-        const [busy, setBusy] = useState(false);
-        const prevRunningRef = useRef(false);
-
+      function useSwarmCommand(getRunner, sessionId, swarm, running = false) {
+        const epoch = swarm?.teamEpoch;
+        const active = !!(swarm?.presetActive && swarm.enabled);
+        const entry = useSyncExternalStore(subscribe, () => commands.get(sessionId));
+        const current = active && entry?.epoch === epoch ? entry : null;
         useEffect(() => {
-          setOutput(store.get(sessionId));
-          if (!sessionId) return undefined;
-          return store.subscribe(() => {
-            setOutput(store.get(sessionId));
-          });
-        }, [store, sessionId]);
+          if (!swarm || !entry || commands.get(sessionId) !== entry) return;
+          if (!current || (running && !current.busy)) updateCommand(sessionId);
+        }, [sessionId, swarm, entry, current, running]);
 
-        useEffect(() => {
-          if (!prevRunningRef.current && running && sessionId) {
-            store.clear(sessionId);
+        const run = async line => {
+          const runner = getRunner();
+          const previous = commands.get(sessionId);
+          if (!active || running || !sessionId || !runner || (previous?.busy && previous.epoch === epoch)) return;
+          const request = { busy: true, epoch };
+          updateCommand(sessionId, request);
+          let error;
+          try {
+            const res = await runner(sessionId, line);
+            if (res?.ok === false) error = res.error?.message || String(res.error?.code || 'Command failed');
+            else if (res?.value?.result?.kind === 'error') error = res.value.result.text || 'Command failed';
+          } catch (cause) {
+            error = cause instanceof Error ? cause.message : String(cause);
           }
-          prevRunningRef.current = running;
-        }, [store, running, sessionId]);
-
-        return { output, busy, setBusy };
+          if (commands.get(sessionId) === request) {
+            updateCommand(sessionId, error ? { epoch, output: { kind: 'error', text: error } } : null);
+          }
+        };
+        return { run, busy: !!current?.busy, output: current?.output, dismiss: () => updateCommand(sessionId) };
       }
 
-      async function executeDockCommand(getRemoteRunner, store, sessionId, line, clearOnSuccess, setBusy) {
-        const runRemoteCommand = typeof getRemoteRunner === 'function' ? getRemoteRunner() : null;
-        if (!sessionId || typeof runRemoteCommand !== 'function') return;
-        setBusy(true);
-        try {
-          const res = await runRemoteCommand(sessionId, line);
-          if (res && res.ok === false) {
-            store.set(sessionId, {
-              kind: 'error',
-              text: res.error?.message || String(res.error?.code || 'Command failed'),
-            });
-          } else if (res?.ok && res.value?.result?.kind === 'error') {
-            store.set(sessionId, {
-              kind: 'error',
-              text: res.value.result.text || 'Command failed',
-            });
-          } else if (clearOnSuccess) {
-            store.clear(sessionId);
-          }
-        } catch (error) {
-          store.set(sessionId, {
-            kind: 'error',
-            text: error instanceof Error ? error.message : String(error),
-          });
-        } finally {
-          setBusy(false);
-        }
+      function renderPowerGlyph() {
+        return h('svg', {
+          width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round',
+          'aria-hidden': true, focusable: 'false',
+        }, h('path', { d: 'M12 2v10 M6 5.8a9 9 0 1 0 12 0' }));
       }
 
       function renderCloseGlyph() {
@@ -430,19 +404,13 @@ window.__ModuleLoader__.load({
 
       function createSwarmDock(getRemoteRunner, openSwarmTab) {
         return function SwarmDock({ sessionId, useSession, useProjection, t }) {
-          const state = typeof useProjection === 'function' ? useProjection('specSwarm') : null;
+          const state = useProjection?.(swarmKey);
           const running = typeof useSession === 'function' ? Boolean(useSession((s) => s?.running)) : false;
-          const { output, busy, setBusy } = useCommandFeedback(swarmOutputStore, sessionId, running);
-
-          const enabled = Boolean(state && state.enabled);
-          if (!enabled && !output) return null;
+          const { output, busy, run, dismiss } = useSwarmCommand(getRemoteRunner, sessionId, state, running);
+          if (!state?.presetActive || !state.enabled) return null;
 
           const runRemoteCommand = typeof getRemoteRunner === 'function' ? getRemoteRunner() : null;
           const actionDisabled = busy || running;
-          const runQuick = (line, clearOnSuccess = false) => {
-            if (actionDisabled) return undefined;
-            return executeDockCommand(getRemoteRunner, swarmOutputStore, sessionId, line, clearOnSuccess, setBusy);
-          };
 
           const members = Object.values(state?.members ?? {});
           const activeCount = members.filter((m) => m.state !== 'killed').length;
@@ -455,26 +423,28 @@ window.__ModuleLoader__.load({
 
           return h('div', { className: 'spec-swarm-ui-dock' },
             h('style', null, swarmStyles),
-            enabled && h('div', { className: 'spec-swarm-ui-bar', title: fullLabel },
+            h('div', { className: 'spec-swarm-ui-bar', title: fullLabel },
               h('div', { className: 'spec-swarm-ui-meta' },
                 h('span', { className: 'spec-swarm-badge spec-swarm-dock-badge', title: fullLabel },
                   h('span', { className: 'spec-swarm-dot', 'aria-hidden': true }),
                   h('span', { className: 'spec-swarm-badge-text' }, label)),
-                h('span', { className: 'spec-swarm-dock-stats', title: statsLine }, statsLine)),
+                h('span', { className: 'spec-swarm-dock-stats', title: statsLine },
+                  h('span', { className: 'spec-swarm-dock-detail' }, statsLine),
+                  h('span', { className: 'spec-swarm-dock-count', 'aria-label': statsLine }, workingCount + '/' + activeCount))),
               h('div', { className: 'spec-swarm-ui-actions' },
                 typeof openSwarmTab === 'function' && sessionId && h('button', {
                   type: 'button', className: 'spec-swarm-ui-btn',
                   onClick: () => openSwarmTab(sessionId),
                 }, t('panel')),
                 runRemoteCommand && sessionId && h('button', {
-                  type: 'button', className: 'spec-swarm-ui-icon-btn', disabled: actionDisabled,
+                  type: 'button', className: 'spec-swarm-ui-btn spec-swarm-ui-stop', disabled: actionDisabled,
                   title: t('turnOff'), 'aria-label': t('turnOff'),
-                  onClick: () => runQuick('/spec-swarm stop', true),
-                }, renderCloseGlyph(), h('span', { className: 'spec-swarm-ui-sr' }, t('turnOff'))))),
+                  onClick: () => run('/spec-swarm stop'),
+                }, renderPowerGlyph(), t('turnOff')))),
             renderCommandOutputBox({
               commandName: 'spec-swarm',
               output,
-              onDismiss: () => swarmOutputStore.clear(sessionId),
+              onDismiss: dismiss,
               t,
             }));
         };
@@ -1797,12 +1767,17 @@ window.__ModuleLoader__.load({
       }
 
       function createSwarmPanel(getRemoteRunner) {
-        return function SwarmPanel({ sessionId, useProjection, t }) {
-          const swarm = typeof useProjection === 'function' ? useProjection('specSwarm') : null;
+        return function SwarmPanel({ sessionId, useProjection, useTabInfo, t }) {
+          const swarm = useProjection?.(swarmKey);
+          const actions = useTabInfo?.().tab.actions;
+          const inactive = swarm?.presetActive === false;
+          useEffect(() => {
+            if (inactive) actions?.close?.();
+          }, [inactive, actions]);
+          const { run, busy } = useSwarmCommand(getRemoteRunner, sessionId, swarm);
 
           const [activeTab, setActiveTab] = useState('board');
           const [boardSort, setBoardSort] = useState(() => readSavedBoardSort());
-          const [killing, setKilling] = useState(null);
           const [expandedPosts, setExpandedPosts] = useState({});
           const [expandedMembers, setExpandedMembers] = useState({});
 
@@ -1813,12 +1788,13 @@ window.__ModuleLoader__.load({
           // Refresh relative times locally, without asking workers for status.
           const [now, setNow] = useState(() => Date.now());
           useEffect(() => {
-            if (activeTab !== 'members') return;
+            if (inactive || activeTab !== 'members') return;
             const tick = () => setNow(Date.now());
             tick();
             const timer = window.setInterval(tick, 30000);
             return () => window.clearInterval(timer);
-          }, [activeTab]);
+          }, [activeTab, inactive]);
+          if (inactive) return null;
           const latestLiveByAuthor = latestReports(posts, swarm?.totalPosts);
           const orderedMembers = [...members].reverse();
           const indexedPosts = posts.map((post, idx) => ({ post, seq: (swarm.totalPosts - posts.length) + idx + 1 }));
@@ -1828,16 +1804,6 @@ window.__ModuleLoader__.load({
             const next = boardSort === 'asc' ? 'desc' : 'asc';
             saveBoardSort(next);
             setBoardSort(next);
-          };
-
-          const handleKill = async (workerName) => {
-            if (!runRemoteCommand || !sessionId || killing) return;
-            setKilling(workerName);
-            try {
-              await executeDockCommand(getRemoteRunner, swarmOutputStore, sessionId, `/spec-swarm kill ${workerName}`, true, () => {});
-            } finally {
-              setKilling(null);
-            }
           };
 
           const togglePost = (postId) => {
@@ -1995,8 +1961,8 @@ window.__ModuleLoader__.load({
                               m.state !== 'killed' && runRemoteCommand && sessionId && h('button', {
                                 type: 'button',
                                 className: 'spec-swarm-kill-btn',
-                                disabled: killing === m.name,
-                                onClick: () => handleKill(m.name),
+                                disabled: busy || !swarm?.enabled,
+                                onClick: () => run(`/spec-swarm kill ${m.name}`),
                               }, t('kill')))),
                           h('div', { className: 'spec-swarm-sub' },
                             `${formatShortRoute(m.model)} · ${m.workspace}${m.worktreeBranch ? ` (${m.worktreeBranch})` : ''} · @${m.parent}`),
@@ -2063,7 +2029,7 @@ window.__ModuleLoader__.load({
                 sidebarController = null;
               }, 'spec-swarm: swarm sidebar tab');
             });
-          ctx.effect(() => () => swarmOutputStore.clearAll());
+          ctx.effect(() => () => { commands.clear(); listeners.clear(); });
         },
       };
     }

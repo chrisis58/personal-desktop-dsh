@@ -1,4 +1,4 @@
-// Adapted from dsh-antigravity-preset 0.8.7 (MIT). See LICENSE.
+// Adapted from dsh-antigravity-preset 0.8.7 and 0.9.3 (MIT). See LICENSE.
 
 import { integration, workerPolicy } from './integration.js';
 import { randomUUID } from 'node:crypto';
@@ -262,6 +262,36 @@ export async function apply(ctx, config = {}) {
   const readState = (session) => projectionHandle.stateOf(session);
   const bridge = integration(ctx, readState, resolveRoot);
 
+  // A session, preset or worker name can be reused while a host call is
+  // awaiting a reply. Capture the values, not a mutable Change or a display name.
+  function operationGuard(root, { caller = root, signal, changeId, cleanup = false } = {}) {
+    const { teamEpoch } = readState(root.session);
+    return function assertCurrent(member) {
+      signal?.throwIfAborted();
+      if (disposed || ctx.agents.get(root.id) !== root || ctx.agents.get(caller.id) !== caller ||
+          !bridge.eligible(root) || !bridge.participates(caller, root)) {
+        throw new Error('Spec Swarm session or preset changed during validation. Refresh status.');
+      }
+      const current = readState(root.session);
+      if (!current.presetActive || current.teamEpoch !== teamEpoch ||
+          (!cleanup && (stopping.has(root.id) || stopping.has(caller.id)))) {
+        throw new Error('Spec Swarm team changed during validation. Refresh status.');
+      }
+      if (changeId && (bridge.change(root.id)?.change_id !== changeId ||
+          activeMembers(current).some(m => m.changeId && m.changeId !== changeId))) {
+        throw new Error('Change binding changed during validation. Refresh status.');
+      }
+      if (member) {
+        const live = current.members[member.name];
+        if (!live || live.sessionId !== member.sessionId || (live.state === 'killed' && member.state !== 'killed') ||
+            (!cleanup && stopping.has(member.sessionId))) {
+          throw new Error('Spec Swarm worker changed during validation. Refresh status.');
+        }
+      }
+      return current;
+    };
+  }
+
   function enable(agent, state, title) {
     const route = !state.enabled && agent.model?.current();
     recordEvent(agent.session, SWARM_EVENTS.config, {
@@ -290,7 +320,7 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  async function adjustEffort(agent, snapshot, args, signal) {
+  async function adjustEffort(agent, snapshot, args, signal, assertCurrent) {
     const effort = args.reasoning_effort?.trim();
     const reason = args.reason?.trim();
     if (args.model !== undefined || args.name !== undefined || !effort || !reason || reason.length > 240) {
@@ -301,10 +331,9 @@ export async function apply(ctx, config = {}) {
       throw new Error('Unsupported reasoning_effort. See spec_swarm status for the current model.');
     }
     const next = { ...snapshot.original, reasoningEffort: effort };
+    assertCurrent();
     await ctx.llm.resolveCallConfig(next, signal);
-    signal.throwIfAborted();
-    if (disposed || ctx.agents.get(agent.id) !== agent ||
-        readState(agent.session).coordinator?.revision !== snapshot.revision || !ownsSelection(agent, snapshot)) {
+    if (assertCurrent().coordinator?.revision !== snapshot.revision || !ownsSelection(agent, snapshot)) {
       throw new Error('Spec Swarm or model selection changed during validation. Refresh status.');
     }
     const previous = agent.model.current();
@@ -362,9 +391,9 @@ export async function apply(ctx, config = {}) {
 
     const timer = setTimeout(() => {
       stallTimers.delete(rootAgent.id);
-      if (disposed || ctx.agents.get(rootAgent.id) !== rootAgent) return;
+      if (disposed || ctx.agents.get(rootAgent.id) !== rootAgent || !bridge.eligible(rootAgent)) return;
       const latest = readState(rootAgent.session);
-      if (!latest?.enabled) return;
+      if (!latest?.enabled || latest.teamEpoch !== state.teamEpoch) return;
       const stillActive = activeMembers(latest);
       if (stillActive.length === 0 || stillActive.some((m) => m.state === 'working')) return;
 
@@ -373,7 +402,8 @@ export async function apply(ctx, config = {}) {
       const busy = agent => agent && (agent.status !== 'idle' ||
         agent.inbox?.nextTurn.length || agent.inbox?.nextStep.length);
       if (busy(rootAgent) || stillActive.some(member => busy(ctx.agents.get(member.sessionId)))) return;
-      if (!bridge.change(rootAgent.id) || bridge.finished(rootAgent.id)) return;
+      const changeId = bridge.change(rootAgent.id)?.change_id;
+      if (!changeId || stillActive.some(m => m.changeId && m.changeId !== changeId) || bridge.finished(rootAgent.id)) return;
       const summaryNames = stillActive.map((m) => `@${m.name}[${m.state}]`).join(', ');
       recordEvent(rootAgent.session, SWARM_EVENTS.post, {
         id: `post-${randomUUID().slice(0, 8)}`,
@@ -481,14 +511,15 @@ export async function apply(ctx, config = {}) {
   }
 
   function isSwarmActive(agent) {
+    if (disposed) return false;
     const root = resolveRoot(agent);
     return Boolean(root && bridge.eligible(root) && bridge.participates(agent, root));
   }
 
   async function killWorker(options) {
-    const { root, workerName } = options;
+    const { root, workerName, assertCurrent } = options;
     if (inFlightSpawns.get(root.id)?.size) throw new Error('Workers are starting. Retry after dispatch.');
-    const state = readState(root.session);
+    const state = assertCurrent(options.state.members[workerName]);
     const children = activeMembers(state).filter(m => m.parent === workerName);
     if (children.length) throw new Error('Stop child workers first: ' + children.map(m => '@' + m.name).join(', '));
     const id = state.members[workerName]?.sessionId;
@@ -501,7 +532,7 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  async function stopMember({ caller, callerName, isRoot, root, state, workerName, reason, allowDirtyPreserve = false }) {
+  async function stopMember({ caller, callerName, isRoot, root, state, workerName, reason, assertCurrent, allowDirtyPreserve = false }) {
     const member = state.members[workerName];
     if (!member) {
       throw new Error(`Spec Swarm worker "${workerName}" does not exist.`);
@@ -532,6 +563,8 @@ export async function apply(ctx, config = {}) {
       }
     }
 
+    const checkMember = () => assertCurrent(member);
+    checkMember();
     if (member.sessionId && typeof ctx.subagents?.interrupt === 'function') {
       try {
         ctx.subagents.interrupt(member.sessionId, { kind: 'ancestor', agent: caller });
@@ -541,15 +574,18 @@ export async function apply(ctx, config = {}) {
     }
     if (member.sessionId) {
       await disposeActivation(member.sessionId);
+      checkMember();
     }
 
     let worktreeResult = { removed: true };
     if (member.worktreePath) {
       worktreeResult = await removeWorkerWorktree({
+        assertCurrent: checkMember,
         repoRoot: worktreeRepos.get(member.worktreePath),
         worktreePath: member.worktreePath,
         branch: member.worktreeBranch,
       });
+      checkMember();
       if (worktreeResult.removed) {
         worktreeRepos.delete(member.worktreePath);
       }
@@ -661,54 +697,60 @@ export async function apply(ctx, config = {}) {
     return next();
   });
 
-  ctx.on('agent/request-error', async (event, next) => {
-    const agent = event?.agent;
-    if (agent && agent.session?.header?.origin === 'subagent' && isQuotaOrRateLimitFailure(event.failure)) {
-      const root = resolveRoot(agent);
-      if (root && root.id !== agent.id && bridge.participates(agent, root)) {
-        const state = readState(root.session);
-        if (state?.enabled) {
-          const wName = workerNameOf(agent, state);
-          const member = wName ? state.members[wName] : undefined;
-          if (member && member.state !== 'killed' && member.state !== 'paused') {
-            recordEvent(root.session, SWARM_EVENTS.member, {
-              name: member.name,
-              state: 'paused',
-              updatedAt: Date.now(),
-            });
-            recordEvent(root.session, SWARM_EVENTS.post, {
-              id: `post-${randomUUID().slice(0, 8)}`,
-              from: member.name,
-              to: ['coordinator'],
-              body: `@coordinator Worker @${member.name} hit rate-limit/quota (${clipText(event.failure?.message || event.failure?.code || '429', 90)}) and is paused. Run spec_swarm(action="model", name="${member.name}", model="...") to switch models.`,
-              kind: 'status',
-              ts: Date.now(),
-            });
-            scheduleStallCheck(root);
-          }
-        }
-      }
+  // request-finish runs per attempt. Even a listener outside our waterfall
+  // can still retry. Only turn/end confirms the failure was terminal.
+  const quotaAttempts = new WeakMap();
+  ctx.on('agent/request-finish', async ({ agent, reason, turn, signal }, next) => {
+    const decision = await next();
+    if (disposed || agent?.session?.header?.origin !== 'subagent') return decision;
+    quotaAttempts.delete(agent.session);
+    const failure = reason?.kind === 'error' || reason?.kind === 'aborted' ? reason.failure : null;
+    if (!signal?.aborted && decision?.kind !== 'retry' && isQuotaOrRateLimitFailure(failure)) {
+      quotaAttempts.set(agent.session, { turn, failure });
     }
-    return next();
+    return decision;
   });
 
+  function reportQuota(root, name, failure) {
+    const detail = clipText(failure.message || failure.code || '429', 90);
+    recordEvent(root.session, SWARM_EVENTS.post, {
+      id: 'post-' + randomUUID().slice(0, 8),
+      from: name,
+      to: ['coordinator'],
+      body: `@coordinator Worker @${name} hit rate-limit/quota (${detail}) and is paused. Run spec_swarm(action="model", name="${name}", model="...") to switch models.`,
+      kind: 'status',
+      ts: Date.now(),
+    });
+  }
+
   ctx.on('session/event', (session, event) => {
+    if (disposed) return;
+    if (event?.type === 'agent-preset/selected' && isRootSession(session)) {
+      if (event.data.agentPreset !== 'spec-manager') clearStallTimer(session.id);
+      return;
+    }
     if (event?.type !== 'turn/start' && event?.type !== 'turn/end') return;
     if (isRootSession(session)) {
-      const root = ctx.agents.get(session?.id);
-      if (!disposed && root && bridge.eligible(root)) {
+      const root = ctx.agents.get(session.id);
+      if (root && bridge.eligible(root)) {
         if (event.type === 'turn/start') clearStallTimer(root.id);
         else scheduleStallCheck(root);
       }
       return;
     }
+    const attempt = quotaAttempts.get(session);
+    quotaAttempts.delete(session);
+    const reason = event.data?.reason;
+    const failed = reason?.kind === 'error';
+    const failure = failed && (reason.error ?? (attempt?.turn === event.data?.turn ? attempt?.failure : null));
+    const quota = isQuotaOrRateLimitFailure(failure) ? failure : null;
+    const nextWorkerState = event.type === 'turn/start' ? 'working' : quota ? 'paused' : failed ? 'stopped' : 'waiting';
     queueMicrotask(() => {
       if (disposed) return;
       const agent = ctx.agents.get(session.id);
+      if (agent && agent.session !== session) return;
       const resolvedRoot = agent ? resolveRoot(agent) : null;
-      const failed = event.data?.reason?.kind === 'error';
-      const nextWorkerState = event.type === 'turn/start' ? 'working' : failed ? 'stopped' : 'waiting';
-      bridge.observe(session.id, nextWorkerState);
+      bridge.observe(session.id, nextWorkerState, quota);
       const candidates = resolvedRoot
         ? [resolvedRoot]
         : (ctx.agents.list?.() ?? []).filter((a) => isRootSession(a.session));
@@ -719,16 +761,16 @@ export async function apply(ctx, config = {}) {
         if (!state?.enabled) continue;
         for (const member of Object.values(state.members)) {
           if (member.sessionId !== session.id || member.state === 'killed') continue;
-          if (nextWorkerState !== 'working' && member.state === 'paused') {
-            scheduleStallCheck(rootCandidate);
-            return;
-          }
+          if (nextWorkerState !== 'working' && member.state === 'paused') return;
           if (member.state !== nextWorkerState) {
             recordEvent(rootCandidate.session, SWARM_EVENTS.member, {
               name: member.name,
               state: nextWorkerState,
               updatedAt: Date.now(),
             });
+            if (quota && member.changeId === bridge.change(rootCandidate.id)?.change_id) {
+              reportQuota(rootCandidate, member.name, quota);
+            }
           }
           if (nextWorkerState === 'working') clearStallTimer(rootCandidate.id);
           else scheduleStallCheck(rootCandidate);
@@ -852,9 +894,15 @@ export async function apply(ctx, config = {}) {
       }
       const state = readState(root.session);
       const change = bridge.change(root.id);
-      if (!['status', 'board', 'models', 'kill'].includes(args.action) && !change?.change_id) {
+      const needsChange = !['status', 'board', 'models', 'kill'].includes(args.action);
+      if (needsChange && !change?.change_id) {
         throw new Error('Use spec_bind to bind one active Change before dispatching workers.');
       }
+      const assertCurrent = operationGuard(root, {
+        caller, signal: exec.signal, changeId: needsChange ? change.change_id : undefined,
+        cleanup: args.action === 'kill',
+      });
+      assertCurrent();
       const { isCoordinator, callerName } = callerIdentity(caller, root, state);
       const callerRole = isCoordinator ? 'coordinator' : (bridge.pending(caller.id)?.role ?? state.members[callerName]?.role ?? 'worker');
       if ((callerRole === 'verifier' || callerRole === 'monitor') && READ_ONLY_BLOCKED_SWARM_ACTIONS.has(args.action)) {
@@ -864,13 +912,14 @@ export async function apply(ctx, config = {}) {
       if (args.action === 'effort') {
         if (!isCoordinator) throw new Error('Only the coordinator may adjust its reasoning effort.');
         if (!state.enabled) enable(root, state, state.title || change.change_id);
-        return adjustEffort(root, readState(root.session).coordinator, args, exec.signal);
+        return adjustEffort(root, readState(root.session).coordinator, args, exec.signal, assertCurrent);
       }
 
       if (args.action === 'status') {
         const current = root.model?.current?.();
         const baseline = state.enabled ? state.coordinator : current && { original: current, applied: null };
         const efforts = isCoordinator ? await effortOptions(root, baseline, exec.signal) : [];
+        assertCurrent();
         const configuredMaxWorkers = state.maxWorkers;
         const hostMaxActiveSubagents = getHostMaxActiveSubagents();
         const effectiveMaxWorkers = Math.min(configuredMaxWorkers, hostMaxActiveSubagents);
@@ -930,6 +979,7 @@ export async function apply(ctx, config = {}) {
 
       if (args.action === 'models') {
         const catalog = await listAvailableRoutes(ctx.llm);
+        assertCurrent();
         const formatted = formatAvailableRoutes(catalog, args.all ? 40 : 12);
         return {
           ok: true,
@@ -1038,6 +1088,7 @@ export async function apply(ctx, config = {}) {
 
           if (selection && !args.model) route = await validateRoute(ctx.llm, selection, exec.signal);
           if (args.reasoning_effort) route = await validateRoute(ctx.llm, { ...route, reasoningEffort: args.reasoning_effort }, exec.signal);
+          assertCurrent();
           const workspace = args.workspace ?? (state.defaultWorktree ? 'worktree' : 'inherit');
           const needsWorktree = workspace === 'worktree' || workspace === 'share' || workspace === 'branch';
           const workingDirSvc = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : ctx.workingDirectory;
@@ -1047,8 +1098,7 @@ export async function apply(ctx, config = {}) {
               : (caller.session?.header?.cwd || process.cwd()))
             : undefined;
 
-          if (bridge.change(root.id)?.change_id !== change.change_id) throw new Error('Change binding lost.');
-          const latest = readState(root.session);
+          const latest = assertCurrent();
           if (!latest.enabled) enable(root, latest, latest.title || change.change_id);
           const createdBatch = [];
           const reservedIds = [];
@@ -1057,6 +1107,7 @@ export async function apply(ctx, config = {}) {
               let worktree = null;
               if (needsWorktree) {
                 worktree = await createWorkerWorktree({
+                  assertCurrent,
                   cwd: parentCwd,
                   workerName: target.name,
                   mode: workspace,
@@ -1067,8 +1118,9 @@ export async function apply(ctx, config = {}) {
               let activation;
               const id = 'session-' + randomUUID();
               reservedIds.push(id);
-              bridge.reserve(id, root.id, target.name, role, roleName, change?.change_id);
               try {
+                assertCurrent();
+                bridge.reserve(id, root, target.name, role, roleName, change.change_id);
                 activation = await ctx.subagents.startActivation({
                   provider: 'spawn',
                   parent: caller,
@@ -1106,10 +1158,12 @@ export async function apply(ctx, config = {}) {
               const sessionId = activation.childId;
               trackActivation(sessionId, activation);
               createdBatch.push({ target, worktree, activation, sessionId });
+              // Include the just-created child in rollback before testing the scope.
+              assertCurrent();
             }
           } catch (batchError) {
             for (const id of reservedIds) bridge.release(id);
-            bridge.refresh();
+            if (!disposed) bridge.refresh();
             for (const item of createdBatch.reverse()) {
               if (item.sessionId && typeof ctx.subagents?.interrupt === 'function') {
                 try {
@@ -1153,6 +1207,8 @@ export async function apply(ctx, config = {}) {
               kind: 'brief',
               ts: Date.now(),
             });
+            const quota = bridge.pending(sessionId)?.quota;
+            if (quota) reportQuota(root, target.name, quota);
             bridge.release(sessionId);
             spawned.push({
               name: target.name,
@@ -1190,21 +1246,24 @@ export async function apply(ctx, config = {}) {
           : callerName;
 
         if (targetName === 'coordinator') throw new Error('Change the root model in DSH.');
+        const original = state.members[targetName];
+        if (!original) {
+          throw new Error(`Spec Swarm worker "${targetName}" does not exist.`);
+        }
+        if (original.state === 'killed') {
+          throw new Error(`Cannot switch model on killed worker "@${targetName}".`);
+        }
+        if (!isCoordinator && targetName !== callerName && original.parent !== callerName) {
+          throw new Error(`Worker "${callerName}" cannot change model for "@${targetName}" (owner: @${original.parent}).`);
+        }
         const nextRoute = await validateRoute(
           ctx.llm,
           parseRouteSpec(args.model, caller.model?.current?.()?.provider),
           exec.signal,
         );
-
-        const member = state.members[targetName];
-        if (!member) {
-          throw new Error(`Spec Swarm worker "${targetName}" does not exist.`);
-        }
-        if (member.state === 'killed') {
-          throw new Error(`Cannot switch model on killed worker "@${targetName}".`);
-        }
-        if (!isCoordinator && targetName !== callerName && member.parent !== callerName) {
-          throw new Error(`Worker "${callerName}" cannot change model for "@${targetName}" (owner: @${member.parent}).`);
+        const member = assertCurrent(original).members[targetName];
+        if (!sameSelection(member.model, original.model)) {
+          throw new Error('Worker model changed during validation. Refresh status.');
         }
         if (targetName !== callerName && member.state === 'working') {
           throw new Error(`Cannot switch model while "@${targetName}" is working; wait until it is waiting, paused, or stopped.`);
@@ -1256,12 +1315,8 @@ export async function apply(ctx, config = {}) {
         if (!member.worktreeBranch) {
           throw new Error(`Worker "@${targetName}" has no worktree branch to land (workspace: ${member.workspace}).`);
         }
-        const landed = await landWorkerWorktree({
-          repoRoot: member.worktreePath ? worktreeRepos.get(member.worktreePath) : undefined,
-          worktreePath: member.worktreePath,
-          branch: member.worktreeBranch,
-          strategy: args.strategy ?? 'auto',
-        });
+        const landed = await landMember(member, args.strategy ?? 'auto', assertCurrent);
+        assertCurrent(member);
         if (!landed.landed) {
           throw new Error(landed.error || `Failed to land @${targetName} (${member.worktreeBranch}).`);
         }
@@ -1299,6 +1354,7 @@ export async function apply(ctx, config = {}) {
           throw new Error('Cannot kill coordinator.');
         }
         await killWorker({
+          assertCurrent,
           caller,
           callerName,
           isRoot: isCoordinator,
@@ -1363,9 +1419,12 @@ export async function apply(ctx, config = {}) {
         throw new Error('spec_swarm_post requires a calling live Agent');
       }
       const state = readState(root.session);
-      if (!state.enabled || !bridge.change(root.id)?.change_id) {
+      const changeId = bridge.change(root.id)?.change_id;
+      if (!state.enabled || !changeId) {
         throw new Error('An active Spec Swarm and Change are required.');
       }
+      const assertCurrent = operationGuard(root, { caller, signal: exec.signal, changeId });
+      assertCurrent();
       const message = typeof args.message === 'string' ? args.message.trim() : '';
       if (!message) {
         throw new Error('spec_swarm_post requires a non-empty `message`.');
@@ -1397,6 +1456,7 @@ export async function apply(ctx, config = {}) {
           continue;
         }
         const targetSessionId = target === 'coordinator' ? root.id : member.sessionId;
+        assertCurrent(member);
         try {
           await ctx.subagents.sendMessage(
             caller,
@@ -1404,25 +1464,33 @@ export async function apply(ctx, config = {}) {
             [{ type: 'text', text: `[spec_swarm board | from @${callerName}]\n${message}` }],
             { signal: exec.signal },
           );
-          delivered.push(target);
-          if (target === 'coordinator') {
-            clearStallTimer(root.id);
-          } else if (member) {
-            const woken = ctx.agents.get(targetSessionId);
-            if (member.model && woken?.model?.select && !sameSelection(woken.model.current(), member.model)) {
-              woken.model.select(member.model);
-            }
-            if (member.state !== 'working') {
-              clearStallTimer(root.id);
-              recordEvent(root.session, SWARM_EVENTS.member, {
-                name: target,
-                state: 'working',
-                updatedAt: Date.now(),
-              });
-            }
-          }
         } catch {
+          assertCurrent(member);
           skipped.push(target);
+          continue;
+        }
+        const latest = assertCurrent(member);
+        delivered.push(target);
+        if (target === 'coordinator') {
+          clearStallTimer(root.id);
+        } else if (member) {
+          const current = latest.members[target];
+          const woken = ctx.agents.get(targetSessionId);
+          if (current.model && woken?.model?.select && !sameSelection(woken.model.current(), current.model)) {
+            // Delivery already succeeded. The pre-step hook also reconciles
+            // the route, so a disappearing Agent must not trigger a resend.
+            try { woken.model.select(current.model); }
+            catch { ctx.logger?.warn?.('Spec Swarm: unable to refresh model for @' + target); }
+          }
+          // A fast worker may already have completed its turn while sending.
+          if (current === member && current.state !== 'working') {
+            clearStallTimer(root.id);
+            recordEvent(root.session, SWARM_EVENTS.member, {
+              name: target,
+              state: 'working',
+              updatedAt: Date.now(),
+            });
+          }
         }
       }
 
@@ -1442,7 +1510,21 @@ export async function apply(ctx, config = {}) {
     }),
   }, { when: ({ agent }) => isSwarmActive(agent) });
 
-  async function stopTeam(agent, state, disable) {
+  function landMember(member, strategy, assertCurrent) {
+    return landWorkerWorktree({
+      repoRoot: member.worktreePath ? worktreeRepos.get(member.worktreePath) : undefined,
+      worktreePath: member.worktreePath,
+      branch: member.worktreeBranch,
+      strategy,
+      assertCurrent() {
+        if (assertCurrent(member).members[member.name].state === 'working') {
+          throw new Error('Worker resumed before landing. Refresh status.');
+        }
+      },
+    });
+  }
+
+  async function stopTeam(agent, state, disable, assertCurrent) {
     if (inFlightSpawns.get(agent.id)?.size) {
       return { kind: 'error', text: 'Workers are starting. Wait for the batch to settle, then run /spec-swarm stop again.' };
     }
@@ -1453,6 +1535,7 @@ export async function apply(ctx, config = {}) {
       for (const member of active) {
         try {
           await killWorker({
+            assertCurrent,
             caller: agent,
             callerName: 'coordinator',
             isRoot: true,
@@ -1462,6 +1545,7 @@ export async function apply(ctx, config = {}) {
           });
           killedCount += 1;
         } catch (error) {
+          assertCurrent();
           failed.push(`@${member.name}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
@@ -1479,6 +1563,7 @@ export async function apply(ctx, config = {}) {
     const preservedUnmerged = [];
     for (const member of active) {
       const killed = await killWorker({
+        assertCurrent,
         caller: agent,
         callerName: 'coordinator',
         isRoot: true,
@@ -1488,6 +1573,7 @@ export async function apply(ctx, config = {}) {
         reason: 'Spec Swarm disabled via /spec-swarm stop.',
         allowDirtyPreserve: true,
       }).catch(() => null);
+      assertCurrent();
       if (killed && !killed.worktreeResult?.removed && member.worktreePath) {
         if (killed.worktreeResult?.unmerged) {
           preservedUnmerged.push(`@${member.name} (${member.worktreeBranch}, ${killed.worktreeResult.aheadCommits} commit(s)): ${member.worktreePath}`);
@@ -1496,7 +1582,7 @@ export async function apply(ctx, config = {}) {
         }
       }
     }
-    if (activeMembers(readState(agent.session)).length) {
+    if (activeMembers(assertCurrent()).length) {
       return { kind: 'error', text: 'Some workers could not be stopped. Check /spec-swarm status and retry.' };
     }
     const restored = restoreEffort(agent);
@@ -1516,8 +1602,9 @@ export async function apply(ctx, config = {}) {
     name: 'spec-swarm',
     description: 'Spec Swarm · 组织协作、查看成员和消息',
     input: { hint: '[status|board|config|title|kill|land|stop]' },
-    handler: async ({ agent, rawInput }) => {
-        if (!bridge.eligible(agent)) return { kind: 'error', text: 'Spec Swarm is available in Spec Manager.' };
+    handler: async ({ agent, rawInput, signal }) => {
+      try {
+        if (disposed || !bridge.eligible(agent)) return { kind: 'error', text: 'Spec Swarm is available in Spec Manager.' };
 
         if (!isRootSession(agent?.session)) {
           return { kind: 'error', text: '/spec-swarm can only be used in the root session.' };
@@ -1525,7 +1612,11 @@ export async function apply(ctx, config = {}) {
         const tokens = tokenizeArgs(rawInput);
         const sub = (tokens[0] ?? 'status').toLowerCase();
 
-        const state = readState(agent.session);
+        const assertCurrent = operationGuard(agent, {
+          signal, cleanup: sub === 'stop' || sub === 'kill',
+          changeId: sub === 'land' ? bridge.change(agent.id)?.change_id : undefined,
+        });
+        const state = assertCurrent();
         const hostMax = getHostMaxActiveSubagents();
 
         if (sub === 'status' || sub === 'help') {
@@ -1537,7 +1628,7 @@ export async function apply(ctx, config = {}) {
           if (stopping.has(agent.id)) return { kind: 'error', text: 'Team is already stopping.' };
           stopping.add(agent.id);
           try {
-            return await stopTeam(agent, state, sub === 'stop');
+            return await stopTeam(agent, state, sub === 'stop', assertCurrent);
           } finally {
             stopping.delete(agent.id);
           }
@@ -1600,12 +1691,8 @@ export async function apply(ctx, config = {}) {
           if (!member.worktreeBranch) {
             return { kind: 'error', text: `Worker "@${target}" has no worktree branch to land.` };
           }
-          const landed = await landWorkerWorktree({
-            repoRoot: member.worktreePath ? worktreeRepos.get(member.worktreePath) : undefined,
-            worktreePath: member.worktreePath,
-            branch: member.worktreeBranch,
-            strategy,
-          });
+          const landed = await landMember(member, strategy, assertCurrent);
+          assertCurrent(member);
           if (!landed.landed) {
             return { kind: 'error', text: landed.error || `Failed to land "@${target}".` };
           }
@@ -1633,22 +1720,22 @@ export async function apply(ctx, config = {}) {
           if (!target) {
             return { kind: 'error', text: 'Usage: /spec-swarm kill <worker-name|all>' };
           }
-          try {
-            await killWorker({
-              caller: agent,
-              callerName: 'coordinator',
-              isRoot: true,
-              root: agent,
-              state,
-              workerName: target,
-            });
-            return { kind: 'success', text: `Killed worker @${target}.` };
-          } catch (error) {
-            return { kind: 'error', text: error instanceof Error ? error.message : String(error) };
-          }
+          await killWorker({
+            assertCurrent,
+            caller: agent,
+            callerName: 'coordinator',
+            isRoot: true,
+            root: agent,
+            state,
+            workerName: target,
+          });
+          return { kind: 'success', text: `Killed worker @${target}.` };
         }
 
         return { kind: 'error', text: `Unknown subcommand "${sub}".\n\n${SWARM_COMMAND_USAGE}` };
-      },
+      } catch (error) {
+        return { kind: 'error', text: error instanceof Error ? error.message : String(error) };
+      }
+    },
   });
 }

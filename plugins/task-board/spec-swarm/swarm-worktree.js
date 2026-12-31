@@ -139,7 +139,7 @@ export async function getWorktreeAheadCommits({ repoRoot, worktreePath, branch }
  * @param options - `{ cwd, workerName, mode }`.
  * @returns `{ repoRoot, worktreePath, branch }`.
  */
-export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree' }) {
+export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree', assertCurrent }) {
   const validName = validateWorkerName(workerName);
   if (mode !== 'worktree' && mode !== 'share' && mode !== 'branch') {
     throw new Error(`Worktree creation only applies to "worktree", "share", or "branch" workspace modes (got "${mode}").`);
@@ -157,7 +157,9 @@ export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree' 
     throw new Error(`Refused to create worktree outside ${worktreesDir}`);
   }
 
+  assertCurrent?.();
   await mkdir(worktreesDir, { recursive: true });
+  assertCurrent?.();
   const branch = `spec-swarm/${validName}-${Date.now().toString(36)}`;
   await execFileAsync('git', ['worktree', 'add', '-b', branch, worktreePath, 'HEAD'], {
     cwd: repoRoot,
@@ -174,7 +176,7 @@ export async function createWorkerWorktree({ cwd, workerName, mode = 'worktree' 
  * @param options - `{ repoRoot?, worktreePath, branch? }`.
  * @returns `{ removed: boolean, dirty?: boolean, files?: string[], unmerged?: boolean, aheadCommits?: number, branch?: string, error?: string }`.
  */
-export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
+export async function removeWorkerWorktree({ repoRoot, worktreePath, branch, assertCurrent }) {
   if (!worktreePath) return { removed: true };
   const resolvedWorktree = resolve(worktreePath);
   const effectiveRoot = repoRoot
@@ -217,6 +219,11 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
         error: `Worktree "${resolvedWorktree}" has ${aheadCommits} unmerged commit(s) on "${branch.trim()}" ahead of HEAD. Run spec_swarm(action="land") first.`,
       };
     }
+    // A stale batch cleanup must never remove a later worker's checkout.
+    if (branch && await getCurrentBranchName(resolvedWorktree) !== branch) {
+      return { removed: false, error: 'Worktree branch changed. Preserved its checkout.' };
+    }
+    assertCurrent?.();
     try {
       if (dirtyFiles === null) {
         return { removed: false, error: 'Worktree unavailable. Preserved branch and repository metadata.' };
@@ -229,6 +236,7 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
   }
 
   if (typeof branch === 'string' && branch.trim()) {
+    assertCurrent?.();
     try {
       await execFileAsync('git', ['branch', '-d', branch.trim()], {
         cwd: effectiveRoot,
@@ -248,7 +256,7 @@ export async function removeWorkerWorktree({ repoRoot, worktreePath, branch }) {
  * @param options - `{ repoRoot?, worktreePath?, branch, strategy? }`.
  * @returns `{ landed: boolean, commits?: number, branch?: string, targetBranch?: string, strategy?: string, dirty?: boolean, rootDirty?: boolean, conflict?: boolean, files?: string[], error?: string }`.
  */
-export async function landWorkerWorktree({ repoRoot, worktreePath, branch, strategy = 'auto' }) {
+export async function landWorkerWorktree({ repoRoot, worktreePath, branch, strategy = 'auto', assertCurrent }) {
   const targetBranch = typeof branch === 'string' ? branch.trim() : '';
   if (!targetBranch) {
     return { landed: false, error: 'Worker does not have a worktree branch to land.' };
@@ -319,6 +327,7 @@ export async function landWorkerWorktree({ repoRoot, worktreePath, branch, strat
       ? ['merge', '--no-ff', '--no-edit', targetBranch]
       : ['merge', '--no-edit', targetBranch];
 
+  assertCurrent?.();
   try {
     await execFileAsync('git', mergeArgs, {
       cwd: effectiveRoot,

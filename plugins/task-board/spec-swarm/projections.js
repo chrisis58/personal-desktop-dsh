@@ -1,5 +1,7 @@
-// Adapted from dsh-antigravity-preset 0.8.7 (MIT). See LICENSE.
-export const SWARM_PROJECTION_KEY = 'specSwarm';
+// Adapted from dsh-antigravity-preset 0.8.7 and 0.9.3 (MIT). See LICENSE.
+// DSH can keep a previous registration alive during an upgrade. A new key
+// forces replay of the existing event log instead of reusing a v1 checkpoint.
+export const SWARM_PROJECTION_KEY = 'specSwarmV2';
 export const SWARM_MAX_POSTS = 120;
 export const SWARM_EVENTS = Object.freeze({
   config: 'plugin:spec-swarm/config',
@@ -294,6 +296,8 @@ export function createSwarmProjection(zod) {
   }).strict();
 
   const swarmStateSchema = zod.object({
+    presetActive: zod.boolean(),
+    teamEpoch: zod.number().int().nonnegative(),
     enabled: zod.boolean(),
     coordinator: zod.object({
       revision: zod.string(),
@@ -309,28 +313,46 @@ export function createSwarmProjection(zod) {
     totalPosts: zod.number().int().min(0),
   }).strict();
 
+  const initial = (header) => ({
+    // Older sessions may first record their already composed preset at turn start.
+    presetActive: header?.agentPreset == null || header.agentPreset === 'spec-manager',
+    teamEpoch: 0,
+    enabled: false,
+    coordinator: null,
+    title: '',
+    defaultWorktree: false,
+    maxWorkers: 8,
+    members: {},
+    posts: [],
+    totalPosts: 0,
+  });
   return {
     key: SWARM_PROJECTION_KEY,
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: swarmStateSchema,
-    init: () => ({
-      enabled: false,
-      coordinator: null,
-      title: '',
-      defaultWorktree: false,
-      maxWorkers: 8,
-
-      members: {},
-      posts: [],
-      totalPosts: 0,
-    }),
+    init: initial,
     apply: (state, event) => {
+      if (event.type === 'agent-preset/selected') {
+        const preset = event.data?.agentPreset;
+        if (typeof preset !== 'string' || !preset) return state;
+        const presetActive = preset === 'spec-manager';
+        if (presetActive === state.presetActive) return state;
+        if (presetActive) return { ...state, presetActive };
+        return {
+          ...initial(event.data),
+          teamEpoch: state.teamEpoch + 1,
+          defaultWorktree: state.defaultWorktree,
+          maxWorkers: state.maxWorkers,
+        };
+      }
+      if (!state.presetActive) return state;
       switch (event.type) {
         case SWARM_EVENTS.config: {
           const data = event.data ?? {};
           return {
             ...state,
             enabled: data.enabled !== undefined ? Boolean(data.enabled) : state.enabled,
+            teamEpoch: data.enabled === false ? state.teamEpoch + 1 : state.teamEpoch,
             // Earlier sessions have no baseline. Never infer one from a later step.
             coordinator: data.enabled === false ? null : (data.coordinator ?? state.coordinator ?? null),
             title: data.title !== undefined ? String(data.title) : state.title,

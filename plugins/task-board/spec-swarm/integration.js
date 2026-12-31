@@ -22,7 +22,7 @@ export function integration(ctx, readState, resolveRoot) {
     const state = readState(root.session)
     if (!state.enabled) return
     const starting = pending.get(id)
-    if (starting?.rootId === root.id) return starting
+    if (starting?.rootId === root.id && starting.teamEpoch === state.teamEpoch) return starting
     return Object.values(state.members).find(m => m.sessionId === id && m.state !== 'killed')
   }
   // Role Library can ask for an assignment synchronously during agent/created,
@@ -97,12 +97,16 @@ export function integration(ctx, readState, resolveRoot) {
       const selection = model && { provider: model.provider, model: model.model, reasoningEffort: model.reasoning_effort }
       return { role, roleName: entry?.name || '', selection }
     },
-    reserve(id, rootId, name, role, roleName, changeId) {
-      pending.set(id, { rootId, name, role, roleName, changeId, state: 'working' })
+    reserve(id, root, name, role, roleName, changeId) {
+      pending.set(id, { rootId: root.id, teamEpoch: readState(root.session).teamEpoch,
+        name, role, roleName, changeId, state: 'working' })
     },
     release: id => pending.delete(id),
     pending: id => pending.get(id),
-    observe(id, state) { if (pending.has(id)) pending.get(id).state = state },
+    observe(id, state, quota) {
+      const member = pending.get(id)
+      if (member) Object.assign(member, { state, quota })
+    },
     initialState: id => pending.get(id)?.state ?? 'working',
     refresh: () => binding?.handle.refresh(),
     install(definitions, register, command) {
@@ -130,6 +134,19 @@ export function integration(ctx, readState, resolveRoot) {
       }
       ctx.on('agent/created', ({ agent }) => attach(agent))
       ctx.on('agent/disposed', ({ agent }) => remove(agent))
+      // DSH recomposes an empty conversation in place. It doesn't fire
+      // agent/created again when its user selects Spec Manager.
+      ctx.on('agent-preset/selected', (id, preset) => {
+        const agent = ctx.agents.get(id)
+        if (!agent || agent.session.header.origin === 'subagent') return
+        if (preset === 'spec-manager') return attach(agent)
+        if (!installed.has(agent)) return
+        remove(agent)
+        for (const child of installed.keys()) {
+          if (child.session.header.origin === 'subagent' && resolveRoot(child) === agent) remove(child)
+        }
+        binding?.handle.refresh()
+      })
       for (const agent of ctx.agents.list()) attach(agent)
       ctx.effect(() => () => {
         for (const agent of installed.keys()) remove(agent)
