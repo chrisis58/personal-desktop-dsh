@@ -1,6 +1,6 @@
 {
   "name": "@local/permission-preferences",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "Choose the permission mode for new sessions or remember the last manual selection. Defaults to Auto review.",

@@ -61,25 +61,24 @@ window.__ModuleLoader__.load({
       .pp-pref .pp-text { flex:1 1 13em; min-width:0; }
       .pp-pref small { display:block; margin-top:4px; font-size:12px; line-height:18px; color:var(--dsw-alias-label-tertiary); }
       .pp-pref small[role=alert],.pp-error { color:var(--dsw-alias-state-error-primary); font-size:12px; }
-      .pp-picker { position:relative; display:inline-flex; align-items:center; min-width:0; max-width:100%; }
+      .pp-picker { position:relative; display:inline-flex; align-items:center; min-width:0; max-width:100%; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-module-platform); }
       .pp-pref .pp-picker { margin-inline-start:auto; }
-      .pp-picker select,.pp-retry { font:inherit; color:inherit; border:0; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-module-platform); min-height:36px; padding:0 14px; cursor:pointer; }
-      .pp-picker select { appearance:none; field-sizing:content; padding-inline-end:35px; max-width:100%; text-overflow:ellipsis; }
+      .pp-face { display:inline-flex; align-items:center; gap:8px; min-width:0; height:36px; padding-inline:14px; }
+      .pp-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .pp-chevron { flex:none; color:var(--dsw-alias-label-caption); }
       .pp-picker.pp-session,.pp-retry { color:var(--dsw-alias-label-secondary); max-width:220px; font-size:13px; line-height:20px; font-weight:500; }
-      .pp-session select,.pp-retry { background:transparent; min-height:28px; border-radius:var(--dsw-radius-sm); padding-inline:10px 24px; }
-      .pp-picker[data-icon] select { padding-inline-start:34px; }
-      .pp-picker select:enabled:hover,.pp-retry:hover { background:var(--dsw-alias-interactive-bg-hover); }
+      .pp-session,.pp-retry { background:transparent; border-radius:var(--dsw-radius-sm); }
+      .pp-session .pp-face,.pp-retry { height:28px; gap:4px; padding-inline:12px 4px; }
+      .pp-retry { border:0; cursor:pointer; }
+      .pp-picker select { position:absolute; inset:0; box-sizing:border-box; width:100%; height:100%; min-width:0; appearance:none; border:0; padding:0; border-radius:inherit; font:inherit; color:transparent; background:transparent; cursor:pointer; }
+      .pp-picker:has(select:enabled:hover),.pp-retry:hover { background:var(--dsw-alias-interactive-bg-hover); }
       .pp-picker select:focus-visible,.pp-retry:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
-      .pp-picker select:disabled { cursor:default; opacity:.65; }
-      .pp-picker::after { content:""; position:absolute; top:calc(50% - 5px); inset-inline-end:14px; width:6px; height:6px; transform:rotate(45deg); border:solid currentColor; border-width:0 1.4px 1.4px 0; pointer-events:none; }
-      .pp-session::after { inset-inline-end:8px; }
-      .pp-picker[data-icon]::before,.pp-picker option[data-icon]::before { content:""; width:16px; height:16px; flex:none; background:currentColor; mask:var(--pp-icon) center/contain no-repeat; pointer-events:none; }
-      .pp-picker[data-icon]::before { position:absolute; z-index:1; inset-inline-start:11px; }
+      .pp-picker select:disabled { cursor:default; color:transparent; }
+      .pp-picker:has(select:disabled) .pp-face { opacity:.65; }
+      .pp-picker[data-icon] .pp-face::before,.pp-picker option[data-icon]::before { content:""; width:16px; height:16px; flex:none; background:currentColor; mask:var(--pp-icon) center/contain no-repeat; }
       .pp-picker option[data-icon]::before { width:14px; height:14px; }
       .pp-picker option { --pp-icon:none; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1); }
-      .pp-picker option[value="danger-full-access"],.pp-picker[data-icon="danger-full-access"] { color:var(--dsw-alias-state-error-primary); font-weight:600; }
-      .pp-picker[data-icon="danger-full-access"] select { background:color-mix(in srgb,currentColor 8%,transparent); }
-      .pp-picker[data-icon="danger-full-access"] select:enabled:hover { background:color-mix(in srgb,currentColor 14%,transparent); }
+      .pp-picker option[value="danger-full-access"],.pp-picker[data-icon="danger-full-access"] .pp-face { color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,var(--dsw-alias-label-secondary)); }
       ${icons}
       @supports (appearance:base-select) {
         .pp-picker select,.pp-picker select::picker(select) { appearance:base-select; }
@@ -89,11 +88,9 @@ window.__ModuleLoader__.load({
         .pp-picker option::checkmark { order:2; margin-inline-start:auto; }
         .pp-picker option[value="auto"]::after { content:"EXP"; font-size:9px; color:var(--dsw-alias-label-tertiary); }
         .pp-picker option:is(:hover,:focus-visible) { background:var(--dsw-alias-interactive-bg-hover); }
-        .pp-picker option[value="danger-full-access"]:is(:hover,:focus-visible) { background:color-mix(in srgb,currentColor 10%,transparent); }
       }
       @container (max-width:460px) {
-        .pp-session[data-icon] select { width:46px; padding-inline:0; text-indent:-999px; }
-        .pp-session[data-icon] option { text-indent:0; }
+        .pp-session[data-icon] .pp-label { display:none; }
       }
     `
 
@@ -137,15 +134,24 @@ window.__ModuleLoader__.load({
     function Picker(props) {
       const { t, value, options, disabled, id, session, danger, title } = props
       const icon = danger ? full : session && Object.hasOwn(paths, value) ? value : undefined
+      const current = options.find(item => item.value === value)
+      const text = label(t, value, current?.name)
       return h('span', { className: 'pp-picker' + (session ? ' pp-session' : ''), 'data-icon': icon },
         h('style', null, css),
+        // Keep the native select for focus, keyboard handling and its popup.
+        // The visible label shares one center line with both glyphs.
+        h('span', { className: 'pp-face', 'aria-hidden': true },
+          h('span', { className: 'pp-label' }, text),
+          h('svg', { className: 'pp-chevron', width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' },
+            h('path', { d: 'M3 4.5 6 7.5 9 4.5', stroke: 'currentColor', strokeWidth: 1.25,
+              strokeLinecap: 'round', strokeLinejoin: 'round' }))),
         h('select', {
           id, value, title, disabled,
           'aria-label': session ? t('current') : undefined,
           'aria-describedby': !session ? id + '-hint' : undefined,
           onChange: event => selectMode(event.currentTarget.value, props),
         },
-        !options.some(item => item.value === value) && h('option', { value, disabled: true }, label(t, value)),
+        !current && h('option', { value, disabled: true }, text),
         options.map(item => h('option', {
           key: item.value, value: item.value, 'data-icon': Object.hasOwn(paths, item.value) || undefined,
           title: item.value === full ? t('fullRisk') : item.value === 'auto' ? t('autoRisk') : item.description,
