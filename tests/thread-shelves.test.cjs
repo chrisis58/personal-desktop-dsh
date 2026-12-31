@@ -314,6 +314,7 @@ function metaLedger(name) {
     new Function('window', code)({ __ModuleLoader__: { load({ factory }) {
       factory(() => React).apply({
         locale: ctx.locale, effect() {}, threadShelves: ctx.threadShelves,
+        inject(names, run) { if (names[0] === 'threadShelves') run(this) },
         get: key => ctx[key],
         slots: {
           inject(slot, run) { if (slot === name) dispose = run() },

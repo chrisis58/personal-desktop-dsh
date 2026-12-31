@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spec Board",
-    "description": "Manage OpenSpec changes with Spec Manager and built-in Spec Swarm. Requires sidebar-compact and thread-shelves 1.1.1 or newer. Install Role Library for Worker skills."
+    "description": "Manage OpenSpec changes with Spec Manager and built-in Spec Swarm. Requires sidebar-compact. Optionally use Thread Shelves to hide settled discussions and Role Library for Worker skills."
   }
 }

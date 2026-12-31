@@ -2165,7 +2165,7 @@ window.__ModuleLoader__.load({
       noMatches: ['没有匹配项', 'No matches'], back: ['返回', 'Back'],
       noChoices: ['暂无可关联的变更，可在此新建。', 'No eligible changes. Create one here.'],
       loading: ['正在加载…', 'Loading…'], saving: ['正在保存…', 'Saving…'],
-      outdated: ['请将 thread-shelves 更新到 1.1.1 或更高版本并重新加载 DSH。', 'Update thread-shelves to 1.1.1 or later and reload DSH.'],
+      discussion: ['提案讨论', 'Proposal discussion'], resumeDiscussion: ['继续讨论', 'Resume discussion'],
       error: ['未能读取或保存看板数据，请重试。', 'Could not load or save board data. Please retry.'],
       createError: ['无法创建会话，请检查工作区。', 'Could not create a session. Check the workspace.'],
       linkError: ['已创建会话，但未绑定变更。请刷新看板后核对当前 Manager。', 'Session created without a binding. Refresh and check the current Manager.'],
@@ -2362,6 +2362,26 @@ window.__ModuleLoader__.load({
 
     function inTab(task, tab) {
       return task.kind === tab || (tab === 'legacy' && task.kind === 'missing')
+        || (tab === 'change' && task.kind === 'discussion')
+    }
+
+    // Discussions are a view of DSH sessions. Never turn them into saved Changes.
+    function boardItems(tasks, rows, byId) {
+      const linked = new Set()
+      for (const task of tasks) {
+        if (task.managerId) linked.add(task.managerId)
+        for (const id of task.sessionIds || []) linked.add(id)
+        for (const entry of task.history || []) linked.add(entry.sessionId)
+      }
+      const discussions = []
+      for (const row of rows.values()) {
+        const session = byId[row.id]
+        if (session?.projectionValues?.agentPreset !== 'spec-manager' || session.blank || session.origin === 'subagent'
+          || linked.has(row.id) || row.state === 'archived' || row.state === 'settled') continue
+        discussions.push({ kind: 'discussion', id: 'discussion:' + row.id, sessionId: row.id,
+          workspaceId: row.workspaceId, title: session.displayTitle, updatedAt: session.updatedAt })
+      }
+      return tasks.concat(discussions.sort((a, b) => b.updatedAt - a.updatedAt))
     }
 
     const archiveKey = item => JSON.stringify([item.workspaceId, item.changeId])
@@ -2375,8 +2395,7 @@ window.__ModuleLoader__.load({
     }
 
     function workspaceName(item) {
-      // Keep the board usable during a staggered update from Thread Shelves 1.1.1.
-      return item.workspaceLabel || item.displayTitle || item.path?.split(/[\\/]/).filter(Boolean).at(-1) || item.workspaceId
+      return item.workspaceLabel || item.title || item.displayTitle || item.path?.split(/[\\/]/).filter(Boolean).at(-1) || item.workspaceId
     }
 
     function createView() {
@@ -2741,14 +2760,56 @@ window.__ModuleLoader__.load({
           role && h('span', { className: 'tb-session-role' }, archiveName ? t('archived') : count(progress) || role))
       }
 
-      const { WorkspaceIcon, useWorkspaceNavigation = items => items } = ctx.threadShelves
-      const glyph = item => WorkspaceIcon && h(WorkspaceIcon, { identity: item?.workspaceStyle, size: 16 })
+      let shelves = null
+      const listeners = new Set()
+      function setShelves(api) {
+        shelves = api
+        for (const notify of listeners) notify()
+      }
+      const subscribeShelves = fn => { listeners.add(fn); return () => listeners.delete(fn) }
+      const glyph = item => shelves?.WorkspaceIcon && h(shelves.WorkspaceIcon, { identity: item?.workspaceStyle, size: 16 })
+      function useSource(store) {
+        const subscribe = React.useCallback(fn => store.subscribe(fn), [store])
+        return useSyncExternalStore(subscribe, () => store.getSnapshot())
+      }
 
-      function Sidebar() {
+      function NativeCatalog({ View, sessions }) {
+        const workspace = useSource(ctx.workspaces.list)
+        const statuses = useSource(ctx.get('uiSession.sessionStatus'))
+        const archived = new Set(workspace.archivedSessionIds)
+        const rows = new Map()
+        for (const item of workspace.items) {
+          for (const id of item.sessionIds) {
+            const session = sessions.byId[id]
+            if (!session || session.origin === 'subagent') continue
+            const status = statuses.get(id) ?? session
+            const working = status.running && !status.pendingInteraction
+            rows.set(id, { id, workspaceId: item.workspaceId, title: session.displayTitle, blank: session.blank,
+              state: archived.has(id) ? 'archived' : working ? 'working' : 'active',
+              canSettle: !status.running && !status.pendingInteraction })
+          }
+        }
+        const model = { rows, workspaces: workspace.items, open: id => ctx.uiWorkspace.openSession(id),
+          ready: sessions.phase === 'ready' && workspace.phase === 'ready' }
+        return h(View, { model, spaces: workspace.items, byId: sessions.byId })
+      }
+
+      function ShelfCatalog({ View, sessions, api }) {
+        const model = api.useCatalog()
+        const spaces = api.useWorkspaceNavigation ? api.useWorkspaceNavigation(model.workspaces) : model.workspaces
+        return h(View, { model, spaces, byId: sessions.byId })
+      }
+
+      // Keep the two providers' different hook sequences in separate components.
+      const connect = View => function Connected() {
+        const api = useSyncExternalStore(subscribeShelves, () => shelves)
+        const sessions = useSource(ctx.sessions.list)
+        return h(api ? ShelfCatalog : NativeCatalog, { View, sessions, api })
+      }
+
+      function Sidebar({ model, spaces, byId }) {
         const { workspace, tasks: allTasks, tab } = useView()
-        const tasks = allTasks.filter(task => inTab(task, tab))
-        const { items } = ctx.threadShelves.useWorkspaceList()
-        const spaces = useWorkspaceNavigation(items)
+        const tasks = boardItems(allTasks, model.rows, byId).filter(task => inTab(task, tab))
         const scope = spaces.some(item => item.workspaceId === workspace) ? workspace : ''
         const counts = new Map()
         for (const task of tasks) counts.set(task.workspaceId, (counts.get(task.workspaceId) || 0) + 1)
@@ -3026,7 +3087,7 @@ window.__ModuleLoader__.load({
                   h('span', null, row?.title || (row ? t('untitled') + ' · ' + id.slice(-6) : id)),
                   h('small', null, t(displayState(row)))),
                 h('div', { className: 'tb-member-actions' },
-                  action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
+                  model.change && action && !(action === 'settle' && !row.canSettle) && button(t(action), () => model.change(id, action)),
                   button(t('finish'), () => go('finish'))))
             })),
           h(History, { task, model, close }),
@@ -3123,13 +3184,11 @@ window.__ModuleLoader__.load({
           button(t(state === 'ready' && !status.skillError ? 'close' : 'cliRetry'), () => check()))
       }
 
-      function Board() {
-        const model = ctx.threadShelves.useCatalog()
+      function Board({ model, spaces, byId }) {
         const { loaded, tasks, projects, managers = [], tab, workspace, busy, error, roleLibrary } = useView()
         const [later, setLater] = useState(null)
         const [page, setPage] = useState(null)
         const [query, setQuery] = useState('')
-        const spaces = useWorkspaceNavigation(model.workspaces)
         const names = new Map(spaces.map(w => [w.workspaceId, workspaceName(w)]))
         const scope = names.has(workspace) ? workspace : ''
         const [summaries, setSummaries] = useState(() => new Map())
@@ -3220,7 +3279,7 @@ window.__ModuleLoader__.load({
         }
         const groups = Object.fromEntries(lanes.map(key => [key, []]))
         const needle = query.trim().toLowerCase()
-        const scoped = tasks.filter(item => !scope || item.workspaceId === scope)
+        const scoped = boardItems(tasks, model.rows, byId).filter(item => !scope || item.workspaceId === scope)
         const sources = projects.filter(item => !scope || item.workspaceId === scope)
         const problems = sources.filter(item => item.error || item.warnings?.length)
         const uninitialized = sources.length && sources.every(item => !item.initialized && !item.error)
@@ -3235,6 +3294,15 @@ window.__ModuleLoader__.load({
             if (swarm) teams.set(id, swarm)
           }
           for (const item of visible) {
+            if (item.kind === 'discussion') {
+              const resume = () => model.open(item.sessionId)
+              groups.planning.push(h('article', { key: item.id, className: 'tb-card' },
+                h('button', { className: 'tb-card-body', type: 'button', onClick: resume },
+                  h('small', null, names.get(item.workspaceId) || t('missing')),
+                  h('strong', null, item.title || t('untitled'))),
+                h('footer', null, h('small', null, t('discussion')), button(t('resumeDiscussion'), resume))))
+              continue
+            }
             groups[phaseOf(item.progress)].push(h(Card, { key: item.id, task: item, rows: model.rows,
               teams: item.sessionIds.map(id => teams.get(id)).filter(Boolean),
               files: () => setPage({ mode: 'files', id: item.id }), openManager: () => model.open(item.managerId),
@@ -3302,22 +3370,21 @@ window.__ModuleLoader__.load({
       // DSH orders Subagents at 200 and sidechat at 220. User reordering wins.
       slot({ name: 'conversation.session.panel.section', id: 'spec-board', order: 210, label: () => 'OpenSpec' }, ChangeSection)
       slot({ name: 'conversation.session.panel.section.actions', key: 'spec-board' }, ChangePhase)
-      // A marketplace update can activate one bundle before its companion.
-      const ready = typeof ctx.threadShelves.useWorkspaceList === 'function'
-        && typeof ctx.threadShelves.useCatalog === 'function'
-      const UpdateNotice = () => h('section', { className: 'tb-root tb-board', role: 'status' },
-        h('h2', null, t('title')), h('p', null, t('outdated')))
-      slot({ name: 'main', key: PANEL, locale: PANEL }, ready ? Board : UpdateNotice)
-      if (ready) {
-        slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
-        slot({ name: 'sidebarCompact.column', key: PANEL }, Sidebar)
+      slot({ name: 'main', key: PANEL, locale: PANEL }, connect(Board))
+      slot({ name: 'sidebarCompact.page', id: PANEL }, () => null)
+      slot({ name: 'sidebarCompact.column', key: PANEL }, connect(Sidebar))
+      ctx.inject?.(['threadShelves'], scope => {
+        const api = scope.threadShelves
+        if (typeof api?.useCatalog !== 'function' || typeof api.useWorkspaceList !== 'function') return
+        setShelves(api)
+        scope.effect(() => () => { if (shelves === api) setShelves(null) })
         const meta = { id: 'spec-board', row: 10, order: 10 }
-        ctx.slots.inject('threadShelves.sessionMeta', () => {
-          const register = ctx.threadShelves.registerSessionMeta
-          return register ? register(ctx.slots, meta, SessionMeta)
-            : ctx.slots.register({ name: 'threadShelves.sessionMeta', id: meta.id, order: meta.order }, SessionMeta)
+        scope.slots.inject('threadShelves.sessionMeta', () => {
+          const register = api.registerSessionMeta
+          return register ? register(scope.slots, meta, SessionMeta)
+            : scope.slots.register({ name: 'threadShelves.sessionMeta', id: meta.id, order: meta.order }, SessionMeta)
         })
-      }
+      })
       // Both sidebar-compact and the standard shell render this entry.
       slot({ name: 'sidebar.panellist', id: PANEL, order: 30, locale: PANEL, label: () => t('title') }, BoardIcon)
       ctx.effect(() => {
@@ -3698,7 +3765,7 @@ window.__ModuleLoader__.load({
 .tb-archive footer .tb-archive-files { color: var(--tb-accent); margin-left: auto; }
 `
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'threadShelves'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession.sessionStatus'],
       apply: install,
       __test: { specSwarmClient, swarmStats, sessionChange, latestReports, relativeAge, documentBlocks, taskSections, inlineParts, phaseOf, recommended, workflowPrompt, dictionary, canDraft, activityOf, controller, CSS },
     }

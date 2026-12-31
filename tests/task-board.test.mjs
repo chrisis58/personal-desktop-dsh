@@ -532,12 +532,15 @@ test('failed save leaves the task unchanged and never opens an unrelated session
   assert.equal(view.get().busy, false)
 })
 
-test('stale thread-shelves shows an update notice instead of mounting broken views', () => {
-  const registry = slots()
-  const board = files.get('@local/task-board')(() => ({ createElement: (type, props, ...children) => ({ type, children }) }))
-  board.apply({ slots: registry, locale, effect() {}, threadShelves: { useCatalog: assert.fail } })
-  assert.equal(registry.entries.get('main').fn().children[1].children[0], 'outdated')
-  assert.equal(registry.entries.has('sidebarCompact.column'), false)
+test('Spec Board has no mandatory Thread Shelves dependency and tolerates an older service', () => {
+  const board = files.get('@local/task-board')(() => ({}))
+  assert.ok(!board.inject.includes('threadShelves'))
+  const manifest = require('../plugins/task-board/package.json')
+  assert.ok(!manifest.dsh.client.inject.includes('@local/thread-shelves'))
+  const { sidebar, enable } = checkPanelSources(observable({ phase: 'ready',
+    items: [{ workspaceId: 'a', title: 'Project', sessionIds: [] }] }), {}, false)
+  enable({ useCatalog: assert.fail })
+  assert.equal(sidebar().children[2][0].children[1].children[0], 'Project')
 })
 
 test('Spec Board registers a sidebar glyph for its main panel and the More menu', () => {
@@ -553,7 +556,7 @@ test('Spec Board registers a sidebar glyph for its main panel and the More menu'
   }
 })
 
-function checkPanelSources(workspace, overrides = {}) {
+function checkPanelSources(workspace, overrides = {}, enabled = true) {
   // Exercise the actual two plugin entry points, including React's detached
   // external-store callback convention. No desktop or profile is needed.
   const ctx = {
@@ -574,17 +577,82 @@ function checkPanelSources(workspace, overrides = {}) {
     },
     useEffect() {}, useLayoutEffect() {}, ...overrides,
   }
-  for (const id of ['@local/thread-shelves', '@local/task-board']) files.get(id)(() => hooks).apply(ctx)
-  const column = ctx.slots.entries.get('sidebarCompact.column').fn()
+  files.get('@local/thread-shelves')(() => hooks).apply(ctx)
+  let attach, dispose
+  const enable = (api = ctx.threadShelves) => attach({ threadShelves: api, slots: ctx.slots,
+    effect(fn) { dispose = fn() } })
+  ctx.inject = (names, fn) => {
+    if (names[0] !== 'threadShelves') return
+    attach = fn
+    if (enabled) enable()
+  }
+  files.get('@local/task-board')(() => hooks).apply(ctx)
+  const render = name => () => {
+    let node = ctx.slots.entries.get(name).fn()
+    while (typeof node.type === 'function') node = node.type(node.props)
+    return node
+  }
+  const sidebar = render('sidebarCompact.column'), main = render('main')
+  const column = sidebar()
   assert.equal(column.type, 'nav')
-  const main = ctx.slots.entries.get('main').fn()
-  assert.equal(main.type, 'section')
-  assert.equal(main.children[0].children.at(-1).children[0].children[0], '＋ new')
-  return { sidebar: ctx.slots.entries.get('sidebarCompact.column').fn,
-    main: ctx.slots.entries.get('main').fn, api: ctx.threadShelves, ctx }
+  const panel = main()
+  assert.equal(panel.type, 'section')
+  assert.equal(panel.children[0].children.at(-1).children[0].children[0], '＋ new')
+  return { sidebar, main, api: ctx.threadShelves, ctx, enable, disable: () => dispose() }
 }
 
-test('only disk changes populate lanes even with an older host returning unlinked Manager sessions', () => {
+test('planning follows native discussions, filters settled sessions only while Shelves is enabled and never duplicates bindings', () => {
+  records.clear()
+  const ids = ['talk', 'done', 'old', 'later', 'bound', 'past', 'gone', 'blank', 'child', 'ordinary', 'archived']
+  const workspace = observable({ phase: 'ready', archivedSessionIds: ['archived'],
+    items: [{ workspaceId: 'w', sessionIds: ids, title: 'Project' }] })
+  const tasks = [
+    { kind: 'change', id: 'disk', workspaceId: 'w', managerId: 'bound', sessionIds: ['bound'], progress: { total: 0 } },
+    { kind: 'archive', id: 'saved', workspaceId: 'w', managerId: 'past', history: [{ sessionId: 'gone' }] },
+  ]
+  const { main, sidebar, api, ctx, enable, disable } = checkPanelSources(workspace, {
+    useSyncExternalStore(_, read) {
+      const value = read()
+      return value?.tasks ? { ...value, loaded: true, tasks } : value
+    },
+  }, false)
+  const now = Date.now()
+  ctx.sessions.list.value.byId = Object.fromEntries(ids.map((id, i) => [id, {
+    displayTitle: id, updatedAt: id === 'old' ? 1 : now - i, blank: id === 'blank',
+    origin: id === 'child' ? 'subagent' : 'user',
+    projectionValues: { agentPreset: id === 'ordinary' ? 'other' : 'spec-manager' },
+  }]))
+  const cards = () => main().children.find(child => child?.props?.className === 'tb-lanes')
+    .children[0][0].children[1].children[0]
+  const check = (...keys) => {
+    assert.deepEqual(cards().map(card => card.props.key), ['disk', ...keys.map(id => 'discussion:' + id)])
+    assert.equal(sidebar().children[2][0].children[2].children[0], 1 + keys.length)
+  }
+  check('talk', 'done', 'later', 'old')
+  const opened = []
+  ctx.uiWorkspace = { openSession: id => opened.push(id) }
+  cards()[1].children[1].children[1].props.onClick()
+  assert.deepEqual(opened, ['talk'])
+  enable()
+  api.useCatalog().change('done', 'settle')
+  api.useCatalog().change('bound', 'settle')
+  api.useCatalog().change('later', 'snooze', 0)
+  assert.equal(api.useCatalog().rows.get('later').state, 'snoozed')
+  assert.equal(api.useCatalog().rows.get('old').autoSettled, true)
+  check('talk', 'later')
+  disable()
+  check('talk', 'done', 'later', 'old')
+  enable()
+  check('talk', 'later')
+  api.useCatalog().change('done', 'unsettle')
+  check('talk', 'done', 'later')
+  tasks[0].history = [{ sessionId: 'talk' }]
+  check('done', 'later')
+  assert.equal(tasks.length, 2)
+  records.clear()
+})
+
+test('older host Manager entries without DSH preset metadata never create discussions', () => {
   const discussion = { id: 'talk', workspaceId: 'w', title: 'Discussion only', state: 'active' }
   const tasks = [
     { id: 'old', kind: 'archive', title: 'Old', workspaceId: 'w', sessionIds: [] },

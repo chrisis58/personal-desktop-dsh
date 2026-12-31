@@ -1,6 +1,6 @@
 {
   "name": "@local/task-board",
-  "version": "1.4.19",
+  "version": "1.4.20",
   "private": true,
   "type": "module",
   "description": "Spec Board for OpenSpec changes with Spec Manager and built-in Spec Swarm.",
@@ -20,7 +20,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@local/thread-shelves",
+        "@deepseek-ai/dsh-client-ui-session",
         "@local/sidebar-compact",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-conversation"
